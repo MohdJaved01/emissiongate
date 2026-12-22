@@ -10,6 +10,7 @@ changes the job result; it is ledgered and the comment stays in the job log.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import tempfile
 import time
@@ -370,7 +371,9 @@ class Gate:
         )
         # In CI the tofu data directory is per run and outside the checkout (THREAT_MODEL B2, B3).
         tofu_data = tmp / "tofu-data" if s.ci else s.cwd / ".eg-cache" / "tofu-data"
-        cfg = tf.TofuConfig(bin=s.tofu_bin, plugin_dir=s.tofu_plugin_dir, data_dir=tofu_data)
+        cfg = tf.TofuConfig(
+            bin=s.tofu_bin, plugin_dir=s.tofu_plugin_dir, data_dir=tofu_data, sandbox=True
+        )
         c.ledger.append(
             state=STATE,
             kind="transition",
@@ -401,15 +404,15 @@ class Gate:
         # Refused tree entries (symlinks, submodules) and every file OpenTofu loads, in every
         # directory, go through the screen (THREAT_MODEL B1). Other files are passed too, as the
         # templates `templatefile()` may read.
+        texts = {
+            side: {f: _screen_text(d / f) for f in tree.files}
+            for side, d, tree in (("base", base_dir, base_tree), ("head", head_dir, head_tree))
+        }
         unsafe = [
             f"{side}/{p}"
             for side, tree in (("base", base_tree), ("head", head_tree))
             for p in tree.refused
-        ] + [
-            f"{side}/{p}"
-            for side, d, tree in (("base", base_dir, base_tree), ("head", head_dir, head_tree))
-            for p in safety.problems({f: _screen_text(d / f) for f in tree.files})
-        ]
+        ] + [f"{side}/{p}" for side in ("base", "head") for p in safety.problems(texts[side])]
         if unsafe:
             c.ledger.append(
                 state=STATE,
@@ -423,6 +426,32 @@ class Gate:
 
         views: dict[str, diff_collector.PlanView] = {}
         with tf.Workspace(cfg, base_dir) as ws_base, tf.Workspace(cfg, head_dir) as ws_head:
+            # The provider settings are the gate's, not the PR's (sandboxed planning, ADR-0024).
+            for side, ws in (("base", ws_base), ("head", ws_head)):
+                try:
+                    override = safety.offline_override(texts[side])
+                    ws.add_file(safety.OVERRIDE_FILE, override)
+                except (ValueError, tf.TofuError) as exc:  # fails closed, recorded (ADR-0022)
+                    c.ledger.append(
+                        state=STATE,
+                        kind="error",
+                        agent="diff_collector",
+                        payload={"side": side, "error": str(exc)},
+                        detail={"side": side, "offline_override_failed": True},
+                    )
+                    reason = f"the {side} configuration cannot be planned offline"
+                    return finish("not_evaluated", [], [], [], reason=reason)
+                c.ledger.append(
+                    state=STATE,
+                    kind="tool_call",
+                    agent="diff_collector",
+                    tool="tofu.offline_override",
+                    detail={
+                        "side": side,
+                        "providers": override.count('provider "aws"'),
+                        "sha256": hashlib.sha256(override.encode("utf-8")).hexdigest(),
+                    },
+                )
             for side, ws in (("base", ws_base), ("head", ws_head)):
                 error: str | None = None
                 plan = None

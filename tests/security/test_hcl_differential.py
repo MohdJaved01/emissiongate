@@ -76,7 +76,7 @@ def tofu() -> str:
 
 
 def _run(tofu: str, cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    env = tf._env()  # secrets stripped, checkpoint off (as for every tofu run in the engine)
+    env = tf._env(cwd.parent / "home")  # the engine's allowlisted environment
     return subprocess.run(
         [tofu, *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=120, check=False
     )

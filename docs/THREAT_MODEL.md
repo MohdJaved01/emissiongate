@@ -78,8 +78,9 @@ Status: **built** (control and test exist), **E1** (in this phase), **later** (n
 | Threat | STRIDE | Control | Status |
 |---|---|---|---|
 | Provider or tofu bug exploited by crafted HCL | E | Vetted mirror only; plan-only subcommands; no credentials in env | built |
-| Tofu reads secrets from the environment | I | Environment denylist of token, key and cloud-credential names | built; allowlist E1 |
-| Tofu reaches the network or writes outside its workspace | I, T | No-network sandbox, unprivileged user, read-only inputs, data dirs outside the checkout | E1 (sandboxed planning) |
+| Tofu reads secrets from the environment, or the runner changes what it does (`TF_CLI_ARGS*`, `TF_VAR_*`, a CLI config with credentials or a network mirror, `~/.aws`) | I, T | Environment allowlist (`PATH`, locale, the variables Windows needs); home, temp and XDG directories point at an empty per-workspace directory; an empty generated CLI config (ADR-0024) | built (`test_sandbox.py`) |
+| The PR's provider configuration contacts AWS while planning (credential validation, account lookup, instance metadata, the runner's credential chain) | I | The gate writes an override that sets dummy keys and the `skip_*` flags on every root `provider "aws"`; the screen refuses any file setting values that would undo them, root `configuration_aliases` (an alias the override cannot reach), and provider blocks outside the root that do not carry them; as defence in depth tofu's environment has dummy AWS keys and the metadata service disabled, so a configuration the override misses still finds no real credentials | built (`test_screen.py`; `test_provider_written_for_real_aws_plans_offline` in CI) |
+| Tofu reaches the network or writes outside its workspace | I, T | Read-only inputs (against accidental writes; no isolation from a same-user process), data and home directories outside the checkout (built, `test_sandbox.py`); no-network sandbox and unprivileged user | partial: network and user isolation come from the runner (E1 reference workflow, egress) |
 | Plan-JSON mode removes plan execution entirely | — | The customer's plan job runs the plan; the engine reads JSON with a size limit and `format_version` check | later (E2) |
 
 ### B4 — PR text → acknowledgement

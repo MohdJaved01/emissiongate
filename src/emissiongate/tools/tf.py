@@ -20,8 +20,27 @@ from types import TracebackType
 from emissiongate.contracts import PlanResult
 
 ALLOWED_SUBCOMMANDS = frozenset({"init", "fmt", "validate", "plan", "show", "version"})
-SECRET_PREFIXES = ("AWS_", "GITHUB_", "GH_", "ACTIONS_", "ARM_", "GOOGLE_", "AZURE_")
-SECRET_WORDS = ("TOKEN", "SECRET", "PASSWORD", "CREDENTIAL", "API_KEY", "ACCESS_KEY")
+# The only variables tofu inherits (ADR-0024). Everything else is dropped: credentials, tokens,
+# proxies, TF_CLI_ARGS*, TF_VAR_*, TF_PLUGIN_CACHE_DIR, TF_LOG and anything a runner adds later.
+# The rest are what a process needs to start on Linux, macOS and Windows.
+PASS_THROUGH = frozenset(
+    {"PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT"}
+)
+DUMMY_AWS_KEY = "emissiongate-offline"
+# Pointed at an empty per-workspace directory, so neither tofu nor the AWS provider finds
+# ~/.terraformrc (credentials, provider installation), ~/.aws or a plugin cache.
+HOME_VARS = (
+    "HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+)
 STDERR_TAIL_BYTES = 4096
 SKIP_NAMES = {".terraform", ".terraform.lock.hcl", "terraform.tfstate", "plan.bin", ".git"}
 
@@ -46,6 +65,8 @@ class TofuConfig:
     # Shared TF_DATA_DIR: providers are installed from the mirror once per machine, not once per
     # workspace (each fresh copy of the 800 MB provider binary costs a cold start and a rescan).
     data_dir: Path | None = None
+    # Sandbox mode, for untrusted configuration (the gate): the copied inputs are read-only.
+    sandbox: bool = False
 
 
 def resolve_bin(name: str) -> str | None:
@@ -73,19 +94,48 @@ def tail(text: str, limit: int = STDERR_TAIL_BYTES) -> str:
     return data[-limit:].decode("utf-8", errors="replace")
 
 
-def _env(data_dir: Path | None = None) -> dict[str, str]:
-    env = dict(os.environ)
-    env.update({"TF_IN_AUTOMATION": "1", "CHECKPOINT_DISABLE": "1", "TF_INPUT": "0"})
+def _env(home: Path, data_dir: Path | None = None) -> dict[str, str]:
+    """tofu's whole environment: an allowlist, never the parent's (GATE §6, ADR-0024).
+
+    Untrusted configuration must not be able to read a token, and the runner must not be able to
+    change what tofu does (`TF_CLI_ARGS`, `TF_VAR_*`, a CLI config with a network mirror)."""
+    home.mkdir(parents=True, exist_ok=True)
+    cli_config = home / "tofu.rc"
+    cli_config.write_text("", encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k.upper() in PASS_THROUGH}
+    env.update({var: str(home) for var in HOME_VARS})
+    env.update(
+        {
+            "TF_IN_AUTOMATION": "1",
+            "CHECKPOINT_DISABLE": "1",
+            "TF_INPUT": "0",
+            "TF_CLI_CONFIG_FILE": str(cli_config),
+            # Defence in depth for any provider configuration the generated override does not
+            # reach: the credential chain stops at these dummy keys and never asks the instance
+            # metadata service. They are not credentials.
+            "AWS_ACCESS_KEY_ID": DUMMY_AWS_KEY,
+            "AWS_SECRET_ACCESS_KEY": DUMMY_AWS_KEY,
+            "AWS_EC2_METADATA_DISABLED": "true",
+        }
+    )
     if data_dir is not None:
         data_dir.mkdir(parents=True, exist_ok=True)
         env["TF_DATA_DIR"] = str(data_dir)
-    # Never hand credentials or tokens to tofu: plans use the estate's dummy provider settings, and
-    # untrusted PR HCL must not be able to read a token from the environment (GATE §6).
-    for key in list(env):
-        upper = key.upper()
-        if upper.startswith(SECRET_PREFIXES) or any(w in upper for w in SECRET_WORDS):
-            env.pop(key)
     return env
+
+
+def read_only(root: Path) -> None:
+    """Make every file under `root` read-only; directories stay writable for tofu's own output
+    (the lock file and `plan.bin`)."""
+    for path in root.rglob("*"):
+        if path.is_file() and not path.is_symlink():
+            path.chmod(0o444)
+
+
+def _writable(root: Path) -> None:
+    for path in root.rglob("*"):
+        if path.is_file() and not path.is_symlink():
+            path.chmod(0o644)
 
 
 def copy_estate(src: Path, dest: Path) -> None:
@@ -120,7 +170,12 @@ class Workspace:
         self.bin = check_ready(cfg)
         self._tmp = tempfile.TemporaryDirectory(prefix="eg-tofu-")
         self.dir = Path(self._tmp.name)
+        # tofu's home is outside the configuration it plans, so nothing in it can be read as input
+        self._home = tempfile.TemporaryDirectory(prefix="eg-tofu-home-")
+        self.home = Path(self._home.name)
         copy_estate(estate_dir, self.dir)
+        if cfg.sandbox:
+            read_only(self.dir)
         self.history: list[CommandResult] = []
         self._initialised = False
 
@@ -136,7 +191,10 @@ class Workspace:
         self.close()
 
     def close(self) -> None:
+        if self.cfg.sandbox:
+            _writable(self.dir)  # Windows cannot delete read-only files
         self._tmp.cleanup()
+        self._home.cleanup()
 
     def run(self, *args: str) -> CommandResult:
         if not args or args[0] not in ALLOWED_SUBCOMMANDS:
@@ -151,7 +209,7 @@ class Workspace:
                 encoding="utf-8",
                 errors="replace",
                 timeout=self.cfg.timeout_s,
-                env=_env(self.cfg.data_dir),
+                env=_env(self.home, self.cfg.data_dir),
                 check=False,
             )
             code, out, err = proc.returncode, proc.stdout, proc.stderr
@@ -160,6 +218,15 @@ class Workspace:
         result = CommandResult(list(args), code, out, err, int((time.monotonic() - start) * 1000))
         self.history.append(result)
         return result
+
+    def add_file(self, name: str, text: str) -> None:
+        """Add a file the engine generates (never PR content) to the configuration root."""
+        path = self.dir / name
+        if path.exists() or "/" in name or "\\" in name:
+            raise TofuError(f"refusing to add {name!r}: it exists or is not a root file name")
+        path.write_text(text, encoding="utf-8", newline="\n")
+        if self.cfg.sandbox:
+            path.chmod(0o444)
 
     def init(self) -> CommandResult:
         result = self.run(
@@ -250,8 +317,14 @@ def version(cfg: TofuConfig) -> str | None:
     path = resolve_bin(cfg.bin)
     if not path:
         return None
-    proc = subprocess.run(
-        [path, "version"], capture_output=True, text=True, timeout=30, check=False, env=_env()
-    )
+    with tempfile.TemporaryDirectory(prefix="eg-tofu-home-") as home:
+        proc = subprocess.run(
+            [path, "version"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+            env=_env(Path(home)),
+        )
     first = proc.stdout.strip().splitlines()
     return first[0] if first else None

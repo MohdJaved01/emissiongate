@@ -71,6 +71,19 @@ def pr_repo(tmp_path_factory, estate) -> Path:
     )
     branch("json", {"leak.tf.json": '{"data": {"aws_caller_identity": {"me": {}}}}\n'})
     branch("json-ok", {"team.tf.json": '{"locals": {"team": "platform"}}\n'})
+    # Written for real AWS: no dummy keys or skip_* flags. With no credentials anywhere in tofu's
+    # environment, this plans only if the gate's offline override is applied (ADR-0024).
+    real = "".join(
+        f'provider "aws" {{\n{alias}  region = "{region}"\n}}\n\n'
+        for alias, region in [
+            ("", "eu-west-1"),
+            ('  alias  = "eu_west_1"\n', "eu-west-1"),
+            ('  alias  = "eu_west_2"\n', "eu-west-2"),
+            ('  alias  = "us_east_1"\n', "us-east-1"),
+            ('  alias  = "us_west_2"\n', "us-west-2"),
+        ]
+    )
+    branch("real-provider", {"providers.tf": real})
     branch(
         "template-leak",
         {
@@ -137,6 +150,11 @@ def test_unscreened_code_is_not_planned(tmp_path, estate, pr_repo, head) -> None
     run = _gate(tmp_path, estate, pr_repo, head)
     assert run.result.status == "not_evaluated"
     assert "safety" in (run.comment or "")
+
+
+def test_provider_written_for_real_aws_plans_offline(tmp_path, estate, pr_repo) -> None:
+    run = _gate(tmp_path, estate, pr_repo, "real-provider")
+    assert run.result.status == "pass", run.result.reason
 
 
 def test_screened_json_configuration_is_planned(tmp_path, estate, pr_repo) -> None:
