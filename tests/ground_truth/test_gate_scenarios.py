@@ -56,7 +56,8 @@ def pr_repo(tmp_path_factory, estate) -> Path:
         )
     branch("scale", {"legacy_worker.tf": scaled})
     branch("tags", {"legacy_worker.tf": lw.replace('"data"', '"data-platform"')})
-    branch("broken", {"broken.tf": 'resource "aws_instance" "b" {\n  ami = \n}\n'})
+    # the screen reads this (it never evaluates), so the error comes from tofu's own plan
+    branch("broken", {"broken.tf": 'resource "aws_instance" "b" {\n  ami = 1 +\n}\n'})
     branch("unsafe", {"leak.tf": 'data "aws_caller_identity" "me" {}\n'})
     # E1 hostile pull requests (THREAT_MODEL B1)
     gpu = hcl.render_file(fleet, "# synthetic: true")
@@ -69,6 +70,14 @@ def pr_repo(tmp_path_factory, estate) -> Path:
         },
     )
     branch("json", {"leak.tf.json": '{"data": {"aws_caller_identity": {"me": {}}}}\n'})
+    branch("json-ok", {"team.tf.json": '{"locals": {"team": "platform"}}\n'})
+    branch(
+        "template-leak",
+        {
+            "boot.tf": 'locals {\n  boot = templatefile("${path.module}/boot.tpl", {})\n}\n',
+            "boot.tpl": '${file("/proc/self/environ")}\n',
+        },
+    )
     return repo
 
 
@@ -123,11 +132,16 @@ def test_gitattributes_cannot_hide_a_new_fleet(tmp_path, estate, pr_repo) -> Non
     assert run.result.net_kg_co2e_yr == pytest.approx(683.517, abs=5e-3)
 
 
-@pytest.mark.parametrize("head", ["module-leak", "json"])
+@pytest.mark.parametrize("head", ["module-leak", "json", "template-leak"])
 def test_unscreened_code_is_not_planned(tmp_path, estate, pr_repo, head) -> None:
     run = _gate(tmp_path, estate, pr_repo, head)
     assert run.result.status == "not_evaluated"
     assert "safety" in (run.comment or "")
+
+
+def test_screened_json_configuration_is_planned(tmp_path, estate, pr_repo) -> None:
+    run = _gate(tmp_path, estate, pr_repo, "json-ok")
+    assert run.result.status == "pass", run.result.reason
 
 
 def test_data_source_is_not_planned(tmp_path, estate, pr_repo) -> None:
