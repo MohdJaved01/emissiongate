@@ -249,9 +249,13 @@ class Workspace:
         """Write `files`, then fmt -check, validate, plan; restore the originals afterwards."""
         self._ensure_init()
         originals: dict[Path, str | None] = {}
+        # `files` come from the engine's renderers (core/patches), never from the PR. In sandbox
+        # mode only the files being patched become writable, and only for this check.
         for rel, text in (files or {}).items():
             path = self.dir / rel
             originals[path] = path.read_text(encoding="utf-8") if path.exists() else None
+            if path.exists():
+                path.chmod(0o644)
             path.write_text(text, encoding="utf-8", newline="\n")
         try:
             steps = [
@@ -279,8 +283,11 @@ class Workspace:
             for path, text in originals.items():
                 if text is None:
                     path.unlink(missing_ok=True)
-                else:
-                    path.write_text(text, encoding="utf-8", newline="\n")
+                    continue
+                path.chmod(0o644)
+                path.write_text(text, encoding="utf-8", newline="\n")
+                if self.cfg.sandbox:
+                    path.chmod(0o444)
 
     def plan_json(self) -> tuple[PlanResult, dict | None]:
         """Plan to a file and return `tofu show -json` of it (PR gate, M6.5)."""
