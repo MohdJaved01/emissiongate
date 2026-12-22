@@ -14,6 +14,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
@@ -58,3 +60,30 @@ jobs:
           name: offline-run
           path: ${{ runner.temp }}/offline-run/
           if-no-files-found: ignore
+
+  # E1 "Done when": the reference workflows (and this repository's) pass zizmor and actionlint.
+  workflow-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install zizmor and actionlint (each pinned by hash)
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          python -m pip install --require-hashes --no-deps -r .github/workflow-lint-requirements.txt
+          url="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}"
+          curl -sSfL -o "$RUNNER_TEMP/actionlint.tgz" \
+            "$url/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/actionlint.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/actionlint.tgz" -C "$RUNNER_TEMP" actionlint
+      - name: actionlint (with shellcheck on every run step)
+        run: '"$RUNNER_TEMP/actionlint" .github/workflows/*.yml estate-repo/.github/workflows/*.yml'
+      - name: zizmor (offline; any finding fails, suppressions are inline with a reason)
+        run: zizmor --offline .github/workflows estate-repo/.github/workflows

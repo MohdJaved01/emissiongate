@@ -8,7 +8,9 @@
 name: emissiongate-publish
 
 on:
-  workflow_run:
+  # The two-workflow pattern (ADR-0015, GATE §6): this job never checks out or runs PR code, and
+  # reads step 1's artefact only as schema-validated, size-capped data bound to the head SHA.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [emissiongate-gate]
     types: [completed]
 
@@ -36,10 +38,8 @@ jobs:
       issues: read                # the eg/carbon-accepted label and who added it
       contents: read              # the default branch's .emissiongate/ policy
     steps:
-      - name: Paths outside any checkout
-        run: |
-          echo "EG_RUNS_DIR=$RUNNER_TEMP/eg-publish" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/evaluation"
+      - name: A directory for the artefact, outside any checkout
+        run: mkdir -p "$RUNNER_TEMP/evaluation"
 
       - name: Check out the default branch (trusted policy only; never the pull request)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -77,6 +77,7 @@ jobs:
       - name: Publish (comment and check run)
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          EG_RUNS_DIR: ${{ runner.temp }}/eg-publish   # step env, not $GITHUB_ENV (zizmor github-env)
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: >-

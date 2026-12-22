@@ -39,9 +39,11 @@ jobs:
     steps:
       - name: Trusted paths, all outside the pull request's checkout
         run: |
-          echo "EG_DATA_DIR=$RUNNER_TEMP/eg-data" >> "$GITHUB_ENV"
-          echo "EG_RUNS_DIR=$RUNNER_TEMP/eg-runs" >> "$GITHUB_ENV"
-          echo "EG_TOFU_PLUGIN_DIR=$GITHUB_WORKSPACE/engine/.tofu-providers" >> "$GITHUB_ENV"
+          {
+            echo "EG_DATA_DIR=$RUNNER_TEMP/eg-data"
+            echo "EG_RUNS_DIR=$RUNNER_TEMP/eg-runs"
+            echo "EG_TOFU_PLUGIN_DIR=$GITHUB_WORKSPACE/engine/.tofu-providers"
+          } >> "$GITHUB_ENV"
 
       - name: Check out the pull request (untrusted; base and head SHAs are needed)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
