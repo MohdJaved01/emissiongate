@@ -202,14 +202,15 @@ minimum controls.
   - A refusal stays "not evaluated" (since ADR-0022 a failing check by default).
   - Check the parser's licence. *(22 Dec: our own reader, Apache-2.0, no new dependency; ADR-0023,
     accepted.)*
-- [ ] **Sandboxed planning.** Defence in depth for sandbox mode. OpenTofu runs:
+- [x] **Sandboxed planning.** Defence in depth for sandbox mode. OpenTofu runs:
   - with no network, as an unprivileged user, on read-only inputs;
   - with its working and data directories outside the checkout;
   - with an environment allowlist instead of a denylist;
   - with a provider configuration that EmissionGate generates for offline use.
   *(22 Dec, ADR-0024: environment allowlist with an empty home and CLI config, read-only inputs,
   home and data directories outside the checkout, and a generated offline provider override are
-  built. No network and an unprivileged user: `scripts/sandbox.sh`, ADR-0025, accepted 22 Dec.)*
+  built. No network and an unprivileged user: `scripts/sandbox.sh` (bubblewrap), ADR-0025, accepted
+  22 Dec; CI runs the isolation check, all tests and the offline demo inside it.)*
 - [x] **Untrusted text in output.** Escape addresses, attribute values, tool errors and reasons for
   Markdown and HTML; cap their length; neutralise mentions and links. Validate attribute values against
   their expected formats before display.
