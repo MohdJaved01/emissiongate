@@ -87,8 +87,11 @@ done
 
 cwd="$(pwd)"
 set +e
+# bwrap drops every capability from a root child unless told; setpriv needs exactly these three to
+# switch to the sandbox user and empty the bounding set, after which the kernel clears them all.
 sudo bwrap --die-with-parent --new-session \
   --unshare-net --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try \
+  --cap-add CAP_SETUID --cap-add CAP_SETGID --cap-add CAP_SETPCAP \
   "${mounts[@]}" --chdir "$cwd" -- \
   setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs \
   --inh-caps=-all --bounding-set=-all -- \
