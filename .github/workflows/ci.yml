@@ -47,7 +47,7 @@ jobs:
         run: >-
           scripts/sandbox.sh --read .
           --write data --write .estate --write runs --write .eg-cache --write .pytest_cache --
-          make test demo-offline score
+          sh -c 'pwd; ls -la | head -20; exec make test demo-offline score'
       - name: Collect run artefacts (plain files only; the sandbox user wrote them)
         if: always()
         run: scripts/collect.sh runs "$RUNNER_TEMP/offline-run"
