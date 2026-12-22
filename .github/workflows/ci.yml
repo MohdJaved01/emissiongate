@@ -28,14 +28,27 @@ jobs:
         run: make providers
       - name: Lint
         run: make lint
-      - name: Test
-        run: make test
-      - name: Offline demo (no LLM, no GitHub token)
-        run: make demo-offline score
+      - name: Install bubblewrap (the sandbox; networked, before it)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+      # From here on nothing has network access (ADR-0025): the sandbox the reference workflow
+      # plans PRs in. The tests and the offline demo must pass inside it (invariant 10).
+      - name: Sandbox isolation holds (no network, no privileges, runner files out of reach)
+        run: >-
+          scripts/sandbox.sh --read . --write "$RUNNER_TEMP/eg-check" --
+          python3 scripts/check_sandbox.py --not-readable "$HOME/.profile"
+          --not-readable "$GITHUB_ENV" --not-writable . --not-writable "$RUNNER_TEMP"
+      - name: Test and offline demo (in the sandbox; no LLM, no GitHub token)
+        run: >-
+          scripts/sandbox.sh --read .
+          --write data --write .estate --write runs --write .eg-cache --write .pytest_cache --
+          make test demo-offline score
+      - name: Collect run artefacts (plain files only; the sandbox user wrote them)
+        if: always()
+        run: scripts/collect.sh runs "$RUNNER_TEMP/offline-run"
       - name: Upload run artefacts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: offline-run
-          path: runs/
+          path: ${{ runner.temp }}/offline-run/
           if-no-files-found: ignore
