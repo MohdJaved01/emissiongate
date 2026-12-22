@@ -1,6 +1,6 @@
 """E1/E7 reference workflows: least privilege, token never next to planning, actions pinned by SHA.
 
-Static checks over the YAML. `zizmor` and `actionlint` run on top of these in CI later (E1).
+Static checks over the YAML; `zizmor` and `actionlint` run on top of them in CI (workflow-lint).
 """
 
 from __future__ import annotations
@@ -126,3 +126,13 @@ def test_sandbox_script_drops_groups_privileges_and_network() -> None:
     flags = ("--unshare-net", "--unshare-pid", "--tmpfs /run", "--tmpfs /home", "--clear-groups")
     for needed in (*flags, "--no-new-privs", "--unshare-user", "env -i"):
         assert needed in text, needed
+
+
+def test_zizmor_suppressions_are_the_reviewed_ones() -> None:
+    # A new `zizmor: ignore` needs a reason next to it and a change here, reviewed like code.
+    found = {
+        (path.name, rule)
+        for path in ALL
+        for rule in re.findall(r"zizmor: ignore\[([a-z-]+)\]", path.read_text(encoding="utf-8"))
+    }
+    assert found == {("emissiongate-publish.yml", "dangerous-triggers")}, found
