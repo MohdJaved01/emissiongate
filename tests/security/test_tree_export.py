@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import dataclasses
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from emissiongate.tools import gitrefs
+from emissiongate.config import load_settings
+from emissiongate.orchestrator.gate import Gate
+from emissiongate.tools import gitrefs, tf
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -97,3 +102,41 @@ def test_submodules_are_refused(repo: Path, tmp_path: Path) -> None:
     _git(repo, "commit", "-q", "-m", "c")
     out = gitrefs.export_tree(repo, "HEAD", tmp_path / "out")
     assert any("vendor" in r and "submodule" in r for r in out.refused)
+
+
+def _index_symlink(repo: Path) -> None:
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
+        input=b"/proc/self/environ",
+        capture_output=True,
+        check=True,
+    )
+    blob = proc.stdout.decode().strip()
+    _git(repo, "update-index", "--add", "--cacheinfo", f"120000,{blob},leak.tpl")
+
+
+def _index_data_source(repo: Path) -> None:
+    (repo / "leak.tf").write_text('data "http" "x" {}\n', encoding="utf-8")
+    _git(repo, "add", "leak.tf")
+
+
+@pytest.mark.parametrize("plant", [_index_symlink, _index_data_source])
+def test_the_gate_never_plans_a_refused_tree(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plant
+) -> None:
+    """The gate acts on what the export and the screen refuse: no tofu workspace is made."""
+
+    def no_workspace(*_args: object) -> None:
+        raise AssertionError("tofu was given a refused tree")
+
+    monkeypatch.setattr(tf, "Workspace", no_workspace)
+    (repo / "main.tf").write_text("locals {}\n", encoding="utf-8")
+    _git(repo, "add", "main.tf")
+    _git(repo, "commit", "-q", "-m", "base")
+    _git(repo, "checkout", "-q", "-b", "pr")
+    plant(repo)
+    _git(repo, "commit", "-q", "-m", "pr")
+    settings = dataclasses.replace(load_settings(ROOT, ci=True), runs_dir=tmp_path / "runs")
+    run = Gate(settings, repo, "main", "pr").run()
+    assert run.result.status == "not_evaluated"
+    assert "leak" in (run.comment or "") and "safety" in (run.comment or "")

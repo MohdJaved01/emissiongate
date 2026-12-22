@@ -142,6 +142,10 @@ Region comes from the resource's provider configuration in the plan JSON. Tags-o
   read-only. Dummy AWS keys and a disabled metadata service in that environment back up the override.
   In the reference workflow the evaluate step runs in `scripts/sandbox.sh` (ADR-0025): no network
   at all, as a dedicated user with no groups, no sudo and no way to gain privileges.
+- **The sticky comment is the gate's own.** It updates only a comment its own account wrote, never one
+  that merely carries the marker, because whoever wrote a comment can edit it later. People with write
+  access can edit any comment, so rely on the check run. They could forge that too, from a workflow on
+  a branch of their own, until its source or `.github/**` is protected (THREAT_MODEL B5.12).
 - Dummy credentials and `-refresh=false`: planning never contacts AWS.
 
 ## 7. Calibration loop — predict on the PR, verify after deploy

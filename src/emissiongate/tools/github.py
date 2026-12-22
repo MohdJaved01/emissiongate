@@ -14,6 +14,7 @@ import httpx
 
 API = "https://api.github.com"
 MARKER = "<!-- emissiongate-gate -->"
+ACTIONS_LOGIN = "github-actions[bot]"
 ACK_PERMISSIONS = frozenset({"admin", "maintain", "write"})
 ACK_REVIEW_STATES = frozenset({"APPROVED", "COMMENTED"})
 CHECK_CONCLUSIONS = frozenset({"success", "failure", "neutral"})
@@ -28,6 +29,7 @@ class GitHub:
         if not token:
             raise GitHubError("GITHUB_TOKEN is not set in this process's environment")
         self.repo = repo
+        self._login: str | None = None  # looked up once, only if needed
         self._client = client or httpx.Client(
             base_url=API,
             timeout=15.0,
@@ -141,11 +143,29 @@ class GitHub:
 
     # ---- the only writes -----------------------------------------------------------------------
 
+    def _own_login(self) -> str:
+        """The account this token writes as. The Actions token may not read /user (HTTP 403), and
+        writes as `github-actions[bot]`. Any other failure propagates: guessing would post a second
+        comment, or pick someone else's."""
+        if self._login is None:
+            try:
+                self._login = str(self._request("GET", "/user").json()["login"])
+            except GitHubError as exc:
+                if "HTTP 403" not in str(exc):
+                    raise
+                self._login = ACTIONS_LOGIN
+        return self._login
+
     def upsert_comment(self, pr: int, body: str) -> str:
-        if MARKER not in body:
-            raise GitHubError("gate comment must carry the sticky marker")
+        """Update the gate's own sticky comment, or post it.
+
+        Anyone can post the marker, and whoever wrote a comment can edit it later, so a comment by
+        any other account, person or bot, is never reused (THREAT_MODEL B5.11)."""
+        if not body.startswith(MARKER):
+            raise GitHubError("gate comment must start with the sticky marker")
         for c in self.comments(pr):
-            if MARKER in (c.get("body") or ""):
+            author = (c.get("user") or {}).get("login")
+            if (c.get("body") or "").startswith(MARKER) and author == self._own_login():
                 resp = self._request(
                     "PATCH", f"/repos/{self.repo}/issues/comments/{c['id']}", json={"body": body}
                 )

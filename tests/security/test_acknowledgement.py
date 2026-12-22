@@ -139,15 +139,20 @@ def test_label_added_by_a_bot_is_not_an_acknowledgement() -> None:
     """An auto-labeler must not turn an unrelated review into an acceptance."""
     _mock(LABEL, [_review(body="fix the typo")], events=[_event("labeler", kind="Bot")])
     assert _gh().acceptance(7, "eg/carbon-accepted", head_sha=HEAD) == (None, None)
+    # The actor's type decides by itself, even if a person's review matches the login.
+    _mock(LABEL, [_review(login="alice")], events=[_event("alice", kind="Bot")])
+    assert _gh().acceptance(7, "eg/carbon-accepted", head_sha=HEAD) == (None, None)
 
 
 @respx.mock
-def test_label_and_reason_must_come_from_the_same_person() -> None:
-    """A triage-role author adds the label; a writer's unrelated review must not complete it."""
+@pytest.mark.parametrize("author_role", ["triage", "write", "admin"])
+def test_label_and_reason_must_come_from_the_same_person(author_role: str) -> None:
+    """The author adds the label; someone else's unrelated review must not become their reason,
+    least of all when the author can write, since the permission check then passes."""
     _mock(
         LABEL,
         [_review(login="alice", body="nit: rename")],
-        {"alice": "write", "author": "triage"},
+        {"alice": "write", "author": author_role},
         [_event("author")],
     )
     assert _gh().acceptance(7, "eg/carbon-accepted", head_sha=HEAD) == (None, None)

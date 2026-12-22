@@ -121,9 +121,35 @@ def test_ci_runs_the_tests_inside_the_sandbox() -> None:
     assert any("scripts/check_sandbox.py" in r and "sandbox.sh" in r for r in runs)
 
 
+def test_isolation_is_proved_before_untrusted_code_runs() -> None:
+    """check_sandbox.py runs inside the sandbox, with canaries, before the gate (reference workflow)
+    and before the tests (CI). CI also runs it outside the sandbox, where it must report failure."""
+    ci = [s.get("run", "") for s in _steps(_load(ROOT / ".github" / "workflows" / "ci.yml"))]
+    evaluate = [s.get("run", "") for s in _steps(_load(EVALUATE))]
+    for runs, work in ((ci, "make test"), (evaluate, "emissiongate gate --ci")):
+        proof = [
+            i
+            for i, r in enumerate(runs)
+            if "sandbox.sh --read" in r and "check_sandbox.py" in r and "eg-canary" in r
+        ]
+        (first,) = [i for i, r in enumerate(runs) if work in r]
+        assert len(proof) == 1 and proof[0] < first, work
+    (control,) = [r for r in ci if "--negative-control" in r]
+    assert control.startswith("python3 scripts/check_sandbox.py") and "sandbox.sh" not in control
+    for wf in (_load(EVALUATE), _load(ROOT / ".github" / "workflows" / "ci.yml")):
+        for step in _steps(wf):  # a failed proof must stop the job
+            if "check_sandbox.py" in step.get("run", ""):
+                assert "continue-on-error" not in step and "if" not in step
+                assert "||" not in step["run"] and "set +e" not in step["run"]
+        assert not any("continue-on-error" in job for job in wf["jobs"].values())
+    assert any("pgrep" in r and "exit 1" in r for r in ci)  # no process outlives the sandbox
+
+
 def test_sandbox_script_drops_groups_privileges_and_network() -> None:
-    text = (ROOT / "scripts" / "sandbox.sh").read_text(encoding="utf-8")
+    script = (ROOT / "scripts" / "sandbox.sh").read_text(encoding="utf-8")
+    text = "\n".join(ln for ln in script.splitlines() if not ln.lstrip().startswith("#"))
     flags = ("--unshare-net", "--unshare-pid", "--tmpfs /run", "--tmpfs /home", "--clear-groups")
+    flags += ("--die-with-parent", "--disable-userns")
     for needed in (*flags, "--no-new-privs", "--unshare-user", "env -i"):
         assert needed in text, needed
 
