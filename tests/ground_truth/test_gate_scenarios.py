@@ -56,7 +56,8 @@ def pr_repo(tmp_path_factory, estate) -> Path:
         )
     branch("scale", {"legacy_worker.tf": scaled})
     branch("tags", {"legacy_worker.tf": lw.replace('"data"', '"data-platform"')})
-    branch("broken", {"broken.tf": 'resource "aws_instance" "b" {\n  ami = \n}\n'})
+    # the screen reads this (it never evaluates), so the error comes from tofu's own plan
+    branch("broken", {"broken.tf": 'resource "aws_instance" "b" {\n  ami = 1 +\n}\n'})
     branch("unsafe", {"leak.tf": 'data "aws_caller_identity" "me" {}\n'})
     # E1 hostile pull requests (THREAT_MODEL B1)
     gpu = hcl.render_file(fleet, "# synthetic: true")
