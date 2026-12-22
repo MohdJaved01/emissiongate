@@ -94,13 +94,21 @@ for dir in ${git_safe[@]+"${git_safe[@]}"} ${writes[@]+"${writes[@]}"}; do
     parent="$(dirname "$parent")"
   done
 done
+# Only where it cannot traverse already: a named-user ACL entry overrides the "other"
+# permissions, so granting x where it has r-x would take reading away.
+granted=()
 ungrant() {
-  for dir in ${parents[@]+"${parents[@]}"}; do
+  for dir in ${granted[@]+"${granted[@]}"}; do
     sudo setfacl -x "u:$SANDBOX_USER" "$dir" 2>/dev/null || true
   done
 }
 trap ungrant EXIT
-for dir in ${parents[@]+"${parents[@]}"}; do sudo setfacl -m "u:$SANDBOX_USER:x" "$dir"; done
+for dir in ${parents[@]+"${parents[@]}"}; do
+  if ! sudo -u "$SANDBOX_USER" test -x "$dir"; then
+    sudo setfacl -m "u:$SANDBOX_USER:x" "$dir"
+    granted+=("$dir")
+  fi
+done
 
 envs=("PATH=$PATH" "HOME=/tmp" "TMPDIR=/tmp" "LANG=${LANG:-C.UTF-8}" "PYTHONDONTWRITEBYTECODE=1")
 # git refuses a repository owned by another user; name exactly the read-only trees as safe.
