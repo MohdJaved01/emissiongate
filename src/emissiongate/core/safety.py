@@ -88,6 +88,11 @@ AWS_SOURCES = frozenset(
 )
 OUTSIDE = "reads a file outside the configuration at plan time"
 DATA_SOURCE = "data sources are not planned (they can call out at plan time)"
+# Written by the gate into the root of each planned tree (ADR-0024); a PR may not use the name.
+OVERRIDE_FILE = "emissiongate_offline_override.tf"
+OVERRIDE_STEM = OVERRIDE_FILE.removesuffix(".tf")
+ALIAS = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")  # OpenTofu's own rule; also safe to render
+DUMMY_KEY = "emissiongate-offline"  # not a credential: AWS is never contacted
 
 
 def is_var_file(name: str) -> bool:
@@ -134,6 +139,13 @@ def _ignored_by_tofu(name: str, names: set[str]) -> bool:
         if name.endswith(tf):
             return name[: -len(tf)] + tofu in names
     return False
+
+
+def _mentions(item: hp.Item, key: str) -> bool:
+    """Whether `key` appears anywhere in an item, as a JSON key or as a token of its value."""
+    if item.body is not None and any(sub.name == key for sub in item.body):
+        return True
+    return any((t.kind == "ident" and t.value == key) or hp.literal((t,)) == key for t in item.expr)
 
 
 def _escapes(base_dir: str, rel: str) -> bool:
@@ -192,6 +204,11 @@ class _Screen:
                         self.problem(
                             req.line, f"provider source {src!r} is not in the vetted mirror"
                         )
+                    elif posixpath.dirname(self.name) == "" and _mentions(
+                        req, "configuration_aliases"
+                    ):
+                        # an alias with no provider block in the root gets no offline override
+                        self.problem(req.line, "configuration_aliases in the root module")
             self.walk(sub)
 
     def provider(self, it: hp.Item) -> None:
@@ -199,21 +216,30 @@ class _Screen:
         if label not in PROVIDERS:
             self.problem(it.line, f"provider {label!r} is not in the vetted mirror")
             return
-        settings = {sub.name: sub for sub in it.body or ()}
-        for sub in it.body or ():
+        body = it.body or ()
+        names = {sub.name for sub in body}
+        # In the root module the gate's generated override sets the offline settings
+        # (`offline_override`, ADR-0024), so they may be left out. Elsewhere it does not reach,
+        # so the block must carry them. Either way a value that undoes them is refused: override
+        # files merge in name order, and no file may weaken what another one set.
+        root = posixpath.dirname(self.name) == ""
+        for sub in body:
             if sub.name == "endpoints":
                 self.problem(sub.line, "custom provider endpoints")
             elif sub.name not in PROVIDER_SETTINGS:
                 self.problem(sub.line, f"provider setting {sub.name!r} is not in the allowlist")
-        for flag in OFFLINE_FLAGS:
-            got = settings.get(flag)
-            if got is None or tuple(t.value for t in got.expr) != ("true",):
-                self.problem(it.line, f"provider {label!r} must set {flag} = true")
-        for key in STATIC_KEYS:  # an empty key counts as unset, and the provider searches on
-            got = settings.get(key)
-            if got is None or not hp.literal(got.expr):
-                self.problem(it.line, f"provider {label!r} must set a dummy {key} (a plain string)")
-        if "alias" not in settings and posixpath.dirname(self.name) == "":
+            elif sub.name in OFFLINE_FLAGS and tuple(t.value for t in sub.expr) != ("true",):
+                self.problem(sub.line, f"provider {label!r} may only set {sub.name} = true")
+            elif sub.name in STATIC_KEYS and not hp.literal(sub.expr):
+                # an empty key counts as unset, and the provider then searches for credentials
+                self.problem(sub.line, f"provider {label!r} {sub.name} must be a plain string")
+            elif sub.name == "alias" and not ALIAS.fullmatch(hp.literal(sub.expr) or ""):
+                self.problem(sub.line, f"provider {label!r} alias must be a plain identifier")
+        if not root:
+            for flag in (*OFFLINE_FLAGS, *STATIC_KEYS):
+                if flag not in names:
+                    self.problem(it.line, f"provider {label!r} outside the root must set {flag}")
+        if "alias" not in names and root:
             self.default_provider = True
         self.walk(it)
 
@@ -323,6 +349,10 @@ def problems(files: Mapping[str, str | None]) -> list[str]:
     out: list[str] = []
     default_provider = aws_resources = False
     names = set(files)
+    for name in sorted(names):
+        parts = {part.lower() for part in name.split("/")}
+        if any(OVERRIDE_STEM + ext in parts for ext in CONFIG):
+            out.append(f"{name}: the file name is reserved for the gate's offline override")
     for name in sorted(n for n in files if loaded_by_tofu(n)):
         text = files[name]
         if text is None:
@@ -342,7 +372,45 @@ def problems(files: Mapping[str, str | None]) -> list[str]:
         default_provider |= screen.default_provider and not _ignored_by_tofu(name, names)
         aws_resources |= screen.aws_resources
     if aws_resources and not default_provider:
-        out.append(
-            'providers: the root module has no default provider "aws" block with offline settings'
-        )
+        out.append('providers: the root module has no default provider "aws" block')
     return out
+
+
+def offline_override(files: Mapping[str, str | None]) -> str:
+    """The override file the gate writes into the root before planning (ADR-0024).
+
+    It sets dummy keys and the offline `skip_*` flags on the default `provider "aws"` and on each
+    alias declared in the root, so a configuration written for real AWS plans without contacting
+    it. Call it only on a tree `problems()` passed: every root alias is then a plain string, and
+    no file sets a value that would undo these. It never sets a region: that comes from the
+    configuration, and the carbon figure depends on it.
+    """
+    names = set(files)
+    aliases: set[str | None] = set()
+    for name in sorted(names):
+        text = files[name]
+        if posixpath.dirname(name) or not name.endswith(CONFIG) or text is None:
+            continue
+        if _ignored_by_tofu(name, names):
+            continue
+        items = hp.parse_json(text) if name.endswith(".json") else hp.parse_native(text)
+        for it in items:
+            if it.name != "provider" or it.labels[:1] != ("aws",):
+                continue
+            alias = next((sub for sub in it.body or () if sub.name == "alias"), None)
+            value = hp.literal(alias.expr) if alias is not None else None
+            if value is not None and not ALIAS.fullmatch(value):
+                raise ValueError(f"{name}: alias {value!r} was not screened")
+            aliases.add(value)
+    blocks = []
+    for alias in sorted(aliases, key=lambda a: (a is not None, a or "")):
+        pairs = [("alias", f'"{alias}"')] if alias is not None else []
+        pairs += [(key, f'"{DUMMY_KEY}"') for key in STATIC_KEYS]
+        pairs += [(flag, "true") for flag in OFFLINE_FLAGS]
+        width = max(
+            len(k) for k, _ in pairs
+        )  # `tofu fmt` aligns the `=` (suggestion checks run it)
+        lines = [f"  {k.ljust(width)} = {v}" for k, v in pairs]
+        blocks.append('provider "aws" {\n' + "\n".join(lines) + "\n}\n")
+    head = "# Generated by EmissionGate for offline planning (ADR-0024). Not part of the PR.\n"
+    return head + "\n".join(blocks)

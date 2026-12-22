@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import pytest
 
-from emissiongate.core.safety import loaded_by_tofu, problems
+from emissiongate.core import hclparse as hp
+from emissiongate.core.safety import OVERRIDE_FILE, loaded_by_tofu, offline_override, problems
 
 PROVIDER = (
     'provider "aws" {\n'
@@ -132,20 +133,26 @@ def test_provider_settings_outside_the_allowlist_are_refused(setting: str) -> No
     assert problems({"providers.tf": provider, "main.tf": OK}), setting
 
 
-@pytest.mark.parametrize(
-    "drop", ["skip_credentials_validation", "skip_requesting_account_id", "skip_metadata_api_check"]
-)
-def test_provider_must_stay_offline(drop: str) -> None:
-    lines = [ln for ln in PROVIDER.splitlines(keepends=True) if drop not in ln]
-    assert problems({"providers.tf": "".join(lines), "main.tf": OK})
-    flipped = PROVIDER.replace(f"{drop.ljust(27)} = true", f"{drop.ljust(27)} = var.x")
+OFFLINE = ["skip_credentials_validation", "skip_requesting_account_id", "skip_metadata_api_check"]
+
+
+@pytest.mark.parametrize("drop", [*OFFLINE, "access_key", "secret_key"])
+def test_root_provider_may_leave_offline_settings_to_the_gate(drop: str) -> None:
+    # The gate's generated override sets them in the root (ADR-0024); outside it nothing does.
+    lines = "".join(ln for ln in PROVIDER.splitlines(keepends=True) if drop not in ln)
+    assert problems({"providers.tf": lines, "main.tf": OK}) == []
+    found = problems({"providers.tf": PROVIDER, "modules/m/p.tf": lines, "main.tf": OK})
+    assert any(f.startswith("modules/m/p.tf") and drop in f for f in found), found
+
+
+@pytest.mark.parametrize("flag", OFFLINE)
+@pytest.mark.parametrize("value", ["false", "var.x", '"true"'])
+def test_no_file_may_undo_an_offline_flag(flag: str, value: str) -> None:
+    # override files merge in name order, so a later one could undo the gate's otherwise
+    flipped = PROVIDER.replace(f"{flag.ljust(27)} = true", f"{flag.ljust(27)} = {value}")
     assert problems({"providers.tf": flipped, "main.tf": OK})
-
-
-@pytest.mark.parametrize("key", ["access_key", "secret_key"])
-def test_provider_needs_dummy_keys(key: str) -> None:
-    lines = [ln for ln in PROVIDER.splitlines(keepends=True) if key not in ln]
-    assert problems({"providers.tf": "".join(lines), "main.tf": OK})
+    late = f'provider "aws" {{\n  {flag} = {value}\n}}\n'
+    assert problems({"providers.tf": PROVIDER, "zzz_override.tf": late, "main.tf": OK})
 
 
 def test_resources_need_a_default_offline_provider_in_the_root() -> None:
@@ -354,3 +361,78 @@ def test_required_providers_source_must_be_the_mirror(req: str) -> None:
     assert screen(versions_tf=block.replace(req, ok)) == []
     doc = '{"terraform": {"required_providers": {"aws": {"source": "someone/aws"}}}}'
     assert screen(**{"versions.tf.json": doc})
+
+
+# --- sandboxed planning: the generated offline override (ADR-0024) ----------------------------
+
+REAL = (
+    'provider "aws" {\n  region = "eu-west-1"\n}\n\n'
+    'provider "aws" {\n  alias  = "use1"\n  region = "us-east-1"\n}\n'
+)
+
+
+def test_a_provider_written_for_real_aws_passes_and_gets_the_override() -> None:
+    files = {"providers.tf": REAL, "main.tf": OK, "modules/m/p.tf": PROVIDER}
+    assert problems(files) == []
+    text = offline_override(files)
+    items = hp.parse_native(text)
+    assert [it.labels for it in items] == [("aws",), ("aws",)]
+    for it, alias in zip(items, (None, "use1"), strict=True):
+        got = {sub.name: tuple(t.value for t in sub.expr) for sub in it.body or ()}
+        for flag in OFFLINE:
+            assert got[flag] == ("true",)
+        assert all(hp.literal(sub.expr) for sub in it.body or () if sub.name.endswith("_key"))
+        assert ("alias" in got) == (alias is not None)
+        assert "region" not in got  # the carbon figure depends on it; it stays the PR's
+    assert "modules" not in text and text.count('provider "aws"') == 2
+
+
+def test_override_ignores_files_tofu_does_not_load() -> None:
+    files = {
+        "providers.tf": REAL,
+        ".extra.tf": 'provider "aws" {\n  alias = "dot"\n}\n',
+        "shadow.tf": 'provider "aws" {\n  alias = "shadowed"\n}\n',
+        "shadow.tofu": "locals {}\n",
+    }
+    text = offline_override(files)
+    assert '"dot"' not in text and '"shadowed"' not in text and '"use1"' in text
+
+
+@pytest.mark.parametrize("alias", ['"x\\"\\n  endpoints {}"', "var.a", '"${var.a}"', '"1x"'])
+def test_aliases_must_be_identifiers(alias: str) -> None:
+    # the override renders the alias into HCL, so only an identifier may reach it
+    text = f'provider "aws" {{\n  alias = {alias}\n}}\n'
+    assert problems({"providers.tf": PROVIDER, "a.tf": text}), alias
+
+
+@pytest.mark.parametrize("ext", [".tf", ".tofu", ".tf.json", ".tofu.json"])
+def test_the_override_file_name_is_reserved(ext: str) -> None:
+    name = OVERRIDE_FILE.removesuffix(".tf") + ext
+    assert any(f.startswith(name) for f in problems({"providers.tf": PROVIDER, name: "{}"}))
+
+
+def test_root_configuration_aliases_are_refused() -> None:
+    # an alias with no provider block gets no override; tofu might give it an empty configuration
+    req = (
+        "terraform {\n  required_providers {\n    aws = {\n"
+        '      source                = "hashicorp/aws"\n'
+        "      configuration_aliases = [aws.ghost]\n    }\n  }\n}\n"
+    )
+    use = 'resource "aws_s3_bucket" "b" {\n  provider = aws.ghost\n}\n'
+    assert any("configuration_aliases" in f for f in screen(versions_tf=req, main_tf=use))
+    doc = '{"terraform": {"required_providers": {"aws": {"configuration_aliases": ["aws.g"]}}}}'
+    assert any("configuration_aliases" in f for f in screen(**{"v.tf.json": doc}))
+    # in a child module it only names what the root passes in, which the override covers
+    assert screen(modules__m__versions_tf=req) == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "emissiongate_offline_override.tf/x.txt",
+        "m/emissiongate_offline_override.tf",
+        "Emissiongate_Offline_Override.tf",
+    ],
+)
+def test_the_override_name_is_reserved_anywhere_and_in_any_case(name: str) -> None:
+    assert any(f.startswith(name) for f in problems({"providers.tf": PROVIDER, name: ""}))

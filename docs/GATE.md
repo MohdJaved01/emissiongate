@@ -127,13 +127,20 @@ Region comes from the resource's provider configuration in the plan JSON. Tags-o
 - **Screen before planning (ADR-0023).** Every file OpenTofu loads — `.tf`, `.tf.json`, `.tofu`,
   `.tofu.json` and auto-loaded variable files, in every directory — is read by a fail-closed HCL reader
   (`core/hclparse.py`) and must pass an allowlist (`core/safety.py`): allowed block types and AWS
-  provider settings (offline `skip_*` flags and dummy keys required), local modules, pure built-in
+  provider settings (none that undo the gate's offline override), local modules, pure built-in
   functions, and file functions only on visible paths inside the configuration, with `templatefile()`
   templates screened too. Anything else, or a file the reader cannot read with certainty, makes the PR
   "not evaluated". The reader is checked against the real `tofu` parser
   (`tests/security/test_hcl_differential.py`).
 - `tofu init -plugin-dir` from the vetted mirror means only the AWS provider is available. Untrusted HCL in
   a PR cannot pull in the `external` data source or any other provider that executes programs at plan time.
+- **Sandboxed planning (ADR-0024).** Provider settings are the gate's: it writes
+  `emissiongate_offline_override.tf` into the root of each planned copy, which sets dummy keys and the
+  `skip_*` flags on every root `provider "aws"`. A PR's provider block written for real AWS (just a
+  `region`) therefore plans offline; the region stays the PR's, since the carbon figure depends on it.
+  tofu inherits an allowlisted environment with an empty home and CLI config, and its inputs are
+  read-only. Dummy AWS keys and a disabled metadata service in that environment back up the override.
+  Network and user isolation come from the runner (reference workflow).
 - Dummy credentials and `-refresh=false`: planning never contacts AWS.
 
 ## 7. Calibration loop — predict on the PR, verify after deploy
