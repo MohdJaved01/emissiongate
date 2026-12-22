@@ -81,7 +81,7 @@ jobs:
       - name: Install EmissionGate, and bubblewrap for the sandbox
         run: |
           pip install -e engine
-          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap acl
 
       - name: Synthetic telemetry for observed utilisation (outside the checkout)
         run: emissiongate estate --telemetry-only --seed 42 --out "$EG_DATA_DIR"

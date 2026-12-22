@@ -30,6 +30,7 @@ usage() { echo "usage: $0 [--read DIR]... [--write DIR]... -- command [args...]"
 die() { echo "sandbox.sh: $*" >&2; exit 2; }
 
 command -v bwrap >/dev/null || die "bubblewrap (bwrap) is not installed"
+command -v setfacl >/dev/null || die "setfacl (package acl) is not installed"
 if ! id "$SANDBOX_USER" >/dev/null 2>&1; then
   sudo useradd --system --no-create-home --home-dir /nonexistent \
     --shell /usr/sbin/nologin "$SANDBOX_USER"
@@ -72,6 +73,25 @@ while [ "$#" -gt 0 ]; do
 done
 [ "$#" -gt 0 ] || usage
 for dir in ${writes[@]+"${writes[@]}"}; do mounts+=(--bind "$dir" "$dir"); done
+
+# bwrap opens the sources as the sandbox user, before it enters the namespaces, so each source's
+# parents need traversal (x only) for that moment. Inside, /home is an empty tmpfs and the host
+# filesystem is gone, so this exposes nothing to the command. The grants are removed afterwards.
+parents=()
+for dir in ${git_safe[@]+"${git_safe[@]}"} ${writes[@]+"${writes[@]}"}; do
+  parent="$(dirname "$dir")"
+  while [ "$parent" != / ]; do
+    parents+=("$parent")
+    parent="$(dirname "$parent")"
+  done
+done
+ungrant() {
+  for dir in ${parents[@]+"${parents[@]}"}; do
+    sudo setfacl -x "u:$SANDBOX_USER" "$dir" 2>/dev/null || true
+  done
+}
+trap ungrant EXIT
+for dir in ${parents[@]+"${parents[@]}"}; do sudo setfacl -m "u:$SANDBOX_USER:x" "$dir"; done
 
 envs=("PATH=$PATH" "HOME=/tmp" "TMPDIR=/tmp" "LANG=${LANG:-C.UTF-8}" "PYTHONDONTWRITEBYTECODE=1")
 # git refuses a repository owned by another user; name exactly the read-only trees as safe.

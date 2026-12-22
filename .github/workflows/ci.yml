@@ -29,7 +29,7 @@ jobs:
       - name: Lint
         run: make lint
       - name: Install bubblewrap (the sandbox; networked, before it)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap acl
       # From here on nothing has network access (ADR-0025): the sandbox the reference workflow
       # plans PRs in. The tests and the offline demo must pass inside it (invariant 10).
       - name: Sandbox isolation holds (no network, no privileges, runner files out of reach)
