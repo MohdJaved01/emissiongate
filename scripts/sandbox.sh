@@ -80,6 +80,8 @@ while [ "$#" -gt 0 ]; do
 done
 [ "$#" -gt 0 ] || usage
 for dir in ${writes[@]+"${writes[@]}"}; do mounts+=(--bind "$dir" "$dir"); done
+# The private /home holds only the parents bwrap made for those binds; nothing may be written there.
+mounts+=(--remount-ro /home --remount-ro /root)
 
 # bwrap opens the sources as the sandbox user, before it enters the namespaces, so each source's
 # parents need traversal (x only) for that moment. Inside, /home is an empty tmpfs and the host
