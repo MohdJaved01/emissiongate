@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,6 +35,19 @@ def estate(tmp_path_factory: pytest.TempPathFactory, factors: Factors) -> Estate
     return EstatePaths(data, tf, manifest)
 
 
+def tofu_missing(reason: str) -> None:
+    """Skip a tofu test, or fail it where CI requires tofu (EG_REQUIRE_TOFU=1): coverage the
+    threat model cites must not vanish quietly, for example inside the sandbox."""
+    if os.environ.get("EG_REQUIRE_TOFU") == "1":
+        pytest.fail(f"tofu is required here: {reason}")
+    pytest.skip(reason)
+
+
+@pytest.fixture(name="tofu_missing", scope="session")
+def _tofu_missing_fixture() -> Callable[[str], None]:
+    return tofu_missing
+
+
 @pytest.fixture(scope="session")
 def tofu_cfg() -> TofuConfig:
     settings = load_settings(ROOT)
@@ -44,7 +59,7 @@ def tofu_cfg() -> TofuConfig:
     try:
         check_ready(cfg)
     except TofuError as exc:
-        pytest.skip(f"tofu not available: {exc}")
+        tofu_missing(f"tofu not available: {exc}")
     return cfg
 
 

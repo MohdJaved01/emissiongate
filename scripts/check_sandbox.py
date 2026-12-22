@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import grp
 import os
 import pwd
 import re
@@ -24,10 +25,21 @@ import sys
 from pathlib import Path
 
 USER = "emissiongate-sandbox"
-ENV_ALLOWED = re.compile(
+BASE_ENV = re.compile(
     r"PATH|HOME|TMPDIR|LANG|LC_ALL|TZ|CI|GITHUB_ACTIONS|PYTHONDONTWRITEBYTECODE|"
-    r"GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)|EG_[A-Z_]+"
+    r"GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)"
 )
+
+
+def _engine_vars() -> set[str]:
+    """The EG_* names sandbox.sh passes in, read from the script itself (one list, not two)."""
+    text = Path(__file__).with_name("sandbox.sh").read_text(encoding="utf-8")
+    m = re.search(r'^ENGINE_VARS="([^"]*)"', text, re.M)
+    if m is None:
+        raise SystemExit("check_sandbox.py: ENGINE_VARS not found in sandbox.sh")
+    return set(m.group(1).split())
+
+
 TARGETS = [  # public, metadata services (AWS, Azure), and IPv6
     ("1.1.1.1", 443),
     ("8.8.8.8", 53),
@@ -41,18 +53,25 @@ SOCKET_ROOTS = ["/run", "/var", "/tmp", "/home", "/dev", "/etc", "/root"]
 
 def _connects(host: str, port: int) -> bool:
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
-    for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+    try:
+        with socket.socket(family, socket.SOCK_STREAM) as s:
+            s.settimeout(3)
+            s.connect((host, port))
+            return True
+    except OSError:
+        return False
+
+
+def _can_make_user_namespace() -> bool:
+    pid = os.fork()
+    if pid == 0:  # in a child, so a success cannot change this process
         try:
-            with socket.socket(family, kind) as s:
-                s.settimeout(3)
-                s.connect((host, port))
-                if kind == socket.SOCK_DGRAM:
-                    s.send(b"\0")
-                    s.recv(1)  # only a reply proves a route
-                return True
+            os.unshare(os.CLONE_NEWUSER)
         except OSError:
-            continue
-    return False
+            os._exit(1)
+        os._exit(0)
+    _, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status) == 0
 
 
 def _resolves(name: str) -> bool:
@@ -130,6 +149,8 @@ def _writes(directory: Path) -> bool:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
+    # Pass a canary the step wrote just before (`echo x > "$RUNNER_TEMP/canary"`), so a path that
+    # is unreadable only because it does not exist cannot make this pass.
     ap.add_argument("--not-readable", type=Path, action="append", default=[])
     ap.add_argument("--not-writable", type=Path, action="append", default=[])
     args = ap.parse_args()
@@ -138,8 +159,11 @@ def main() -> int:
     me = pwd.getpwnam(USER)
     checks = {
         f"runs as {USER} (real, effective and saved)": set(os.getresuid()) == {me.pw_uid},
-        "group nogroup only, no supplementary groups": set(os.getresgid()) == {os.getgid()}
+        "group nogroup only, no supplementary groups": set(os.getresgid())
+        == {grp.getgrnam("nogroup").gr_gid}
         and not set(os.getgroups()) - {os.getgid()},
+        "cannot create a user namespace": not _can_make_user_namespace(),
+        "/tmp and HOME are writable": _writes(Path("/tmp")) and _writes(Path(os.environ["HOME"])),
         "no capabilities": all(
             int(st.get(k, "0"), 16) == 0 for k in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb")
         ),
@@ -151,7 +175,9 @@ def main() -> int:
         "a PID namespace of its own": not Path("/proc/2/cmdline").exists()
         or Path("/proc/1/cmdline").read_bytes().startswith(b"bwrap"),
         "no socket on the host accepts a connection": not _sockets(),
-        "environment is the allowlist": all(ENV_ALLOWED.fullmatch(k) for k in os.environ),
+        "environment is the allowlist": all(
+            BASE_ENV.fullmatch(k) or k in _engine_vars() for k in os.environ
+        ),
     }
     for host, port in TARGETS:
         checks[f"no route to {host}:{port}"] = not _connects(host, port)

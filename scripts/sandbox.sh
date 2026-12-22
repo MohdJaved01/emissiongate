@@ -15,7 +15,9 @@
 #   - every --write directory must be new or empty. It is created for, and owned by, the sandbox
 #     user;
 #   - its environment is an allowlist: PATH, the locale, CI, GITHUB_ACTIONS and the engine's EG_*
-#     settings;
+#     settings (ENGINE_VARS below, which check_sandbox.py reads too);
+#   - it cannot create user namespaces of its own (--disable-userns), so it never holds
+#     capabilities, even namespaced ones;
 #   - when the command exits, every process left in the sandbox dies with it.
 # The script needs passwordless sudo and bubblewrap (`apt-get install bubblewrap` in an earlier
 # step, which has network). If either is missing it fails; it never runs the command unsandboxed.
@@ -25,7 +27,7 @@ SANDBOX_USER=emissiongate-sandbox
 ENGINE_VARS="EG_COUNTRY_ISO EG_DATA_DIR EG_DEVICE_LIFESPAN_YEARS EG_ESTATE_DIR EG_FACTORS_DIR
 EG_GRID_SNAPSHOT_DIR EG_LLM_PROVIDER EG_MODEL_LARGE EG_MODEL_SMALL EG_NUM_CTX EG_OLLAMA_URL
 EG_POLICY EG_PREDICTIONS_DIR EG_RUNS_DIR EG_THINK_LARGE EG_THINK_SMALL EG_TOFU_BIN
-EG_TOFU_PLUGIN_DIR"
+EG_TOFU_PLUGIN_DIR EG_REQUIRE_TOFU"
 usage() { echo "usage: $0 [--read DIR]... [--write DIR]... -- command [args...]" >&2; exit 2; }
 die() { echo "sandbox.sh: $*" >&2; exit 2; }
 
@@ -39,10 +41,15 @@ uid="$(id -u "$SANDBOX_USER")"
 gid="$(getent group nogroup | cut -d: -f3)"
 
 mounts=(
-  --ro-bind /usr /usr --ro-bind /etc /etc --ro-bind /opt /opt
+  --ro-bind /usr /usr --ro-bind /etc /etc
   --proc /proc --dev /dev
-  --tmpfs /tmp --tmpfs /run --tmpfs /var/tmp --tmpfs /home --tmpfs /root
+  --perms 01777 --tmpfs /tmp --perms 01777 --tmpfs /var/tmp
+  --tmpfs /run --tmpfs /home --tmpfs /root
 )
+# Interpreters from actions/setup-python live in the tool cache; nothing else under /opt is needed.
+if [ -d /opt/hostedtoolcache ]; then
+  mounts+=(--ro-bind /opt/hostedtoolcache /opt/hostedtoolcache)
+fi
 for link in bin sbin lib lib64 lib32; do  # merged-/usr systems: /bin -> usr/bin and so on
   if [ -L "/$link" ]; then mounts+=(--symlink "$(readlink "/$link")" "/$link"); fi
 done
@@ -111,7 +118,7 @@ set +e
 # unprivileged, through a user namespace. Ubuntu's AppArmor profile for bwrap allows that, and it
 # confines bwrap's child so that it holds no capabilities. bwrap itself drops them all, too.
 sudo setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs -- \
-  bwrap --die-with-parent --new-session \
+  bwrap --die-with-parent --new-session --disable-userns \
   --unshare-user --unshare-net --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try \
   "${mounts[@]}" --chdir "$cwd" -- \
   env -i "${envs[@]}" "$@"

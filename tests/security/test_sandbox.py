@@ -78,11 +78,11 @@ def test_inputs_are_read_only_in_sandbox_mode(tmp_path: Path) -> None:
 
 
 @pytest.mark.tofu
-def test_generated_override_is_tofu_formatted(tmp_path: Path) -> None:
+def test_generated_override_is_tofu_formatted(tmp_path: Path, tofu_missing) -> None:
     # the gate's suggestion checks run `tofu fmt -check` over the workspace, override included
     found = shutil.which("tofu")
     if not found:
-        pytest.skip("tofu not available")
+        tofu_missing("tofu not available")
     files = {"p.tf": 'provider "aws" {\n  region = "x"\n}\n\nprovider "aws" {\n  alias = "b"\n}\n'}
     (tmp_path / "o.tf").write_text(offline_override(files), encoding="utf-8", newline="\n")
     try:
@@ -94,5 +94,5 @@ def test_generated_override_is_tofu_formatted(tmp_path: Path) -> None:
             check=False,
         )
     except OSError as exc:
-        pytest.skip(f"tofu cannot run here: {exc}")
+        tofu_missing(f"tofu cannot run here: {exc}")
     assert proc.returncode == 0, proc.stdout

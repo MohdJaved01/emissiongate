@@ -82,15 +82,18 @@ jobs:
         run: |
           pip install -e engine
           sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap acl
+          # setup-opentofu puts tofu under the runner's temp directory, which the sandbox cannot see
+          sudo install -m 0755 "$(command -v tofu)" /usr/local/bin/tofu
 
       - name: Synthetic telemetry for observed utilisation (outside the checkout)
         run: emissiongate estate --telemetry-only --seed 42 --out "$EG_DATA_DIR"
 
       - name: Sandbox isolation holds (no network, no privileges, runner files out of reach)
-        run: >-
-          engine/scripts/sandbox.sh --read engine --write "$RUNNER_TEMP/eg-check" --
-          python3 engine/scripts/check_sandbox.py --not-readable "$HOME/.profile"
-          --not-readable "$GITHUB_ENV" --not-writable engine
+        run: |
+          echo canary > "$HOME/eg-canary" && echo canary > "$RUNNER_TEMP/eg-canary"
+          engine/scripts/sandbox.sh --read engine --write "$RUNNER_TEMP/eg-check" -- \
+            python3 engine/scripts/check_sandbox.py --not-readable "$HOME/eg-canary" \
+            --not-readable "$RUNNER_TEMP/eg-canary" --not-writable engine
 
       - name: Evaluate in the sandbox (plans base and head; no network, no token, never posts)
         env:
