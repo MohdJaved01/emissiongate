@@ -124,6 +124,14 @@ Region comes from the resource's provider configuration in the plan JSON. Tags-o
     `EmissionGate / carbon` (`checks: write`). It keeps its own ledger with the artefact's SHA-256.
   - Fork PRs work the same way. Make `EmissionGate / carbon` the required check, not the evaluate job.
   - `gate --ci --post` (one job) still works but warns: it holds the token while planning.
+- **Screen before planning (ADR-0023).** Every file OpenTofu loads — `.tf`, `.tf.json`, `.tofu`,
+  `.tofu.json` and auto-loaded variable files, in every directory — is read by a fail-closed HCL reader
+  (`core/hclparse.py`) and must pass an allowlist (`core/safety.py`): allowed block types and AWS
+  provider settings (offline `skip_*` flags and dummy keys required), local modules, pure built-in
+  functions, and file functions only on visible paths inside the configuration, with `templatefile()`
+  templates screened too. Anything else, or a file the reader cannot read with certainty, makes the PR
+  "not evaluated". The reader is checked against the real `tofu` parser
+  (`tests/security/test_hcl_differential.py`).
 - `tofu init -plugin-dir` from the vetted mirror means only the AWS provider is available. Untrusted HCL in
   a PR cannot pull in the `external` data source or any other provider that executes programs at plan time.
 - Dummy credentials and `-refresh=false`: planning never contacts AWS.

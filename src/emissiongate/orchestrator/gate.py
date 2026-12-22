@@ -29,7 +29,7 @@ from emissiongate.contracts import (
     Projection,
     Resource,
 )
-from emissiongate.core import energy, hcl, patches, safety
+from emissiongate.core import energy, hcl, hclparse, patches, safety
 from emissiongate.core import projection as pj
 from emissiongate.core.factors import FACTORS_FILE, FactorNotFound, Factors
 from emissiongate.core.ledger import Ledger
@@ -91,6 +91,16 @@ def _short(side: str, error: str) -> str:
     first = next((ln.strip() for ln in error.splitlines() if ln.strip()), "")
     detail = "; ".join(dict.fromkeys(errors)) or first
     return f"the {side} configuration does not plan ({detail[:300]})"
+
+
+def _screen_text(path: Path) -> str | None:
+    """A file's text for the safety screen: strict UTF-8 (what OpenTofu reads), else None."""
+    if path.stat().st_size > hclparse.MAX_CHARS * 4:
+        return None
+    try:
+        return path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        return None
 
 
 def _find_file(head_dir: Path, tf_type: str, name: str) -> str | None:
@@ -389,7 +399,8 @@ class Gate:
         finish = self._finisher(c, run_dir, tracker, t0, started, base_sha, head_sha)
 
         # Refused tree entries (symlinks, submodules) and every file OpenTofu loads, in every
-        # directory, go through the screen (THREAT_MODEL B1).
+        # directory, go through the screen (THREAT_MODEL B1). Other files are passed too, as the
+        # templates `templatefile()` may read.
         unsafe = [
             f"{side}/{p}"
             for side, tree in (("base", base_tree), ("head", head_tree))
@@ -397,13 +408,7 @@ class Gate:
         ] + [
             f"{side}/{p}"
             for side, d, tree in (("base", base_dir, base_tree), ("head", head_dir, head_tree))
-            for p in safety.problems(
-                {
-                    f: (d / f).read_text(encoding="utf-8", errors="replace")
-                    for f in tree.files
-                    if safety.loaded_by_tofu(f)
-                }
-            )
+            for p in safety.problems({f: _screen_text(d / f) for f in tree.files})
         ]
         if unsafe:
             c.ledger.append(
