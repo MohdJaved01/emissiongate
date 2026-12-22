@@ -124,5 +124,5 @@ def test_ci_runs_the_tests_inside_the_sandbox() -> None:
 def test_sandbox_script_drops_groups_privileges_and_network() -> None:
     text = (ROOT / "scripts" / "sandbox.sh").read_text(encoding="utf-8")
     flags = ("--unshare-net", "--unshare-pid", "--tmpfs /run", "--tmpfs /home", "--clear-groups")
-    for needed in (*flags, "--no-new-privs", "--bounding-set=-all", "env -i"):
+    for needed in (*flags, "--no-new-privs", "--unshare-user", "env -i"):
         assert needed in text, needed

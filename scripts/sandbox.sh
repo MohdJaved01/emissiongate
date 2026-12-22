@@ -11,7 +11,7 @@
 #     visible to it;
 #   - it runs as the dedicated system user emissiongate-sandbox, with group nogroup, no
 #     supplementary groups, no capabilities and no_new_privs, so sudo and setuid binaries
-#     cannot elevate;
+#     cannot elevate. bwrap runs unprivileged, as that user;
 #   - every --write directory must be new or empty. It is created for, and owned by, the sandbox
 #     user;
 #   - its environment is an allowlist: PATH, the locale, CI, GITHUB_ACTIONS and the engine's EG_*
@@ -87,14 +87,13 @@ done
 
 cwd="$(pwd)"
 set +e
-# bwrap drops every capability from a root child unless told; setpriv needs exactly these three to
-# switch to the sandbox user and empty the bounding set, after which the kernel clears them all.
-sudo bwrap --die-with-parent --new-session \
-  --unshare-net --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try \
-  --cap-add CAP_SETUID --cap-add CAP_SETGID --cap-add CAP_SETPCAP \
+# Drop to the sandbox user first (no groups, no_new_privs), then let bwrap build the namespaces
+# unprivileged, through a user namespace. Ubuntu's AppArmor profile for bwrap allows that, and it
+# confines bwrap's child so that it holds no capabilities. bwrap itself drops them all, too.
+sudo setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs -- \
+  bwrap --die-with-parent --new-session \
+  --unshare-user --unshare-net --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try \
   "${mounts[@]}" --chdir "$cwd" -- \
-  setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs \
-  --inh-caps=-all --bounding-set=-all -- \
   env -i "${envs[@]}" "$@"
 status=$?
 set -e
