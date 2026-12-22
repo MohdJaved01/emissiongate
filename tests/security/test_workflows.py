@@ -94,3 +94,35 @@ def test_publish_job_never_runs_pull_request_code() -> None:
     assert '--head-sha "$HEAD_SHA"' in runs
     env = next(s["env"] for s in _steps(wf) if "gate-publish" in s.get("run", ""))
     assert env["HEAD_SHA"] == "${{ github.event.workflow_run.head_sha }}"
+
+
+def test_evaluate_plans_only_inside_the_sandbox() -> None:
+    # ADR-0025: the step that plans PR code has no network and no privileges, and it may write
+    # only the runs directory, not the checkout
+    runs = [s.get("run", "") for s in _steps(_load(EVALUATE))]
+    (gate,) = [r for r in runs if "emissiongate gate" in r]
+    sandbox, _, command = gate.partition(" -- ")
+    assert sandbox.startswith("engine/scripts/sandbox.sh ")
+    assert command.lstrip().startswith("emissiongate gate --ci")
+    writes = re.findall(r"--write (\S+)", sandbox)
+    assert writes == ['"$EG_RUNS_DIR"'], writes  # never the checkout or the engine
+    # the runner user uploads only what collect.sh copied: no links the sandbox could plant
+    wf = _load(EVALUATE)
+    upload = next(s for s in _steps(wf) if s.get("uses", "").startswith("actions/upload-artifact"))
+    assert upload["with"]["path"] == "${{ runner.temp }}/eg-upload/"
+    assert any('collect.sh "$EG_RUNS_DIR"' in s.get("run", "") for s in _steps(wf))
+
+
+def test_ci_runs_the_tests_inside_the_sandbox() -> None:
+    runs = [s.get("run", "") for s in _steps(_load(ROOT / ".github" / "workflows" / "ci.yml"))]
+    (test,) = [r for r in runs if "make test" in r]
+    assert test.startswith("scripts/sandbox.sh --read . ")
+    assert "--write . " not in test  # only the generated directories, not the checkout
+    assert any("scripts/check_sandbox.py" in r and "sandbox.sh" in r for r in runs)
+
+
+def test_sandbox_script_drops_groups_privileges_and_network() -> None:
+    text = (ROOT / "scripts" / "sandbox.sh").read_text(encoding="utf-8")
+    flags = ("--unshare-net", "--unshare-pid", "--tmpfs /run", "--tmpfs /home", "--clear-groups")
+    for needed in (*flags, "--no-new-privs", "--unshare-user", "env -i"):
+        assert needed in text, needed

@@ -8,8 +8,11 @@
 # Trust layout (docs/THREAT_MODEL.md, B2): the pull request is checked out into estate/ and is the
 # only untrusted input. The engine, its provider mirror, telemetry, policy and outputs all live
 # outside estate/, and `--ci` refuses to run if any of them is configured inside it.
+# Planning runs in engine/scripts/sandbox.sh (ADR-0025): no network at all, as a dedicated user with
+# no groups, no sudo and no way to gain privileges, reading only what it is granted. Evaluate needs
+# no network once its inputs are in place, so egress is not restricted but removed.
 # Actions are pinned by full SHA (Dependabot proposes updates). Still to do before this is a
-# production reference (ENTERPRISE_READINESS E1/E2): pin the engine to a release, restrict egress.
+# production reference (ENTERPRISE_READINESS E1/E2): pin the engine to a release.
 name: emissiongate-gate
 
 on:
@@ -75,28 +78,45 @@ jobs:
         working-directory: engine/tofu
         run: tofu providers mirror "$EG_TOFU_PLUGIN_DIR"
 
-      - name: Install EmissionGate
-        run: pip install -e engine
+      - name: Install EmissionGate, and bubblewrap for the sandbox
+        run: |
+          pip install -e engine
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap acl
+          # setup-opentofu puts tofu under the runner's temp directory, which the sandbox cannot see
+          sudo install -m 0755 "$(command -v tofu)" /usr/local/bin/tofu
 
       - name: Synthetic telemetry for observed utilisation (outside the checkout)
         run: emissiongate estate --telemetry-only --seed 42 --out "$EG_DATA_DIR"
 
-      - name: Evaluate (plans base and head; no token, never posts)
+      - name: Sandbox isolation holds (no network, no privileges, runner files out of reach)
+        run: |
+          echo canary > "$HOME/eg-canary" && echo canary > "$RUNNER_TEMP/eg-canary"
+          engine/scripts/sandbox.sh --read engine --write "$RUNNER_TEMP/eg-check" -- \
+            python3 engine/scripts/check_sandbox.py --not-readable "$HOME/eg-canary" \
+            --not-readable "$RUNNER_TEMP/eg-canary" --not-writable engine
+
+      - name: Evaluate in the sandbox (plans base and head; no network, no token, never posts)
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: >-
+          engine/scripts/sandbox.sh
+          --read estate --read engine --read "$EG_DATA_DIR" --write "$EG_RUNS_DIR" --
           emissiongate gate --ci --config-from-base
           --estate-dir estate
           --base "$BASE_SHA" --head "$HEAD_SHA"
           --pr "$PR_NUMBER" --repo "$GITHUB_REPOSITORY"
+
+      - name: Collect the outputs (plain files only; the sandbox user wrote them)
+        if: always()
+        run: engine/scripts/collect.sh "$EG_RUNS_DIR" "$RUNNER_TEMP/eg-upload"
 
       - name: Keep the evaluation, prediction and ledger (read by step 2; calibration, GATE §7)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: emissiongate-gate-${{ github.event.pull_request.number }}
-          path: ${{ runner.temp }}/eg-runs/
+          path: ${{ runner.temp }}/eg-upload/
           retention-days: 90
           if-no-files-found: ignore

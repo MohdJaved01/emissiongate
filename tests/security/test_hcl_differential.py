@@ -64,14 +64,14 @@ JSON = {
 
 
 @pytest.fixture(scope="module")
-def tofu() -> str:
+def tofu(tofu_missing) -> str:
     found = shutil.which(load_settings(ROOT).tofu_bin)
     if not found:
-        pytest.skip("tofu not available")
+        tofu_missing("tofu not available")
     try:
         subprocess.run([found, "version"], capture_output=True, check=True, timeout=30)
     except (OSError, subprocess.SubprocessError) as exc:
-        pytest.skip(f"tofu cannot run here: {exc}")
+        tofu_missing(f"tofu cannot run here: {exc}")
     return found
 
 

@@ -140,7 +140,8 @@ Region comes from the resource's provider configuration in the plan JSON. Tags-o
   `region`) therefore plans offline; the region stays the PR's, since the carbon figure depends on it.
   tofu inherits an allowlisted environment with an empty home and CLI config, and its inputs are
   read-only. Dummy AWS keys and a disabled metadata service in that environment back up the override.
-  Network and user isolation come from the runner (reference workflow).
+  In the reference workflow the evaluate step runs in `scripts/sandbox.sh` (ADR-0025): no network
+  at all, as a dedicated user with no groups, no sudo and no way to gain privileges.
 - Dummy credentials and `-refresh=false`: planning never contacts AWS.
 
 ## 7. Calibration loop — predict on the PR, verify after deploy
