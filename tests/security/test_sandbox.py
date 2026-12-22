@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import os
+import shutil
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
 
+from emissiongate.core.safety import offline_override
 from emissiongate.tools import tf
 
 HOSTILE = {
@@ -72,3 +75,24 @@ def test_inputs_are_read_only_in_sandbox_mode(tmp_path: Path) -> None:
             (tmp_path / rel).write_text("x", encoding="utf-8")
     (tmp_path / "plan.bin").write_bytes(b"")  # tofu's own output still has somewhere to go
     tf._writable(tmp_path)
+
+
+@pytest.mark.tofu
+def test_generated_override_is_tofu_formatted(tmp_path: Path) -> None:
+    # the gate's suggestion checks run `tofu fmt -check` over the workspace, override included
+    found = shutil.which("tofu")
+    if not found:
+        pytest.skip("tofu not available")
+    files = {"p.tf": 'provider "aws" {\n  region = "x"\n}\n\nprovider "aws" {\n  alias = "b"\n}\n'}
+    (tmp_path / "o.tf").write_text(offline_override(files), encoding="utf-8", newline="\n")
+    try:
+        proc = subprocess.run(
+            [found, "fmt", "-check", "-diff", str(tmp_path / "o.tf")],
+            capture_output=True,
+            text=True,
+            env=tf._env(tmp_path / "home"),
+            check=False,
+        )
+    except OSError as exc:
+        pytest.skip(f"tofu cannot run here: {exc}")
+    assert proc.returncode == 0, proc.stdout
