@@ -13,6 +13,7 @@ from emissiongate.estate.generator import generate
 from emissiongate.tools.tf import TofuConfig, TofuError, check_ready
 
 ROOT = Path(__file__).resolve().parents[1]
+SKIPPED: list[str] = []
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,19 @@ def estate(tmp_path_factory: pytest.TempPathFactory, factors: Factors) -> Estate
     data, tf = base / "data", base / "estate"
     manifest = generate(42, data, tf, ROOT / "tofu" / "versions.tf", factors)
     return EstatePaths(data, tf, manifest)
+
+
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    if report.skipped:
+        SKIPPED.append(report.nodeid)
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """In CI (EG_REQUIRE_TOFU=1) a skipped test fails the run, however it was skipped: the threat
+    model cites these tests as proof."""
+    if os.environ.get("EG_REQUIRE_TOFU") == "1" and SKIPPED:
+        print("\nskipped, but CI requires every test:", *sorted(set(SKIPPED)), sep="\n  ")
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 def tofu_missing(reason: str) -> None:

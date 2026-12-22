@@ -11,6 +11,7 @@ from emissiongate.tools.github import MARKER, GitHub, GitHubError
 
 REPO = "owner/emissiongate-demo-estate"
 BASE = f"https://api.github.com/repos/{REPO}"
+BOT = {"login": "github-actions[bot]", "type": "Bot"}
 
 
 def _gh() -> GitHub:
@@ -19,10 +20,9 @@ def _gh() -> GitHub:
 
 @respx.mock
 def test_upsert_patches_the_sticky_comment() -> None:
+    respx.get("https://api.github.com/user").mock(return_value=httpx.Response(403, json={}))
     respx.get(f"{BASE}/issues/7/comments").mock(
-        return_value=httpx.Response(
-            200, json=[{"id": 42, "body": f"{MARKER}\nold", "user": {"login": "bot"}}]
-        )
+        return_value=httpx.Response(200, json=[{"id": 42, "body": f"{MARKER}\nold", "user": BOT}])
     )
     patch = respx.patch(f"{BASE}/issues/comments/42").mock(
         return_value=httpx.Response(200, json={"html_url": "https://example.invalid/c/42"})
@@ -39,6 +39,34 @@ def test_upsert_posts_when_no_sticky_comment() -> None:
     )
     _gh().upsert_comment(7, f"{MARKER}\nnew")
     assert post.called
+
+
+@respx.mock
+def test_upsert_with_a_personal_token_reuses_only_its_own_comment() -> None:
+    respx.get("https://api.github.com/user").mock(
+        return_value=httpx.Response(200, json={"login": "me"})
+    )
+    theirs = {"id": 1, "body": f"{MARKER}\n", "user": {"login": "you", "type": "User"}}
+    mine = {"id": 2, "body": f"{MARKER}\n", "user": {"login": "me", "type": "User"}}
+    respx.get(f"{BASE}/issues/7/comments").mock(
+        return_value=httpx.Response(200, json=[theirs, mine])
+    )
+    patch = respx.patch(f"{BASE}/issues/comments/2").mock(
+        return_value=httpx.Response(200, json={"html_url": "https://example.invalid/c/2"})
+    )
+    _gh().upsert_comment(7, f"{MARKER}\nnew")
+    assert patch.called
+
+
+@respx.mock
+def test_unknown_own_login_fails_instead_of_guessing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("emissiongate.tools.github.time.sleep", lambda _s: None)
+    respx.get("https://api.github.com/user").mock(return_value=httpx.Response(502))
+    respx.get(f"{BASE}/issues/7/comments").mock(
+        return_value=httpx.Response(200, json=[{"id": 42, "body": MARKER, "user": BOT}])
+    )
+    with pytest.raises(GitHubError):
+        _gh().upsert_comment(7, f"{MARKER}\nnew")
 
 
 def test_comment_without_marker_is_refused() -> None:

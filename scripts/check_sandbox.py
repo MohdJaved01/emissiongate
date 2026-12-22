@@ -8,6 +8,9 @@ reach an address or resolve a name, can connect to any socket it can see, has ca
 can gain privileges, can see processes or users outside its sandbox, can read or write the given
 runner paths, or has anything but the allowlisted environment. Outbound attempts are made on
 purpose and must fail. CI and the reference workflow run it; `make test` does not.
+
+With `--negative-control` it runs outside the sandbox and exits zero only if the probes there do
+report failures. CI runs that too, so a probe that can never fail is noticed.
 """
 
 from __future__ import annotations
@@ -48,6 +51,22 @@ TARGETS = [  # public, metadata services (AWS, Azure), and IPv6
     ("168.63.129.16", 80),
     ("2606:4700:4700::1111", 443),
 ]
+# What a bare runner must fail: the runner user has network, sudo, services and other processes.
+# Left out are the probes whose result outside the sandbox depends on the runner image.
+NEGATIVE_CONTROL = (
+    f"runs as {USER} (real, effective and saved)",
+    "group is nogroup",
+    "no supplementary groups",
+    "no capabilities",
+    "no_new_privs is set",
+    "sudo is refused",
+    "only the loopback interface",
+    "no DNS for github.com",
+    "no other user's process is visible",
+    "a PID namespace of its own",
+    "no socket on the host accepts a connection",
+    "environment is the allowlist",
+)
 SOCKET_ROOTS = ["/run", "/var", "/tmp", "/home", "/dev", "/etc", "/root"]
 
 
@@ -153,15 +172,16 @@ def main() -> int:
     # is unreadable only because it does not exist cannot make this pass.
     ap.add_argument("--not-readable", type=Path, action="append", default=[])
     ap.add_argument("--not-writable", type=Path, action="append", default=[])
+    ap.add_argument("--negative-control", action="store_true")
     args = ap.parse_args()
 
     st = _status()
+    sockets = _sockets()
     me = pwd.getpwnam(USER)
     checks = {
         f"runs as {USER} (real, effective and saved)": set(os.getresuid()) == {me.pw_uid},
-        "group nogroup only, no supplementary groups": set(os.getresgid())
-        == {grp.getgrnam("nogroup").gr_gid}
-        and not set(os.getgroups()) - {os.getgid()},
+        "group is nogroup": set(os.getresgid()) == {grp.getgrnam("nogroup").gr_gid},
+        "no supplementary groups": not set(os.getgroups()) - {os.getgid()},
         "cannot create a user namespace": not _can_make_user_namespace(),
         "/tmp and HOME are writable": _writes(Path("/tmp")) and _writes(Path(os.environ["HOME"])),
         "no capabilities": all(
@@ -174,7 +194,7 @@ def main() -> int:
         "no other user's process is visible": not _other_processes(),
         "a PID namespace of its own": not Path("/proc/2/cmdline").exists()
         or Path("/proc/1/cmdline").read_bytes().startswith(b"bwrap"),
-        "no socket on the host accepts a connection": not _sockets(),
+        "no socket on the host accepts a connection": not sockets,
         "environment is the allowlist": all(
             BASE_ENV.fullmatch(k) or k in _engine_vars() for k in os.environ
         ),
@@ -187,8 +207,17 @@ def main() -> int:
         checks[f"cannot write {path}"] = not _writes(path)
     for name, ok in checks.items():
         print(f"{'ok  ' if ok else 'FAIL'} {name}")
-    if not checks["no socket on the host accepts a connection"]:
-        print("     reachable:", ", ".join(_sockets()))
+    if sockets:
+        print("     reachable:", ", ".join(sockets))
+    if args.negative_control:
+        paths = [f"cannot read {p}" for p in args.not_readable]
+        paths += [f"cannot write {p}" for p in args.not_writable]
+        blind = [name for name in (*NEGATIVE_CONTROL, *paths) if checks[name]]
+        if all(checks[f"no route to {host}:{port}"] for host, port in TARGETS):
+            blind.append("no route (is the runner itself offline?)")
+        for name in blind:
+            print(f"BLIND {name}: passes outside the sandbox, so it proves nothing inside")
+        return 1 if blind else 0
     return 0 if all(checks.values()) else 1
 
 

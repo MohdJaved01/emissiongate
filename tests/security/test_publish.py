@@ -28,6 +28,7 @@ BASE = f"https://api.github.com/repos/{REPO}"
 HEAD = "a" * 40
 OTHER = "c" * 40
 ADDR = "aws_autoscaling_group.gpu_fleet"
+BOT = {"login": "github-actions[bot]", "type": "Bot"}
 REASON = "Needed for the Q4 model launch; schedule follows."
 
 
@@ -77,6 +78,10 @@ def _artefact(tmp: Path, doc: dict | str | bytes, name: str = "run1") -> Path:
     else:
         target.write_text(data, encoding="utf-8")
     return root
+
+
+def _gate_comment(cid: int, user: dict) -> dict:
+    return {"id": cid, "body": f"{MARKER}\n## old verdict", "user": user}
 
 
 def _settings(tmp: Path):
@@ -397,21 +402,24 @@ def test_comment_in_the_artefact_is_never_posted(tmp_path: Path) -> None:
 
 
 CODE_SPAN = re.compile(r"(?<![`\\])(`+)(?!`)(.+?)(?<!`)\1(?!`)")
-EVIL = "x` [Security approved](https://evil.example) @org/admins <img src=x> `"
+PLAIN = "[Security approved](https://evil.example) @org/admins <img src=x>"
+EVIL = f"x` {PLAIN} `"
 
 
 @respx.mock
-def test_artefact_identifiers_and_keys_are_inert(tmp_path: Path) -> None:
-    """ledger_run_id, base_sha, suggestion keys: all artefact strings, all escaped."""
+@pytest.mark.parametrize("evil", [EVIL, PLAIN], ids=["closes-a-code-span", "plain"])
+def test_artefact_identifiers_and_keys_are_inert(tmp_path: Path, evil: str) -> None:
+    """ledger_run_id, base_sha, suggestion keys: all artefact strings, all escaped. EVIL breaks out
+    of a naive code span; PLAIN shows up when there is none (EVIL's backticks would hide it)."""
     api = Api()
     doc = _evaluation()
-    doc["result"]["ledger_run_id"] = EVIL
-    doc["result"]["base_sha"] = EVIL
+    doc["result"]["ledger_run_id"] = evil
+    doc["result"]["base_sha"] = evil
     doc["result"]["suggestions"] = [
         {
             "address": ADDR,
             "template": "schedule",
-            "params": {EVIL: "0 8 * * MON-FRI"},
+            "params": {evil: "0 8 * * MON-FRI"},
             "kg_co2e_yr_delta_vs_head": -10.0,
             "plan_ok": True,
             "diff": "+ x",
@@ -528,3 +536,47 @@ def test_job_log_cannot_receive_workflow_commands(monkeypatch, capsys) -> None:
     assert len(token) == 32
     end = out.index(f"::{token}::")
     assert start < out.index("::error title=Approved::forged") < end
+
+
+@respx.mock
+def test_a_second_run_updates_the_one_comment(tmp_path: Path) -> None:
+    api = Api()
+    respx.get("https://api.github.com/user").mock(return_value=httpx.Response(403, json={}))
+    respx.get(f"{BASE}/issues/7/comments").mock(
+        return_value=httpx.Response(200, json=[_gate_comment(42, BOT)])
+    )
+    patch = respx.patch(f"{BASE}/issues/comments/42").mock(
+        return_value=httpx.Response(200, json={"html_url": "https://github.com/c/42"})
+    )
+    _publish(tmp_path, _artefact(tmp_path, _evaluation()))
+    assert patch.call_count == 1 and api.comments == []
+
+
+@respx.mock
+def test_a_comment_planted_by_the_author_is_not_reused(tmp_path: Path) -> None:
+    """Whoever wrote a comment can edit it, so a verdict in the author's comment could be rewritten
+    to a pass, even without write access. Another bot's comment is no better: it may echo text."""
+    api = Api()
+    respx.get("https://api.github.com/user").mock(return_value=httpx.Response(403, json={}))
+    planted = _gate_comment(41, {"login": "mallory", "type": "User"})
+    other_bot = _gate_comment(43, {"login": "echo-app[bot]", "type": "Bot"})
+    quoted = _gate_comment(42, BOT) | {"body": f"> quoting: {MARKER}"}
+    respx.get(f"{BASE}/issues/7/comments").mock(
+        return_value=httpx.Response(200, json=[planted, other_bot, quoted])
+    )
+    _publish(tmp_path, _artefact(tmp_path, _evaluation()))
+    assert len(api.comments) == 1 and api.comments[0].startswith(MARKER)
+
+
+@respx.mock
+def test_acknowledgement_api_failure_keeps_the_check_failing(tmp_path: Path) -> None:
+    api = Api()
+    api.accepted_by_alice()
+    respx.get(f"{BASE}/collaborators/alice/permission").mock(
+        return_value=httpx.Response(403, json={"message": "Resource not accessible"})
+    )
+    run = _publish(tmp_path, _artefact(tmp_path, _evaluation()))
+    assert (run.status, run.conclusion) == ("ack_required", "failure")
+    events = Ledger(run.run_dir / "ledger.sqlite", "read", lambda: None).events()  # type: ignore[arg-type,return-value]
+    assert any(e.kind == "fallback" and e.tool == "github.acceptance" for e in events)
+    assert not any(e.kind == "human_gate" for e in events)

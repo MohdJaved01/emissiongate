@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import dataclasses
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from emissiongate import config
-from emissiongate.config import UntrustedInput, check_trusted, load_settings
+from emissiongate.config import (
+    TRUSTED_PATHS,
+    Settings,
+    UntrustedInput,
+    check_trusted,
+    load_settings,
+)
 from emissiongate.tools import gitrefs
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -92,6 +99,32 @@ def test_ci_mode_refuses_paths_inside_the_pull_request_tree(
         check_trusted(s, tree, strict=True)
 
 
+@pytest.mark.parametrize("name", TRUSTED_PATHS)
+def test_every_trusted_path_is_refused_inside_the_tree(tmp_path: Path, name: str) -> None:
+    workspace = tmp_path / "ws"
+    tree = workspace / "estate"
+    tree.mkdir(parents=True)
+    s = load_settings(workspace, ci=True)
+    clean = check_trusted(s, tree)
+    planted = dataclasses.replace(s, **{name: tree / "sub" / ".." / "planted"})
+    assert clean == [] and [p.split(" ")[0] for p in check_trusted(planted, tree)] == [name]
+
+
+def test_a_tofu_binary_inside_the_tree_is_refused(tmp_path: Path) -> None:
+    tree = tmp_path / "estate"
+    tree.mkdir()
+    (tree / "tofu").write_text("#!/bin/sh\n", encoding="utf-8")
+    s = dataclasses.replace(load_settings(tmp_path, ci=True), tofu_bin=str(tree / "tofu"))
+    assert any(p.startswith("tofu_bin") for p in check_trusted(s, tree))
+
+
+def test_every_path_setting_is_a_trusted_path() -> None:
+    """A new Path setting must join TRUSTED_PATHS, or say here why it may point into the PR."""
+    exempt = {"cwd", "estate_dir"}  # the job's workspace, and the pull request's checkout itself
+    paths = {f.name for f in dataclasses.fields(Settings) if "Path" in str(f.type)}
+    assert paths - exempt == set(TRUSTED_PATHS)
+
+
 def test_ci_mode_accepts_paths_outside_the_tree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -125,6 +158,40 @@ def test_policy_from_the_base_commit_not_the_head(tmp_path: Path) -> None:
         gitrefs.read_blob(repo, base, ".emissiongate/policy.yaml") == b"version: 1\nmarker: base\n"
     )
     assert gitrefs.read_blob(repo, base, ".emissiongate/absent.yaml") is None
+
+
+def test_the_gate_reads_policy_from_the_base_commit(tmp_path: Path) -> None:
+    """The gate itself, not only the helper: a PR that rewrites its own policy changes nothing. The
+    planted data source ends the run at the screen, so this needs no tofu."""
+    from emissiongate.core.ledger import Ledger
+    from emissiongate.orchestrator.gate import Gate
+
+    repo = tmp_path / "repo"
+    config = repo / ".emissiongate"
+    config.mkdir(parents=True)
+    _git(repo, "init", "-b", "main", "-q")
+    _git(repo, "config", "user.email", "test@example.invalid")
+    _git(repo, "config", "user.name", "sec-test")
+    names = ("policy.yaml", "suppressions.yaml")
+    for name in names:
+        (config / name).write_bytes((ROOT / name).read_bytes())
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "base")
+    base = gitrefs.rev_parse(repo, "HEAD")
+    _git(repo, "checkout", "-q", "-b", "pr")
+    for name in names:
+        (config / name).write_text("this: is not a policy\n", encoding="utf-8")
+    (repo / "leak.tf").write_text('data "http" "x" {}\n', encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "pr rewrites the policy")
+
+    s = dataclasses.replace(load_settings(ROOT, ci=True), runs_dir=tmp_path / "runs")
+    assert Gate(s, repo, "main", "pr", config_from_base=True).run().result.status == "not_evaluated"
+    (ledger_file,) = (tmp_path / "runs").glob("*/ledger.sqlite")
+    events = Ledger(ledger_file, "read", lambda: None).events()  # type: ignore[arg-type,return-value]
+    (start,) = [e.detail for e in events if e.kind == "transition" and "policy_source" in e.detail]
+    for key, name in zip(("policy_source", "suppressions_source"), names, strict=True):
+        assert start[key] == f"commit:{base}:.emissiongate/{name}"
 
 
 def test_ci_refusal_is_ledgered(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
