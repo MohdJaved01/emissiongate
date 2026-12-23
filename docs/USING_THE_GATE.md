@@ -127,7 +127,7 @@ emissiongate gate --estate-dir . --base <main commit> --head <PR commit> \
     that fails is dropped and logged. No LLM is involved.
     *PR #1: run the fleet 08:00–20:00 on weekdays with 2 servers, −439.4 kgCO2e/yr (range −709.7 to
     −169.1, assumed). The plan passed.*
-13. **Apply the thresholds** in `policy.yaml → gate` to the net change (table below).
+13. **Apply the thresholds** ([CONFIGURATION.md](CONFIGURATION.md)) to the net change (table below).
 
 ### Outcome — back on the PR
 
@@ -229,9 +229,9 @@ Without the Action, copy the workflows:
    assumed range. `prices_synthetic.json` there is optional: without a price the cost is "unknown", and
    the carbon figure and the check are not affected. Set `EG_DATA_ORIGIN: customer` in both workflows, so
    the comment does not call your figures synthetic.
-4. To set thresholds per repository, commit `.emissiongate/policy.yaml` (and optionally
-   `suppressions.yaml`) to the default branch. With `--config-from-base` the gate reads them from the
-   PR's base commit, so a PR cannot loosen its own check.
+4. To set thresholds, commit `.emissiongate/config.yml` to the default branch, or give every repository
+   your organisation's file ([CONFIGURATION.md](CONFIGURATION.md)). With `--config-from-base` the gate
+   reads the PR's base commit, so a PR cannot loosen its own check.
 5. Optionally, require the `EmissionGate / carbon` check in branch protection, so an unacknowledged
    increase blocks merge. Do not require the `evaluate` job: it passes whatever the carbon result.
    Leave `gate.not_evaluated_conclusion: failure` as shipped: GitHub counts a neutral check as

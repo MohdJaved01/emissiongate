@@ -61,6 +61,7 @@ def test_the_tables_were_read() -> None:
     built = {f"{b}.{n}" for b, last in expected.items() for n in range(1, last + 1)} | {
         "B2.5",
         "B2.6",
+        "B2.7",
         "B4.5",
         "B5.13",
         "B5.14",

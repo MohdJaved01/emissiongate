@@ -24,7 +24,8 @@ reports (a PR comment and a check, not a new PR).
    - suggestions: lower-carbon alternatives from the same patch templates the sweep uses, each already
      validated with `tofu plan`, each with its own delta
    - anything it could not quantify, and why
-3. The check result follows the thresholds in `policy.yaml → gate`:
+3. The check result follows the gate's thresholds, which a repository or an organisation can set
+   ([CONFIGURATION.md](CONFIGURATION.md)):
 
 | Net change | Check | What the human does |
 |---|---|---|
@@ -117,6 +118,7 @@ instances policy, is "not quantified" too. A change that moves no figure, to a t
 | PR changes anything under `.github/` | evaluation not trusted (the PR's own workflow files ran it); ledgered; no comment | ❌ fail — a maintainer merges workflow changes on their own |
 | PR targets a branch other than the default, or another open PR on the same commit does, or changes `.github/` | the check is per commit, so it cannot be trusted; ledgered; no comment | ❌ fail (ADR-0022) |
 | GitHub API error creating the check run | ledgered; a required check stays pending, so merge stays blocked | — |
+| resource protected, or without a required tag | no suggestion, noted in the comment; it is still measured (ADR-0033) | unaffected |
 | suggestion fails plan after 3 repairs | suggestion dropped, noted in the ledger | unaffected |
 
 ### On the changed lines
@@ -141,7 +143,7 @@ comment, the check or both.
     branch (`--base-branch`) and leave `.github/` unchanged, because a check run belongs to the
     commit. Non-finite or negative figures are refused. It
     re-derives the status in `core/verdict.py` with the default
-    branch's `.emissiongate/policy.yaml`, never accepts an acceptance from the artefact, looks up the
+    branch's configuration, never accepts an acceptance from the artefact, looks up the
     acknowledgement itself, re-renders the comment from the data, and sets the check run
     `EmissionGate / carbon` (`checks: write`). It keeps its own ledger with the artefact's SHA-256.
   - Fork PRs work the same way. Make `EmissionGate / carbon` the required check, not the evaluate job.

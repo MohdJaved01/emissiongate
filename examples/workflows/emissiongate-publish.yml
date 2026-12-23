@@ -29,7 +29,7 @@ jobs:
       checks: write # the check
       pull-requests: write # the comment
       issues: read # the acceptance label
-      contents: read # .emissiongate/policy.yaml
+      contents: read # .emissiongate/config.yml
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

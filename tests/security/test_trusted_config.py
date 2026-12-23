@@ -30,6 +30,7 @@ EG_VARS = (
     "EG_GRID_SNAPSHOT_DIR",
     "EG_PREDICTIONS_DIR",
     "EG_ESTATE_DIR",
+    "EG_ORG_CONFIG",
 )
 
 
@@ -221,6 +222,91 @@ def test_the_gate_reads_policy_from_the_base_commit(tmp_path: Path) -> None:
     (start,) = [e.detail for e in events if e.kind == "transition" and "policy_source" in e.detail]
     for key, name in zip(("policy_source", "suppressions_source"), names, strict=True):
         assert start[key] == f"commit:{base}:.emissiongate/{name}"
+
+
+def _config_repo(tmp: Path, files: dict[str, str]) -> Path:
+    repo = tmp / "repo"
+    (repo / ".emissiongate").mkdir(parents=True)
+    (repo / "leak.tf").write_text('data "http" "x" {}\n', encoding="utf-8")  # ends at the screen
+    for name, text in files.items():
+        (repo / ".emissiongate" / name).write_text(text, encoding="utf-8")
+    _git(repo, "init", "-b", "main", "-q")
+    _git(repo, "config", "user.email", "test@example.invalid")
+    _git(repo, "config", "user.name", "sec-test")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "base")
+    return repo
+
+
+def _configured_gate(tmp: Path, repo: Path, org: str | None = None):
+    from emissiongate.orchestrator.gate import Gate
+
+    if org is not None:
+        (tmp / "org").mkdir()
+        (tmp / "org" / "config.yml").write_text(org, encoding="utf-8")
+    s = dataclasses.replace(
+        load_settings(tmp / "elsewhere", ci=True),
+        runs_dir=tmp / "runs",
+        org_config=tmp / "org" if org is not None else None,
+    )
+    return Gate(s, repo, "main", "HEAD", config_from_base=True)
+
+
+def _ledger(tmp: Path) -> list:
+    from emissiongate.core.ledger import Ledger
+
+    (run_dir,) = (tmp / "runs").iterdir()
+    ledger = Ledger(run_dir / "ledger.sqlite", "read", lambda: None)  # type: ignore[arg-type,return-value]
+    return ledger.events()
+
+
+def test_config_yml_comes_from_the_base_commit_after_the_organisations(tmp_path: Path) -> None:
+    repo = _config_repo(
+        tmp_path, {"config.yml": "version: 1\ngate: {not_evaluated_conclusion: neutral}\n"}
+    )
+    base = gitrefs.rev_parse(repo, "HEAD")
+    _git(repo, "checkout", "-q", "-b", "pr")
+    (repo / ".emissiongate" / "config.yml").write_text(
+        "version: 1\ngate: {ack_kg_co2e_yr: 1.0e9}\n"
+    )
+    _git(repo, "commit", "-q", "-am", "pr raises its own threshold")
+    org = "version: 1\ngate: {warn_kg_co2e_yr: 3, not_evaluated_conclusion: failure}\n"
+    run = _configured_gate(tmp_path, repo, org).run()
+    assert run.result.status == "not_evaluated"
+    (start,) = [e for e in _ledger(tmp_path) if "policy_source" in e.detail]
+    source = start.detail["policy_source"]
+    assert "organisation:sha256:" in source and source.endswith(
+        f" + commit:{base}:.emissiongate/config.yml"
+    )
+
+
+@pytest.mark.parametrize(
+    ("files", "org", "why"),
+    [
+        ({"config.yml": "version: 1\ngate: {ack_kg_co2: 9}\n"}, None, "gate.ack_kg_co2: Extra"),
+        ({"config.yaml": "version: 1\n"}, None, "name it config.yml"),
+        ({"config.yml": "version: 1\n", "policy.yaml": "version: 1\n"}, None, "replaces every"),
+        ({"suppressions.yaml": "version: 1\n"}, "version: 1\n", "replaces every default"),
+        ({}, "version: 1\nmystery: 1\n", "organisation's configuration: mystery"),
+    ],
+)
+def test_an_unusable_configuration_stops_the_gate(tmp_path: Path, files, org, why: str) -> None:
+    """Never a run with the default instead of what someone wrote."""
+    from emissiongate.core.consumer import ConfigError
+
+    with pytest.raises(ConfigError, match=why):
+        _configured_gate(tmp_path, _config_repo(tmp_path, files), org).run()
+    last = _ledger(tmp_path)[-1]
+    assert last.kind == "error" and last.detail["configuration_refused"] is True
+
+
+def test_an_organisation_file_that_is_missing_is_not_ignored(tmp_path: Path) -> None:
+    from emissiongate.core.consumer import ConfigError
+
+    gate = _configured_gate(tmp_path, _config_repo(tmp_path, {}), "version: 1\n")
+    (tmp_path / "org" / "config.yml").unlink()
+    with pytest.raises(ConfigError, match=r"there is no config\.yml"):
+        gate.run()
 
 
 def test_ci_refusal_is_ledgered(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

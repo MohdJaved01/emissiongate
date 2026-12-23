@@ -83,6 +83,7 @@ class Settings:
     device_lifespan_years: float
     grid_snapshot_dir: Path
     predictions_dir: Path
+    org_config: Path | None = None  # a file, or a directory with config.yml (ADR-0033)
     ci: bool = False
     data_origin: DataOrigin | None = None  # None: not declared, and reported as such
 
@@ -134,6 +135,7 @@ def load_settings(
         for env_file in (cwd / ".env", cwd / ".env.example", PACKAGE_DATA / "defaults.env"):
             if env_file.exists():
                 _load(env_file)
+    org_config = _env("EG_ORG_CONFIG")
     embodied = _env("EG_DEVICE_EMBODIED_KG_CO2E")
     runs_dir = cwd / _env("EG_RUNS_DIR", "runs")
     predictions = runs_dir / "predictions" if ci else cwd / "fixtures" / "predictions"
@@ -161,6 +163,7 @@ def load_settings(
         grid_snapshot_dir=Path(_env("EG_GRID_SNAPSHOT_DIR", str(PACKAGE_DATA / "grid"))),
         # In CI the working directory may be the PR's tree, so the default follows runs_dir.
         predictions_dir=Path(_env("EG_PREDICTIONS_DIR", str(predictions))),
+        org_config=(cwd / org_config).resolve() if org_config else None,
         ci=ci,
         data_origin=_data_origin(),
     )
@@ -176,6 +179,7 @@ TRUSTED_PATHS = (
     "tofu_plugin_dir",
     "grid_snapshot_dir",
     "predictions_dir",
+    "org_config",
 )
 
 
@@ -191,7 +195,7 @@ def check_trusted(settings: Settings, untrusted_root: Path, strict: bool = False
     found = [
         f"{name} ({getattr(settings, name)}) is inside the pull request's tree"
         for name in TRUSTED_PATHS
-        if _inside(Path(getattr(settings, name)), untrusted_root)
+        if (path := getattr(settings, name)) is not None and _inside(path, untrusted_root)
     ]
     tofu = shutil.which(settings.tofu_bin) or settings.tofu_bin
     if Path(tofu).exists() and _inside(Path(tofu), untrusted_root):

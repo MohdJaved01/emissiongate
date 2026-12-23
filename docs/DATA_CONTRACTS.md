@@ -393,6 +393,10 @@ class Score(Frozen):
 
 ## Validation rules outside the type system
 
+- 23 Dec 2026 (E2, ADR-0033): `.emissiongate/config.yml` and an organisation's file follow `ConsumerConfig` in
+  `core/consumer.py`, published as `data/config.schema.json`. Every model there is strict: an unknown key is
+  an error.
+
 - 19 Nov 2026 (E1): `GateEvaluation` added. The gate is split into an unprivileged evaluate step
   and a privileged publish step; this is the artefact between them (GATE §5).
 

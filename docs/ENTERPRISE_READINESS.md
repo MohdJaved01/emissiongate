@@ -279,7 +279,8 @@ passes `zizmor` and `actionlint` with no high findings; the review has no open P
   - Validate `format_version` and enforce size limits.
   - Write recipes for Actions with an existing plan job, Atlantis, Spacelift, env0, Terramate and TFC
     agents.
-- [ ] **Consumer configuration.** `.emissiongate/config.yml` is versioned, validated against a JSON
+- [x] **Consumer configuration.** *(23 Dec, ADR-0033, [CONFIGURATION.md](CONFIGURATION.md). A
+  repository can still raise a threshold its organisation set; limits come with E5.)* `.emissiongate/config.yml` is versioned, validated against a JSON
   Schema, and read from the base commit. Organisation defaults come from a central repository.
   `emissiongate config validate` checks it.
 - [x] **SCM adapter.** *(23 Dec, ADR-0032. Tested against mocks; no GitHub Enterprise Server was

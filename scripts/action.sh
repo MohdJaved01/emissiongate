@@ -76,6 +76,16 @@ plan_file() {  # $1: name, $2: path. Checked here: inside the container every pa
   options+=("--$1" "/plans/$1.json")
 }
 
+org_config() {  # the organisation's defaults, from the workflow and never from the pull request
+  org=()
+  [ -n "${ORG_CONFIG:-}" ] || return 0
+  local dir
+  dir="$(realpath -e "$ORG_CONFIG")" || fail "org-config is missing: did its checkout step run?"
+  [ -f "$dir/config.yml" ] || fail "org-config must be a directory with a config.yml"
+  [[ "$dir/" != "$1/"* ]] || fail "org-config must be outside \`path\`"
+  org=(-v "$dir:/org:ro" -e EG_ORG_CONFIG=/org)
+}
+
 evaluate() {
   [ -z "${GITHUB_TOKEN:-}" ] || fail "evaluate plans untrusted code and must not be given a token"
   need BASE_SHA '[0-9a-f]{40}' "base-sha must be a full commit SHA"
@@ -93,6 +103,7 @@ evaluate() {
     [[ "$data/" != "$estate/"* ]] || fail "telemetry must be outside the pull request's checkout"
     telemetry=(-v "$data:/data:ro" -e EG_DATA_DIR=/data)
   fi
+  org_config "$estate"
   if [ -n "${PLAN_JSON:-}" ]; then plan_file plan-json "$PLAN_JSON"; fi
   if [ -n "${BASE_PLAN:-}" ]; then plan_file base-plan "$BASE_PLAN"; fi
   if [ -n "${HEAD_PLAN:-}" ]; then plan_file head-plan "$HEAD_PLAN"; fi
@@ -100,7 +111,7 @@ evaluate() {
   fresh "$work/out"
   fresh "$evidence"
   said docker run "${locked[@]}" --network none -v "$estate:/estate:ro" -v "$work/out:/work" \
-    ${telemetry[@]+"${telemetry[@]}"} ${plans[@]+"${plans[@]}"} \
+    ${telemetry[@]+"${telemetry[@]}"} ${org[@]+"${org[@]}"} ${plans[@]+"${plans[@]}"} \
     -e EG_DATA_ORIGIN -e EG_COUNTRY_ISO "$img" \
     gate --ci --config-from-base --estate-dir /estate --base "$BASE_SHA" --head "$HEAD_SHA" \
     --pr "$PR_NUMBER" --repo "${GITHUB_REPOSITORY:?}" ${options[@]+"${options[@]}"} || code=$?
@@ -239,6 +250,13 @@ publish() {
   [ -n "${BASE_BRANCH:-}" ] || fail "base-branch is missing"
   local trusted img code=0 evaluation="$work/evaluation" ca=()
   trusted="$(realpath -e "${TARGET:?}")"
+  # Without the organisation's file gate-publish fails the check, and says why.
+  if [ -n "${ORG_CONFIG:-}" ] && [ ! -f "$ORG_CONFIG/config.yml" ]; then
+    fresh "$work/no-org-config"
+    org=(-v "$work/no-org-config:/org:ro" -e EG_ORG_CONFIG=/org)
+  else
+    org_config "$trusted"
+  fi
   if [ -n "${EVALUATION:-}" ]; then
     # A download that failed leaves nothing. Go on without it, so the check says "unusable" and an
     # older result does not stay in place.
@@ -259,7 +277,7 @@ publish() {
     [ "$(refusals)" -gt 0 ] || fail "the firewall rules did not take effect"
   fi
   said docker run "${locked[@]}" ${network[@]+"${network[@]}"} -v "$trusted:/estate:ro" \
-    -v "$evaluation:/evaluation:ro" -v "$work/out:/work" ${ca[@]+"${ca[@]}"} \
+    -v "$evaluation:/evaluation:ro" -v "$work/out:/work" ${ca[@]+"${ca[@]}"} ${org[@]+"${org[@]}"} \
     -e GITHUB_TOKEN -e "GITHUB_API_URL=$api_url" -e EG_DATA_ORIGIN "$img" \
     gate-publish --evaluation /evaluation --repo "${GITHUB_REPOSITORY:?}" --head-sha "$HEAD_SHA" \
     --base-branch "$BASE_BRANCH" --report "$REPORT" --config-repo /estate || code=$?

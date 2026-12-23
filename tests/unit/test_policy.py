@@ -56,6 +56,14 @@ def test_suppression_removes_intervention_until_expiry() -> None:
     assert "schedule" in v_later.allowed
 
 
+def test_a_suppression_may_name_the_address() -> None:
+    sup = {"suppressions": [{"resource_id": "aws_instance.web", "intervention": "*"}]}
+    p = Policy.from_docs(SETTINGS.policy(), sup)
+    r = _res({"Environment": "dev", "Owner": "x"})
+    assert not p.evaluate(r, TODAY).refused
+    assert p.evaluate(r.model_copy(update={"tf_address": "aws_instance.web"}), TODAY).refused
+
+
 @pytest.mark.parametrize(
     "schedule", [["0 8 1 * *", "0 20 1 * *"], ["0 8 * * *"], "daily", None, [1, 2]]
 )

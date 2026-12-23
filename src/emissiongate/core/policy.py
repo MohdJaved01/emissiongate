@@ -105,10 +105,11 @@ class Policy:
             return True
         return tags.get("Environment") in self.raw["schedule_allowed_environments"]
 
-    def _suppressed(self, resource_id: str, today: date) -> list[tuple[str, str]]:
+    def _suppressed(self, resource: Resource, today: date) -> list[tuple[str, str]]:
+        """An entry names a resource by its id or by its address in the code."""
         out = []
         for e in self.suppressions:
-            if e["resource_id"] != resource_id:
+            if e["resource_id"] not in (resource.resource_id, resource.tf_address):
                 continue
             until = e.get("until")
             if until and date.fromisoformat(str(until)) < today:
@@ -146,7 +147,7 @@ class Policy:
             allowed = []
         blocked = refusals + restrictions
 
-        suppressed = self._suppressed(resource.resource_id, today)
+        suppressed = self._suppressed(resource, today)
         suppressed_by = []
         for intervention, label in suppressed:
             allowed = [] if intervention == "*" else [i for i in allowed if i != intervention]

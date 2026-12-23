@@ -187,7 +187,7 @@ def check_output(
             f"Net change {net:+.1f} kgCO2e/yr (range {result.net_kg_co2e_yr_low:+.1f} to "
             f"{result.net_kg_co2e_yr_high:+.1f}).",
             f"Thresholds: warning at {float(gate_cfg['warn_kg_co2e_yr']):,.0f}, acknowledgement at "
-            f"{float(gate_cfg['ack_kg_co2e_yr']):,.0f} kgCO2e/yr (policy.yaml).",
+            f"{float(gate_cfg['ack_kg_co2e_yr']):,.0f} kgCO2e/yr (policy).",
         ]
     seen = sum(1 for c in result.changes if c.change != "unchanged")
     quantified = sum(1 for p in result.projections if p.quantified)
@@ -259,6 +259,15 @@ def check_unusable() -> tuple[str, str]:
         "evaluation unusable",
         "The evaluate job's artefact was missing, malformed, or not for this commit, so no result "
         "is published and this check fails closed. The publish job's log and ledger say why.",
+    )
+
+
+def check_configuration(problem: str) -> tuple[str, str]:
+    return (
+        "configuration not usable",
+        f"The gate's configuration on the default branch cannot be used: {text(problem, 1000)}. "
+        "Nothing is evaluated with a default in its place, so this check fails until it is fixed. "
+        "`emissiongate config validate` checks the file.",
     )
 
 

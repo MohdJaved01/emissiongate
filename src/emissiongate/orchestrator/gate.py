@@ -10,7 +10,6 @@ job result; it is ledgered and the comment stays in the job log.
 
 from __future__ import annotations
 
-import dataclasses
 import hashlib
 import json
 import re
@@ -36,6 +35,7 @@ from emissiongate.contracts import (
 )
 from emissiongate.core import energy, hcl, hclparse, locate, patches, planjson, safety
 from emissiongate.core import projection as pj
+from emissiongate.core.consumer import ConfigError
 from emissiongate.core.factors import FACTORS_FILE, FactorNotFound, Factors
 from emissiongate.core.ledger import Ledger
 from emissiongate.core.policy import Policy
@@ -43,6 +43,7 @@ from emissiongate.core.regions import region_time_zone
 from emissiongate.core.utilisation import summarise
 from emissiongate.core.verdict import conclusion, verdict
 from emissiongate.orchestrator.budget import Budget, BudgetExceeded
+from emissiongate.orchestrator.configuration import trusted_settings
 from emissiongate.orchestrator.measure import Tracker
 from emissiongate.tools import gitrefs, metrics, tf
 from emissiongate.tools.scm import Scm, ScmError
@@ -237,44 +238,6 @@ def _solve_u(factors: Factors, state: pj.UnitState, kg_target: float, u_gpu: flo
     return max(0.0, min(1.0, (kg_target - e0) / (e1 - e0)))
 
 
-def trusted_settings(
-    s: Settings, repo: Path, ref: str, tmp: Path, ledger: Ledger
-) -> tuple[Settings, dict[str, str]]:
-    """Settings with policy and suppressions read from commit `ref` of `repo` (THREAT_MODEL B2).
-
-    `.emissiongate/policy.yaml` and `.emissiongate/suppressions.yaml` are read from that commit's
-    tree (the base commit when evaluating, the default branch when publishing), when present;
-    otherwise the configured files apply. Every git read is ledgered (invariant 8).
-    """
-    sources = {"policy": str(s.policy_path), "suppressions": str(s.suppressions_path)}
-    sha = gitrefs.rev_parse(repo, ref)
-    ledger.append(
-        state=STATE,
-        kind="tool_call",
-        agent="diff_collector",
-        tool="git.rev_parse",
-        detail={"ref": ref, "sha": sha},
-    )
-    trusted = tmp / "trusted-config"
-    trusted.mkdir(exist_ok=True)
-    updates: dict[str, Path] = {}
-    for key, name in (("policy", "policy.yaml"), ("suppressions", "suppressions.yaml")):
-        path = f".emissiongate/{name}"
-        blob = gitrefs.read_blob(repo, sha, path)
-        ledger.append(
-            state=STATE,
-            kind="tool_call",
-            agent="diff_collector",
-            tool="git.read_blob",
-            detail={"sha": sha, "path": path, "found": blob is not None},
-        )
-        if blob is not None:
-            (trusted / name).write_bytes(blob)
-            updates[f"{key}_path"] = trusted / name
-            sources[key] = f"commit:{sha}:{path}"
-    return dataclasses.replace(s, **updates), sources
-
-
 def accept(
     ledger: Ledger, scm: Scm, pr: int, label: str, head_sha: str, net: float, state: str
 ) -> tuple[str | None, str | None]:
@@ -365,10 +328,18 @@ class Gate:
         self.plans = plans
 
     def _trusted_settings(self, tmp: Path, ledger: Ledger) -> tuple[Settings, dict[str, str]]:
-        if not self.config_from_base or self.estate_dir is None:
-            s = self.s
-            return s, {"policy": str(s.policy_path), "suppressions": str(s.suppressions_path)}
-        return trusted_settings(self.s, self.estate_dir, self.base_ref, tmp, ledger)
+        repo = self.estate_dir if self.config_from_base else None
+        try:
+            return trusted_settings(self.s, repo, self.base_ref, tmp, ledger, STATE)
+        except (ConfigError, gitrefs.GitError) as exc:
+            ledger.append(
+                state="REFUSED",
+                kind="error",
+                payload={"problem": str(exc)},
+                detail={"configuration_refused": True},
+            )
+            ledger.close()
+            raise
 
     def run(self) -> GateRun:
         with tempfile.TemporaryDirectory(prefix="eg-gate-") as tmp:
@@ -809,6 +780,25 @@ class Gate:
                 tf_file=file,
                 tf_address=unit.address,
             )
+            # The same guardrails as a sweep's pull request (invariant 6).
+            verdict = c.policy.evaluate(resource, self.clock().date())
+            if verdict.blocked_by or verdict.suppressed_by:
+                c.ledger.append(
+                    state=STATE,
+                    kind="decision",
+                    agent="strategist",
+                    detail={
+                        "address": p.address,
+                        "guardrails": ", ".join(verdict.blocked_by + verdict.suppressed_by),
+                        "allowed": ", ".join(verdict.allowed),
+                    },
+                )
+            if verdict.blocked_by:
+                c.notes.append(
+                    f"{p.address}: suggestions limited by policy ({', '.join(verdict.blocked_by)})"
+                )
+            if verdict.refused:
+                continue
             spec = factors.instance(unit.instance_type).value
             options: list[tuple[str, dict[str, str], pj.UnitState, float]] = []
             if spec.arch == "x86_64" and not spec.gpu_count:
@@ -848,6 +838,8 @@ class Gate:
                     options.append(("rightsize", {"target_instance_type": t}, state, u_new))
                     break
             for template, params, state, u in options:
+                if template not in verdict.allowed:
+                    continue
                 c.budget.check()
                 try:
                     files = patches.render(template, resource, text, params)  # type: ignore[arg-type]

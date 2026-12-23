@@ -1,0 +1,92 @@
+# Configuration
+
+For teams that use the gate. A repository needs no configuration; without a file, the defaults in
+[`policy.yaml`](../src/emissiongate/data/policy.yaml) apply. Why it works this way:
+[ADR-0033](adr/0033-consumer-configuration.md).
+
+## A repository's file
+
+Commit `.emissiongate/config.yml` to the default branch. Say only what should differ:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/MohdJaved01/emissiongate/main/src/emissiongate/data/config.schema.json
+version: 1
+gate:
+  warn_kg_co2e_yr: 50
+  ack_kg_co2e_yr: 250
+protected_tags:
+  - {key: Team, values: [payments], action: refuse}
+suppressions:
+  - resource_id: aws_autoscaling_group.batch
+    intervention: schedule
+    until: 2027-06-30
+    reason: runs a quarterly job that telemetry does not show
+```
+
+| Key | Meaning | Default |
+|---|---|---|
+| `version` | always `1`; the only required key | — |
+| `gate.warn_kg_co2e_yr` | net change per year that adds a warning | 25 |
+| `gate.ack_kg_co2e_yr` | net change per year that needs a human's acknowledgement | 100 |
+| `gate.ack_label` | the label that, with a review, acknowledges | `eg/carbon-accepted` |
+| `gate.not_evaluated_conclusion` | `failure` or `neutral`. GitHub counts `neutral` as passing | `failure` |
+| `gate.assumed_utilisation_band` | lowest and highest load assumed without telemetry | `[0.10, 0.90]` |
+| `gate.assumed_gpu_utilisation` | GPU load assumed without telemetry | 0.50 |
+| `gate.max_suggestions` | suggestions in one comment, 0 to 20 | 3 |
+| `gate.assumed_schedule` | weekly on and off time (cron) of a suggested schedule | weekdays 08:00 to 20:00 |
+| `schedule_allowed_environments` | `Environment` tags where a schedule may be suggested; replaces the list | dev, test, staging |
+| `required_tags` | a resource without one is protected; **added** to the defaults | Environment, Owner |
+| `protected_tags` | resources that are never touched (`refuse`) or only partly (`restrict`); **added** | [`policy.yaml`](../src/emissiongate/data/policy.yaml) |
+| `suppressions` | suggestions you do not want, until a date or for good. `resource_id` is the address in the code, `intervention` is `*` or one of `rightsize`, `schedule`, `graviton`, `storage_tier`, `time_shift`; **added** | none |
+
+Tags and suppressions limit what the gate **suggests**, never what it measures: a protected resource
+still counts in the net change. Because `Environment` and `Owner` are required by default, a resource
+without them gets no suggestion, and the comment says so.
+
+A pull request that edits the file is checked with the file as it was before. The new values apply once
+it is merged.
+
+**Check it before you commit.** This prints the gate settings it leads to, or every problem and exit
+code 2:
+
+```bash
+emissiongate config validate .emissiongate/config.yml
+```
+
+`emissiongate config schema` prints the JSON Schema. The schema helps an editor; `config validate` also
+checks what a schema cannot, for example that the warning threshold is not above the other one.
+
+**A file that cannot be used fails the check**, with the reason. That covers an unknown or repeated key, a
+wrong type, a key without a value and a YAML alias. The gate never goes on with a default in place of
+something you wrote.
+
+## An organisation's defaults
+
+Keep a `config.yml` with the same format in a repository of your own, and check it out in **both**
+workflows, pinned like any other dependency:
+
+```yaml
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: your-org/emissiongate-config # its config.yml is at the top
+          ref: 0000000000000000000000000000000000000000 # a full commit SHA
+          path: org
+          persist-credentials: false
+          # a private repository also needs `token`, read-only, from a GitHub App
+      - uses: MohdJaved01/emissiongate@0000000000000000000000000000000000000000 # as before
+        with:
+          org-config: org
+          # the other inputs stay as they are
+```
+
+The order is: the package's defaults, then the organisation's file, then the repository's. **A repository
+can still raise a threshold its organisation set.** Limits that a repository cannot pass are planned (E5);
+until then, protect `.emissiongate/` with CODEOWNERS. In the workflow on `pull_request`, avoid a secret for
+a private configuration repository: a pull request can change that workflow. A public or internal
+repository needs none.
+
+## Replacing every default
+
+`.emissiongate/policy.yaml` and `suppressions.yaml`, the older way, still replace the whole default file. They
+have no strict schema, and they do not follow later changes of the defaults. They cannot be used together
+with a `config.yml` or an organisation's file: the gate refuses the mixture.

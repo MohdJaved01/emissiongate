@@ -683,6 +683,32 @@ def test_only_what_the_workflow_asks_for_is_written(
     assert run.exit_code == 1  # the job itself still says that an acknowledgement is needed
 
 
+@pytest.mark.parametrize("bad", ["repository", "organisation"])
+@respx.mock
+def test_a_configuration_that_cannot_be_used_fails_the_check(
+    tmp_path: Path, monkeypatch, bad: str
+) -> None:
+    """The change that breaks it is merged by then, so the check must say what is wrong."""
+    api = Api()
+    kw = {}
+    if bad == "repository":
+        repo = _policy_repo(tmp_path, "ack_kg_co2e_yr: 100.0", "ack_kg_co2e_yr: 100.0")
+        (repo / ".emissiongate" / "config.yml").write_text("version: 1\n", encoding="utf-8")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "both kinds")
+        kw["config_repo"] = repo
+    else:
+        monkeypatch.setenv("EG_ORG_CONFIG", str(tmp_path / "nowhere"))
+    run = _publish(tmp_path, _artefact(tmp_path, _evaluation(after=0.0, status="pass")), **kw)
+    assert run.exit_code == 1 and api.comments == []
+    (check,) = api.checks
+    assert check["conclusion"] == "failure"
+    assert check["output"]["title"] == "configuration not usable"
+    assert ("replaces every default" if bad == "repository" else "there is no") in check["output"][
+        "summary"
+    ]
+
+
 @pytest.mark.parametrize("why", ["workflow", "artefact"])
 @respx.mock
 def test_a_refusal_replaces_the_comment_when_there_is_no_check(tmp_path: Path, why: str) -> None:

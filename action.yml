@@ -25,7 +25,7 @@ inputs:
   path:
     description: >-
       evaluate: the pull request's checkout, with full history. publish: a checkout of the default
-      branch, for `.emissiongate/policy.yaml`. Never the pull request's.
+      branch, for `.emissiongate/config.yml`. Never the pull request's.
     required: true
   telemetry:
     description: "evaluate: optional directory with metrics/ and prices, outside `path`. Read-only."
@@ -41,6 +41,11 @@ inputs:
     default: ""
   head-plan:
     description: "evaluate: see `base-plan`."
+    default: ""
+  org-config:
+    description: >-
+      Optional directory with your organisation's `config.yml`, checked out from a central repository.
+      The same in both commands. Never inside the pull request's checkout.
     default: ""
   runner-country:
     description: ISO 3166-1 alpha-3 country of the runner, for the gate's own footprint.
@@ -127,6 +132,7 @@ runs:
         COMMAND: ${{ inputs.command }}
         TARGET: ${{ inputs.path }}
         TELEMETRY: ${{ inputs.telemetry }}
+        ORG_CONFIG: ${{ inputs.org-config }}
         PLAN_JSON: ${{ inputs.plan-json }}
         BASE_PLAN: ${{ inputs.base-plan }}
         HEAD_PLAN: ${{ inputs.head-plan }}
