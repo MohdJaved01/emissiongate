@@ -15,7 +15,7 @@ import json
 import re
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -104,7 +104,7 @@ class _Ctx:
     factors: Factors
     prices: dict
     notes: list[str] = field(default_factory=list)
-    head_files: dict[str, str | None] = field(default_factory=dict)  # for annotations only
+    head_files: dict[str, str | None] = field(default_factory=dict)  # the code, by path
     sources: dict[str, list[SourceBlock]] = field(default_factory=dict)
 
 
@@ -304,12 +304,15 @@ def upsert(ledger: Ledger, scm: Scm, pr: int, comment: str, state: str) -> str |
     return url
 
 
-def _own_template(unit: Unit, head: dict[str, Unit]) -> bool:
+def _own_template(unit: Unit, head: dict[str, Unit], files: Mapping[str, str | None]) -> bool:
     """Whether the launch template with the group's name, which `rightsize` and `graviton` edit, is
-    the one it uses, and nothing else does. Otherwise the edit changes another group too, whose
-    tags may protect it and whose carbon the suggestion does not count."""
-    template = ("", f"aws_launch_template.{unit.name}")
-    return [u.group for u in head.values() if template in u.parts] == [unit.group]
+    the one it uses, and nothing else does. Otherwise the edit changes something else too, whose
+    tags may protect it and whose carbon the suggestion does not count. The plan does not resolve
+    every use (`mixed_instances_policy`, a fleet, a node group), so the code is asked as well."""
+    name = f"aws_launch_template.{unit.name}"
+    if [u.group for u in head.values() if ("", name) in u.parts] != [unit.group]:
+        return False
+    return locate.users(files, name) == {f"resource.aws_autoscaling_group.{unit.name}"}
 
 
 def _limited_note(limited: list[tuple[str, list[str]]]) -> str:
@@ -821,7 +824,7 @@ class Gate:
                 limited.append((p.address, blocked))
             if not allowed:
                 continue
-            own_template = _own_template(unit, head)
+            own_template = _own_template(unit, head, c.head_files)
             spec = factors.instance(unit.instance_type).value
             options: list[tuple[str, dict[str, str], pj.UnitState, float]] = []
             if spec.arch == "x86_64" and not spec.gpu_count:

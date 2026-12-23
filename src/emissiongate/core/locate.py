@@ -1,5 +1,5 @@
-"""Where a resource is written, and which lines a pull request adds. For annotations only: nothing
-here decides a figure or a verdict. Pure.
+"""Where a resource is written and used, and which lines a pull request adds. For annotations, and
+for what a suggestion may edit: nothing here decides a figure or a verdict. Pure.
 """
 
 from __future__ import annotations
@@ -72,6 +72,33 @@ class Sources:
         folder = self.config.directory(module, self.root)
         found = self.declared.get(folder, {}).get(name, []) if folder is not None else []
         return found[0] if len(found) == 1 else None
+
+
+def users(files: Mapping[str, str | None], resource: str) -> set[str] | None:
+    """The root module's blocks that mention `type.name`, as `resource.type.name`, `output.x` and so
+    on. None if that is not certain. A mention in a comment counts too."""
+    mention = re.compile(rf"(?<![\w.-]){re.escape(resource)}(?![\w-])")
+    out: set[str] = set()
+    for path, text in files.items():
+        if posixpath.dirname(path) or not path.endswith((*NATIVE, *JSON)):
+            continue
+        if text is None:
+            return None
+        if not mention.search(text):
+            continue
+        try:
+            items = [] if path.endswith(JSON) else hclparse.parse_native(text)
+        except hclparse.HCLSyntaxError:
+            return None
+        lines, found = text.split("\n"), 0
+        for item in items:
+            body = "\n".join(lines[item.line - 1 : max(item.line, item.end)])
+            if mention.search(body):
+                found += len(mention.findall(body))
+                out.add(".".join((item.name, *item.labels)))
+        if found != len(mention.findall(text)):  # outside every block: not understood
+            return None
+    return out
 
 
 def added_lines(patch: str | None) -> frozenset[int]:
