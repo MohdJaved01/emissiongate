@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -167,6 +168,27 @@ def test_a_planted_bare_repository_is_never_used(repo: Path, tmp_path: Path) -> 
         lambda: gitrefs.rev_parse(plant, missing),
         lambda: gitrefs.export_tree(plant, missing, tmp_path / "out"),
     ):
-        with pytest.raises(gitrefs.GitError):
+        # refused as a repository, not merely unable to find the object
+        with pytest.raises(gitrefs.GitError, match="cannot use bare repository"):
             read()
         assert not proof.exists()
+
+
+def test_every_git_call_is_hardened(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second line of defence, for a git too old for safe.bareRepository (before 2.38)."""
+    seen: list[tuple[list[str], dict[str, str]]] = []
+
+    def record(argv: list[str], **kw) -> subprocess.CompletedProcess[bytes]:
+        seen.append((argv, kw["env"]))
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    monkeypatch.setattr(gitrefs.subprocess, "run", record)
+    gitrefs._git(repo, "status")
+    ((argv, env),) = seen
+    before = argv[1 : argv.index("-C")]
+    settings = dict(v.split("=", 1) for v in before[1::2])
+    assert set(before[::2]) == {"-c"} and argv[argv.index("-C") + 1 :] == [str(repo), "status"]
+    assert settings["safe.bareRepository"] == "explicit"
+    assert settings["protocol.allow"] == "never" and settings["core.fsmonitor"] == "false"
+    assert settings["core.hooksPath"] == os.devnull
+    assert env["GIT_NO_LAZY_FETCH"] == "1"
