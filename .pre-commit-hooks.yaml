@@ -1,0 +1,23 @@
+# Hooks for https://pre-commit.com, run before a push (docs/LOCAL.md, ADR-0034). They inform: a push is
+# stopped only with `args: [--strict]`, or when the check cannot run at all.
+- id: emissiongate-docker
+  name: carbon of this change (EmissionGate, in Docker)
+  description: Compares the current commit with the default branch. Needs Docker and nothing else.
+  language: docker # built once from this repository's Dockerfile, whose inputs are pinned (ADR-0028)
+  entry: emissiongate gate --local
+  files: &infrastructure '\.(tf|tofu)(\.json)?$|\.tfvars(\.json)?$'
+  pass_filenames: false
+  require_serial: true
+  stages: [pre-push]
+  verbose: true # show the result also when it passes
+- id: emissiongate
+  name: carbon of this change (EmissionGate)
+  description: The same with your own OpenTofu and provider mirror. Faster, and needs the setup in docs/LOCAL.md.
+  language: python
+  # -I, or Python would import modules from the repository. Not the launcher: some machines block those.
+  entry: python -I -m emissiongate gate --local
+  files: *infrastructure
+  pass_filenames: false
+  require_serial: true
+  stages: [pre-push]
+  verbose: true

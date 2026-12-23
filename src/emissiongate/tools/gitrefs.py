@@ -50,7 +50,8 @@ def _git(repo: Path, *args: str, stdin: bytes | None = None) -> bytes:
         capture_output=True,
         timeout=60,
         check=False,
-        env=os.environ | {"GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"},
+        env=os.environ
+        | {"GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"},
     )
     if proc.returncode != 0:
         raise GitError(proc.stderr.decode("utf-8", errors="replace").strip()[:500])
@@ -59,6 +60,49 @@ def _git(repo: Path, *args: str, stdin: bytes | None = None) -> bytes:
 
 def rev_parse(repo: Path, ref: str) -> str:
     return _git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}").decode().strip()
+
+
+def toplevel(path: Path) -> Path:
+    return Path(_git(path, "rev-parse", "--show-toplevel").decode("utf-8").strip())
+
+
+def default_branch(repo: Path) -> str:
+    """The branch a pull request would go to: the remote's default, or a usual name."""
+    try:
+        return _git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").decode().strip()
+    except GitError:
+        pass
+    for name in ("origin/main", "origin/master", "main", "master"):
+        try:
+            rev_parse(repo, name)
+            return name
+        except GitError:
+            continue
+    raise GitError("the default branch is not known; name it with --base")
+
+
+def merge_base(repo: Path, a: str, b: str) -> str:
+    """The commit where `b` left `a`."""
+    one, two = rev_parse(repo, a), rev_parse(repo, b)
+    try:
+        return _git(repo, "merge-base", one, two).decode().strip()
+    except GitError:
+        raise GitError(f"{a} and {b[:12]} have no commit in common (a shallow clone?)") from None
+
+
+def _names(raw: bytes) -> list[str]:
+    return [n.decode("utf-8", errors="replace") for n in raw.split(b"\0") if n]
+
+
+def changed(repo: Path, a: str, b: str) -> list[str]:
+    """Paths that differ between two commits."""
+    return _names(_git(repo, "diff-tree", "-r", "-z", "--no-renames", "--name-only", a, b))
+
+
+def uncommitted(repo: Path) -> list[str]:
+    """Paths with changes that are in no commit, and new files."""
+    out = _git(repo, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")
+    return [n[3:] for n in _names(out)]
 
 
 def read_blob(repo: Path, sha: str, path: str) -> bytes | None:

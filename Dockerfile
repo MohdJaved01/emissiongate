@@ -74,10 +74,12 @@ RUN apt-get update -qq \
  && groupadd --gid 65532 emissiongate \
  && useradd --uid 65532 --gid 65532 --no-create-home --home-dir /tmp --shell /usr/sbin/nologin emissiongate \
  && install -d -o emissiongate -g emissiongate /work \
- && git config --system safe.directory /estate
+ && git config --system safe.directory /estate \
+ && git config --system --add safe.directory /src
 COPY --from=tools /out/ /
 COPY --from=engine /opt/venv /opt/venv
-# git refuses a repository owned by another user, so only the mount point for the checkout is named safe.
+# git refuses a repository owned by another user, so only the mount points for a checkout are named safe:
+# /estate, and /src, where pre-commit mounts it.
 # HOME is a tmpfs: with a read-only root, /tmp and /work are the only places to write.
 ENV PATH=/opt/venv/bin:/usr/local/bin:/usr/bin:/bin \
     HOME=/tmp \

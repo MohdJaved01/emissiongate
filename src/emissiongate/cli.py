@@ -27,6 +27,14 @@ app = typer.Typer(
     add_completion=False,
 )
 
+
+@app.callback()
+def _start() -> None:
+    # Windows looks for a program in the current directory before PATH, and that may be someone
+    # else's branch with a git.exe in it (THREAT_MODEL B2.8).
+    os.environ["NODEFAULTCURRENTDIRECTORYINEXEPATH"] = "1"  # case does not matter there
+
+
 config_app = typer.Typer(help="A repository's or an organisation's configuration.")
 app.add_typer(config_app, name="config", no_args_is_help=True)
 
@@ -337,8 +345,8 @@ def gate(
         None, "--base-plan", help="With --head-plan: compare two plans, one of each configuration."
     ),
     head_plan: Path | None = typer.Option(None, "--head-plan", help="See --base-plan."),
-    base: str = typer.Option("main", help="Base ref (the PR's target)."),
-    head: str = typer.Option("HEAD", help="Head ref (the PR's commit)."),
+    base: str = typer.Option("", help="Base ref (the PR's target). [default: main]"),
+    head: str = typer.Option("", help="Head ref (the PR's commit). [default: HEAD]"),
     pr: int = typer.Option(0, help="Pull request number (with --post)."),
     repo: str = typer.Option("", help="owner/name (with --post)."),
     post: bool = typer.Option(False, "--post", help="Upsert the PR comment; exit 1 if ack needed."),
@@ -354,8 +362,27 @@ def gate(
         help="Read .emissiongate/config.yml (or policy.yaml and suppressions.yaml) from the base "
         "commit.",
     ),
+    local: bool = typer.Option(
+        False,
+        "--local",
+        help="Before a push: compare the current commit with the point where it left the default "
+        "branch (or --base). Reads the repository's configuration from there.",
+    ),
+    strict: bool = typer.Option(
+        False, "--strict", help="With --local: exit 1 when the pull request's check would fail."
+    ),
 ) -> None:
     """Check a pull request's carbon delta before merge (GATE.md). Informs; humans decide."""
+    if strict and not local:
+        console.print("--strict needs --local")
+        raise typer.Exit(2)
+    if local:
+        if plan_json or base_plan or head_plan or post or ci or pr or repo:
+            console.print("--local goes only with --estate-dir, --base, --head and --strict")
+            raise typer.Exit(2)
+        _gate_local(estate_dir or Path.cwd(), base, head, strict)
+        return
+    base, head = base or "main", head or "HEAD"
     from emissiongate.config import UntrustedInput
     from emissiongate.core.policy import PolicyError
     from emissiongate.orchestrator.gate import Gate, PlanFiles
@@ -421,6 +448,77 @@ def gate(
     if result.url:
         console.print(f"comment: {result.url}")
     raise typer.Exit(result.exit_code)
+
+
+def _gate_local(start: Path, base: str, head: str, strict: bool) -> None:
+    """`gate --local`. Trusted inputs only, as in CI: the commit may be someone else's work. Exit
+    code 1 is for `--strict` alone, so whatever stops the run is 2."""
+    import sqlite3
+    import subprocess
+
+    from emissiongate.config import UntrustedInput
+    from emissiongate.core.ledger import LedgerWriteError
+    from emissiongate.core.policy import PolicyError
+    from emissiongate.orchestrator import local
+    from emissiongate.orchestrator.gate import Gate
+    from emissiongate.report.sanitize import plain
+    from emissiongate.tools import tf
+    from emissiongate.tools.gitrefs import GitError
+
+    try:
+        found = local.find(start, base, head)
+    except (GitError, OSError, subprocess.TimeoutExpired) as exc:
+        console.print(f"cannot compare: {exc}", markup=False)
+        raise typer.Exit(2) from exc
+    if found.uncommitted:
+        console.print(
+            f"{len(found.uncommitted)} changed infrastructure files are not committed, so they are "
+            f"not included: {', '.join(plain(f) for f in found.uncommitted[:5])}",
+            markup=False,
+        )
+    since = f"{found.branch} ({found.base[:7]})"
+    if not found.changed:
+        console.print(f"No infrastructure code changed since {since}.", markup=False)
+        return
+    home = local.folder()
+    try:
+        home.mkdir(parents=True, exist_ok=True)
+        settings = load_settings(home, ci=True)
+        tf.check_ready(tf.TofuConfig(bin=settings.tofu_bin, plugin_dir=settings.tofu_plugin_dir))
+        gate_run = Gate(
+            settings, found.repo, found.base, found.head, config_from_base=True, local=found
+        )
+        with local.alone(home, lambda: console.print("Waiting for another local run to end.")):
+            result = gate_run.run()
+    except (tf.TofuNotFound, tf.ProviderMirrorMissing) as exc:
+        console.print(f"cannot plan here: {exc}", markup=False)
+        console.print("See docs/LOCAL.md for the setup, or use the hook that runs in Docker.")
+        raise typer.Exit(2) from exc
+    except (UntrustedInput, PolicyError) as exc:
+        console.print(f"refused (configuration): {exc}", markup=False)
+        raise typer.Exit(2) from exc
+    except (
+        GitError,
+        tf.TofuError,
+        LedgerWriteError,
+        OSError,
+        ValueError,  # a setting or a file in the data folder that is not what it should be
+        sqlite3.Error,
+        subprocess.TimeoutExpired,
+    ) as exc:
+        console.print(f"the check could not run: {exc}", markup=False)
+        raise typer.Exit(2) from exc
+    r = result.result
+    if result.comment is None:
+        console.print("No resource changes.")
+    else:
+        _print_untrusted(result.comment)
+    console.print(
+        f"Since {since}: {r.status}, net {r.net_kg_co2e_yr:+.1f} kgCO2e/yr. On a pull request the "
+        f"check would {'fail' if result.failing else 'pass'}. Details: {result.run_dir}",
+        markup=False,
+    )
+    raise typer.Exit(1 if strict and result.failing else 0)
 
 
 @app.command("gate-publish")

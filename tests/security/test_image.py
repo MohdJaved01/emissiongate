@@ -56,7 +56,7 @@ def test_nothing_comes_from_another_image() -> None:
 
 def test_git_trusts_only_the_checkout_mount() -> None:
     (run,) = [v for k, v in STEPS if k == "RUN" and "git config" in v]
-    assert re.findall(r"safe\.directory (\S+)", run) == ["/estate"]
+    assert re.findall(r"safe\.directory (\S+)", run) == ["/estate", "/src"]
 
 
 def test_every_download_is_checked_by_sha256() -> None:

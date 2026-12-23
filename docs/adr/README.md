@@ -37,3 +37,4 @@ Short, immutable records. To change a decision, add a new ADR that supersedes th
 | [0031](0031-plan-json-mode.md) | The gate reads plans the customer already makes | accepted |
 | [0032](0032-one-scm-interface-and-annotations.md) | One SCM interface, GitHub Enterprise, and annotations on changed lines | accepted |
 | [0033](0033-consumer-configuration.md) | A strict configuration file that says only what differs | accepted |
+| [0034](0034-local-use.md) | The gate before a push: same check, trusted inputs, informs by default | accepted |
