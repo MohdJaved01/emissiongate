@@ -31,9 +31,36 @@ security advisory, with a CVE where one applies. Reporters are credited unless t
 | Version | Supported |
 |---|---|
 | `main` | yes — fixes land here first |
-| 0.1.x (hackathon build) | no — upgrade to `main` |
+| 0.2.x | yes, once 0.2.0 is on the [releases page](https://github.com/MohdJaved01/emissiongate/releases) |
+| 0.1.x (hackathon build, never released) | no |
 
-Once releases are published, the latest minor release and the one before it receive security fixes.
+The latest minor release and the one before it receive security fixes.
+
+## Verifying a release
+
+The image, the wheel and the sdist were built by this repository's workflows from a commit on `main`, and each has
+a signed statement that says so and that anyone can check ([ADR-0035](docs/adr/0035-release-pipeline.md)). You need the
+[GitHub CLI](https://cli.github.com), signed in. The release notes name the image by digest.
+
+```bash
+# the image: where it was built, and by what
+gh attestation verify oci://ghcr.io/mohdjaved01/emissiongate@sha256:DIGEST --repo MohdJaved01/emissiongate \
+  --signer-workflow MohdJaved01/emissiongate/.github/workflows/image.yml --source-ref refs/heads/main
+
+# the same with cosign, without a GitHub account
+cosign verify ghcr.io/mohdjaved01/emissiongate@sha256:DIGEST \
+  --certificate-identity https://github.com/MohdJaved01/emissiongate/.github/workflows/image.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+# the wheel and the sdist, after downloading them from the release
+gh attestation verify emissiongate-0.2.0-py3-none-any.whl --repo MohdJaved01/emissiongate \
+  --signer-workflow MohdJaved01/emissiongate/.github/workflows/release.yml
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+The files `image-amd64.cdx.json` and `image-arm64.cdx.json` in a release list what is in the image (CycloneDX). They are
+copies of statements signed for the image; the release workflow checked them, and `SHA256SUMS` covers them.
+The signature proves where a file came from. It does not say that the software has no flaws.
 
 ## Scope
 

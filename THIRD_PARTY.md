@@ -25,6 +25,9 @@ Verify licences at build time — licences change.
 | git | reads commits; in the container image, from Debian | GPL-2.0 |
 | Debian and `python:3.13-slim-trixie` | base of the container image; each package's licence is in `/usr/share/doc` | various free licences; Python: PSF |
 
+Beside each published image `ghcr.io/mohdjaved01/emissiongate:build-COMMIT-ARCH` there is one with `-sources` at the end of
+its tag. It holds the source code of OpenTofu, the AWS provider and every Debian package at the versions in the image.
+
 ## Test data
 
 | Component | Use | Licence |

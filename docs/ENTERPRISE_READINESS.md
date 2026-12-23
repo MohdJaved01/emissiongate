@@ -288,7 +288,8 @@ passes `zizmor` and `actionlint` with no high findings; the review has no open P
   permissions), with GitHub as the first implementation. The API base URL is configurable for GHES, and
   pagination has no 10-page cap.
 - [x] **Local use.** *(23 Dec, ADR-0034, [LOCAL.md](LOCAL.md).)* A pre-commit hook, and `emissiongate gate --local` before push.
-- [ ] **Release pipeline.**
+- [ ] **Release pipeline.** *(23 Dec, ADR-0035, [RELEASING.md](RELEASING.md): built; ticked when the first
+  release is out. The changelog is written by hand; immutable releases protect the tags.)*
   - Semantic versioning, a changelog (release-please or similar) and signed tags.
   - Each release ships: wheel, sdist, image, action tag, SBOM and provenance.
   - Verification steps documented.

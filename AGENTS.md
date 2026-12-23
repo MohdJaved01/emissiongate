@@ -88,6 +88,7 @@ scripts/               generate_estate.py, check_agent_files.py, codex-cloud-ins
 action.yml             the GitHub Action: evaluate | publish, in the image (ADR-0030; scripts/action.sh);
                        the workflows that use it are in examples/workflows/
 Dockerfile             the image: engine + pinned OpenTofu and provider (ADR-0028)
+image.lock             the published image and the hash of the files it was built from (ADR-0035)
 requirements/          hash-locked dependencies: runtime, dev, build (ADR-0027; written by `make lock`)
 runs/<run_id>/         ledger.sqlite, checkpoint.json, manifest.json, report.html, prs/*.md,
                        prediction.json (gate runs) — all gitignored; predictions return via sync-feedback
@@ -251,6 +252,7 @@ Single test: `.venv/bin/pytest tests/unit/test_energy.py -k gpu -q`
 | Tool setup: Codex, Claude Code, sandbox, cloud, reviews | `docs/DEVELOPING.md` |
 | Reviewer instructions | `docs/review/` |
 | Why a decision was made | `docs/adr/` |
+| Versions, the changelog, how a release is made | `CHANGELOG.md`, `docs/RELEASING.md` |
 | Licences and borrowed components | `THIRD_PARTY.md` |
 
 ## Code Review Rules

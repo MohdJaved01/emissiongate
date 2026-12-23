@@ -6,8 +6,8 @@
 #   publish   on workflow_run: comments and sets the check. Holds the token, never sees that code, and
 #             reaches nothing directly but GitHub's API.
 #
-# Pin it by full commit SHA. That also pins the engine, its factors, OpenTofu and the provider: until
-# an image is published, the Action builds it from this commit.
+# Pin it by full commit SHA. That also pins the engine, its factors, OpenTofu and the provider: a release
+# uses the signed image that image.lock names by digest, any other commit builds its own (ADR-0035).
 name: EmissionGate
 description: Carbon at merge time. Checks the kgCO2e change of an infrastructure pull request before merge.
 author: Mohd Javed
@@ -51,7 +51,9 @@ inputs:
     description: ISO 3166-1 alpha-3 country of the runner, for the gate's own footprint.
     default: USA
   image:
-    description: "Image to run, by digest (`name@sha256:…`). Empty: build it from this Action's commit."
+    description: >-
+      Image to run, by digest (`name@sha256:…`). Empty: the published image if there is one for this commit,
+      or else one built from it. `build`: always build.
     default: ""
   github-token:
     description: "publish only: `github.token` with checks and pull-requests write. Refused by evaluate."
