@@ -63,14 +63,16 @@ sed -i -E 's/^( *(min_size|max_size|desired_capacity) *= *).*/\110/' "$tmp/estat
 estate commit -q -a -m "scale out"
 gate=(gate --ci --estate-dir /estate --base main --head pr)
 expect() {  # the captured output of a gate run, which is shown when the result is wrong
-  grep -q "gate status: pass_with_warning" <<< "$1" || { echo "$1" | tail -40 >&2; fail "$2"; }
+  grep -q "gate status: $2" <<< "$1" || { echo "$1" | tail -40 >&2; fail "$3"; }
 }
 out="$(docker run "${locked[@]}" "${as_me[@]}" -v "$tmp/estate:/estate:ro" "$image" "${gate[@]}" 2>&1 || true)"
-expect "$out" "the documented command gave the wrong result"
+expect "$out" pass_with_warning "the documented command gave the wrong result"
 [ -s "$(find "$tmp/out/runs" -name evaluation.json)" ] || fail "no evaluation reached the host"
-# The image's own user, reading a checkout and telemetry that another user owns.
+# The image's own user, a checkout another user owns, and neither telemetry nor prices: assumed
+# utilisation puts the same change over the acknowledgement threshold, and the cost is unknown.
 out="$(docker run "${locked[@]}" --tmpfs /work:rw,noexec,nosuid,nodev,uid=65532,gid=65532,mode=0755 \
-  -v "$tmp/estate:/estate:ro" -v "$tmp/out/data:/data:ro" -e EG_DATA_DIR=/data "$image" "${gate[@]}" 2>&1 || true)"
-expect "$out" "the image's user cannot evaluate a mounted checkout"
+  -v "$tmp/estate:/estate:ro" "$image" "${gate[@]}" 2>&1 || true)"
+expect "$out" ack_required "the image's user cannot evaluate a mounted checkout"
+grep -q "cost unknown" <<< "$out" || fail "the comment does not say that the cost is unknown"
 echo "both users evaluated a read-only checkout from the host"
 docker image inspect "$image" --format '{{.Architecture}}: {{.Size}} bytes'

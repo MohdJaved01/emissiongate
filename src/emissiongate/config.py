@@ -17,6 +17,8 @@ from pathlib import Path
 import yaml
 from dotenv import load_dotenv
 
+from emissiongate.contracts import DataOrigin
+
 # Factors, the default policy, the provider constraint, the grid snapshot and default settings ship
 # inside the package (ADR-0026), so an installed wheel needs no checkout. Read-only: a run never
 # writes here.
@@ -33,6 +35,19 @@ def _first_existing(*candidates: Path) -> Path:
 def _env(name: str, default: str = "") -> str:
     value = os.environ.get(name, "")
     return value if value.strip() else default
+
+
+def _data_origin() -> DataOrigin | None:
+    """Whose data the figures describe, declared by whoever sets up the run (invariant 12). No
+    default: a wrong label on a published figure is worse than none."""
+    value = _env("EG_DATA_ORIGIN").strip()
+    if value == "synthetic":
+        return "synthetic"
+    if value == "customer":
+        return "customer"
+    if value:
+        raise ValueError(f"EG_DATA_ORIGIN must be synthetic or customer, not {value!r}")
+    return None
 
 
 @dataclass(frozen=True)
@@ -60,6 +75,7 @@ class Settings:
     grid_snapshot_dir: Path
     predictions_dir: Path
     ci: bool = False
+    data_origin: DataOrigin | None = None  # None: not declared, and reported as such
 
     def policy(self) -> dict:
         return load_yaml(self.policy_path)
@@ -137,6 +153,7 @@ def load_settings(
         # In CI the working directory may be the PR's tree, so the default follows runs_dir.
         predictions_dir=Path(_env("EG_PREDICTIONS_DIR", str(predictions))),
         ci=ci,
+        data_origin=_data_origin(),
     )
 
 

@@ -32,3 +32,4 @@ Short, immutable records. To change a decision, add a new ADR that supersedes th
 | [0026](0026-data-ships-inside-the-package.md) | Factors, default policy and other inputs ship inside the package | accepted; amends 0014 |
 | [0027](0027-dependencies-are-locked-with-hashes.md) | Python dependencies are locked with hashes and installed with pip | accepted |
 | [0028](0028-the-container-image.md) | The container image: pinned inputs, no network, no privileges | accepted |
+| [0029](0029-a-missing-price-does-not-withhold-carbon.md) | A missing price does not withhold the carbon figure | accepted |

@@ -580,3 +580,27 @@ def test_acknowledgement_api_failure_keeps_the_check_failing(tmp_path: Path) -> 
     events = Ledger(run.run_dir / "ledger.sqlite", "read", lambda: None).events()  # type: ignore[arg-type,return-value]
     assert any(e.kind == "fallback" and e.tool == "github.acceptance" for e in events)
     assert not any(e.kind == "human_gate" for e in events)
+
+
+@respx.mock
+@pytest.mark.parametrize("field", ["usd_synthetic_yr_delta", "kwh_yr_delta"])
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity", 1.7e308, -1e16])
+def test_cost_and_energy_figures_must_be_real_numbers(tmp_path: Path, field, value) -> None:
+    """They decide nothing, but "nan USD" in the gate's own comment is a forged figure too. A JSON
+    string "NaN" passes a check on the raw number."""
+    api = Api()
+    doc = _evaluation()
+    doc["result"]["projections"][0][field] = value
+    run = _publish(tmp_path, _artefact(tmp_path, doc))
+    assert run.conclusion == "failure" and run.status is None and api.comments == []
+
+
+@respx.mock
+def test_the_data_origin_is_the_publishers_own(tmp_path: Path, monkeypatch) -> None:
+    api = Api()
+    doc = _evaluation()
+    doc["result"]["data_origin"] = "customer"
+    monkeypatch.setenv("EG_DATA_ORIGIN", "synthetic")
+    _publish(tmp_path, _artefact(tmp_path, doc))
+    for body in (api.comments[0], api.checks[0]["output"]["summary"]):
+        assert "Data origin: synthetic." in body and "customer" not in body

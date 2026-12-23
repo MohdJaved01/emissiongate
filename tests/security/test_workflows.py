@@ -159,3 +159,12 @@ def test_zizmor_suppressions_are_the_reviewed_ones() -> None:
         for rule in re.findall(r"zizmor: ignore\[([a-z-]+)\]", path.read_text(encoding="utf-8"))
     }
     assert found == {("emissiongate-publish.yml", "dangerous-triggers")}, found
+
+
+def test_both_steps_declare_the_same_data_origin() -> None:
+    """Invariant 12: publish states its own setting, so the two workflows must agree."""
+    found = [
+        re.findall(r"EG_DATA_ORIGIN: (\w+)", path.read_text(encoding="utf-8"))
+        for path in (EVALUATE, PUBLISH)
+    ]
+    assert found == [["synthetic"], ["synthetic"]]
