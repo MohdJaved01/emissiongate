@@ -121,6 +121,7 @@ Boxes are ticked only when an item is complete. Partial work is listed here.
 |---|---|---|
 | E0 | demo warnings in README and USING_THE_GATE; `milestone` skill accepts `E<n>`; ADR-0018 to ADR-0021 accepted (19 Nov) and `AGENTS.md` invariants 10, 12, 13, 14 reworded, 15 added, `agent-check` passing; hackathon material in `docs/hackathon/`, augmentation log closed | ownership decided (19 Nov: the maintainer, personal project; `NOTICE`, `GOVERNANCE.md`); as reworded, invariant 12 (data origin on every figure, ADR-0019) and invariant 10 (gate egress blocked except to the SCM API, E1 reference workflow) are not yet met by the code |
 | E1 | trusted configuration (`--ci`, `--config-from-base`); tree export from git objects; acknowledgement bound to the head SHA with a permission check; escaped output; coverage in every comment; `tests/security/` | threat model written, not yet independently reviewed; security regression suite complete 23 Dec (each built control cites its tests, enforced by `test_threat_model.py`); parser-based screen built 22 Dec (`core/hclparse.py`, a fail-closed reader with no new dependency, and an allowlist in `core/safety.py`; `*.tf.json`/`*.tofu` now screened instead of refused, `templatefile()` templates and auto-loaded `*.tfvars` screened, checked against real `tofu` in `test_hcl_differential.py`), ADR-0023 accepted 22 Dec; the differential test passes against `tofu` in Linux CI; reference workflow: actions pinned by SHA, and since 19 Nov a two-step gate (evaluate with no token; `workflow_run` publish that validates `evaluation.json`, re-derives the status in `core/verdict.py`, and sets the `EmissionGate / carbon` check), which also covers fork PRs and refuses results it cannot trust: PRs that change `.github/`, other open PRs on the same commit, non-default bases, non-finite figures (`test_publish.py`, `test_workflows.py`); "not evaluated" now fails by default (`gate.not_evaluated_conclusion`, ADR-0022); still open in the reference workflow: engine pinned to a release and publish-job egress (evaluate has none, ADR-0025); `zizmor` 1.33.1 and `actionlint` 1.7.12, pinned by hash, run in CI on every workflow since 22 Dec with no findings (one reviewed suppression: `workflow_run` in publish, by design), and the publish job no longer writes `$GITHUB_ENV`; team-membership checks not started; sandboxed planning partly built 22 Dec (ADR-0024: allowlisted environment, empty home and CLI config, read-only inputs, generated offline provider override, so a PR's provider block written for real AWS now plans; network and user isolation in `scripts/sandbox.sh` per ADR-0025, accepted: the evaluate step and this repository's tests run with no network as an unprivileged user; publish-job egress still open) |
+| E2 | self-contained wheel (23 Dec, ADR-0026) | everything else |
 | E7 | read-only default `permissions` in `ci.yml`; `CODEOWNERS`; Dependabot for pip and Actions; every action pinned by full SHA with its version as a comment (19 Nov); `SECURITY.md` | — (private vulnerability reporting enabled in the repository settings, 19 Nov) |
 | E8 | `LICENSE` (Apache-2.0 text), `NOTICE` with the copyright holder, `GOVERNANCE.md` | contribution terms beyond Apache-2.0 §5, privacy statement, procurement pack |
 
@@ -224,7 +225,8 @@ minimum controls.
   - Fork PRs use the two-workflow pattern; the privileged job only reads a schema-validated JSON
     artefact.
   - Runner egress restricted. *(22 Dec: the evaluate job has none, in `scripts/sandbox.sh`, ADR-0025;
-    the publish job, which needs the SCM API, is still open.)*
+    the publish job, which needs the SCM API, waits for the E2 container, decided 23 Dec: an
+    egress-filtering action would add third-party code with root to the one job that holds the token.)*
 - [x] **Visible coverage.** Every comment states how many changed resources were seen, quantified and
   not quantified, with reasons. A PR gets no comment only when its plan has no resource changes at all.
 - [x] **Security regression suite.** `tests/security/` holds one test per control and runs in CI.
@@ -241,10 +243,11 @@ passes `zizmor` and `actionlint` with no high findings; the review has no open P
 
 ## E2 — Packaging and distribution (the plugin)  `[ ]`
 
-- [ ] **Self-contained wheel.** Move factors, the default policy, `tofu/versions.tf` and fixtures into the
+- [x] **Self-contained wheel.** Move factors, the default policy, `tofu/versions.tf` and fixtures into the
   package (`src/emissiongate/data/`, read with `importlib.resources`). Keep the provenance of `factors/`
   and its "never edit by hand" rule. Test: install the wheel in a clean venv and run `gate` and the
-  offline demo from an empty directory.
+  offline demo from an empty directory. *(23 Dec, ADR-0026: `scripts/check_wheel.sh` does this in CI,
+  in the sandbox, where the repository is not visible.)*
 - [ ] **Locked dependencies.** Use `uv lock`, or pip-tools with hashes. CI and the image install from the
   lock. Test on Python 3.12 and 3.13.
 - [ ] **Container image.**
@@ -404,7 +407,7 @@ writes bundles to WORM storage.
 ## E7 — Supply chain and SDLC security of this repository  `[ ]`
 
 - [ ] **Repository controls.** Rulesets on `main`:
-  - required reviews, with CODEOWNERS for `core/`, `factors/`, `policy.yaml` and `.github/`;
+  - required reviews, with CODEOWNERS for `core/`, `data/` and `.github/`;
   - required checks and signed commits; no force pushes.
 
   Maintainers use 2FA or passkeys.

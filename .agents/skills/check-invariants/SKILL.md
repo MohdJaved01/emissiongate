@@ -1,6 +1,6 @@
 ---
 name: check-invariants
-description: Review the current changes against the non-negotiable invariants in AGENTS.md before finishing a task. Use whenever code under src/, scripts/, policy.yaml or factors/ has changed.
+description: Review the current changes against the non-negotiable invariants in AGENTS.md before finishing a task. Use whenever code under src/ (factors and policy included) or scripts/ has changed.
 ---
 
 # Check invariants
@@ -16,7 +16,7 @@ description: Review the current changes against the non-negotiable invariants in
      (comments and docstrings that forbid these are fine).
    - `grep -rnE "[0-9]+\.[0-9]+ *(#.*)?(kg|kwh|g_per_kwh|watts)" src/emissiongate --include=*.py` —
      a literal coefficient outside the factors loader violates invariant 5.
-   - `grep -rniE "(ghp_|github_pat_|sk-[A-Za-z0-9]{10,}|api[_-]?key *= *['\"][^'\"]+)" src/ scripts/ fixtures/` —
+   - `grep -rniE "(ghp_|github_pat_|sk-[A-Za-z0-9]{10,}|api[_-]?key *= *['\"][^'\"]+)" src/ scripts/` —
      any hit violates invariant 13.
 3. Fix everything found before reporting the task as done.
 4. If an invariant itself must change, stop and say so. That needs a human decision and a new ADR.

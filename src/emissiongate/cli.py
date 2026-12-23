@@ -12,7 +12,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from emissiongate.config import load_settings
+from emissiongate.config import PACKAGE_DATA, load_settings
 from emissiongate.report.render import published_delta
 
 for _stream in (sys.stdout, sys.stderr):
@@ -411,10 +411,19 @@ def sync_feedback() -> None:
     """Read closed PR labels and gate predictions (live mode; designed, not built)."""
 
 
+@app.command("versions-tf")
+def versions_tf() -> None:
+    """Print the provider constraint to mirror (ADR-0014). Save it as versions.tf in an empty
+    directory and run `tofu providers mirror DIR` there; then set EG_TOFU_PLUGIN_DIR to DIR."""
+    typer.echo((PACKAGE_DATA / "tofu" / "versions.tf").read_text(encoding="utf-8"), nl=False)
+
+
 @app.command("grid-snapshot")
 def grid_snapshot(
     region: str = typer.Option("eu-west-2", help="Only eu-west-2 (London) has a live source."),
-    out: Path = typer.Option(Path("fixtures/grid"), help="Directory for the snapshot JSON."),
+    out: Path = typer.Option(
+        Path("grid"), help="Directory for the snapshot JSON (runs read EG_GRID_SNAPSHOT_DIR)."
+    ),
 ) -> None:
     """Fetch a UK grid-intensity snapshot (network; human-run, then committed)."""
     from datetime import UTC, datetime

@@ -4,16 +4,17 @@ from pathlib import Path
 import pyarrow.parquet as pq
 import pytest
 
+from emissiongate.config import PACKAGE_DATA
 from emissiongate.contracts import GroundTruthEntry
 from emissiongate.core.factors import Factors
 from emissiongate.estate.generator import generate
 from emissiongate.tools.tf import Workspace
 
-ROOT = Path(__file__).resolve().parents[2]
-
 
 def test_same_seed_gives_identical_manifest(tmp_path: Path, estate, factors: Factors) -> None:
-    again = generate(42, tmp_path / "d", tmp_path / "e", ROOT / "tofu" / "versions.tf", factors)
+    again = generate(
+        42, tmp_path / "d", tmp_path / "e", PACKAGE_DATA / "tofu" / "versions.tf", factors
+    )
     assert again["files"] == estate.manifest["files"]
 
 
@@ -31,7 +32,7 @@ def test_ground_truth_has_ten_entries_and_three_traps(estate) -> None:
 
 def test_versions_tf_is_copied(estate) -> None:
     copied = (estate.tf_dir / "versions.tf").read_text(encoding="utf-8")
-    assert copied == (ROOT / "tofu" / "versions.tf").read_text(encoding="utf-8")
+    assert copied == (PACKAGE_DATA / "tofu" / "versions.tf").read_text(encoding="utf-8")
 
 
 def test_outputs_are_labelled_synthetic(estate) -> None:
@@ -56,7 +57,7 @@ def test_patterns_have_exact_target_means(estate) -> None:
 
 def test_telemetry_only_writes_no_terraform(tmp_path: Path, factors: Factors) -> None:
     manifest = generate(
-        42, tmp_path / "d", tmp_path / "e", ROOT / "tofu" / "versions.tf", factors, True
+        42, tmp_path / "d", tmp_path / "e", PACKAGE_DATA / "tofu" / "versions.tf", factors, True
     )
     assert not (tmp_path / "e").exists()
     assert not any(k.startswith("estate/") for k in manifest["files"])

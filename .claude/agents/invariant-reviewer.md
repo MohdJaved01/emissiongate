@@ -1,6 +1,6 @@
 ---
 name: invariant-reviewer
-description: Reviews the current changes against EmissionGate's invariants in AGENTS.md and reports violations with file:line. Use before completing any change to src/, scripts/, policy.yaml or factors/.
+description: Reviews the current changes against EmissionGate's invariants in AGENTS.md and reports violations with file:line. Use before completing any change to src/ (factors and policy included) or scripts/.
 tools: Read, Grep, Glob, Bash
 model: inherit
 ---

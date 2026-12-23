@@ -32,7 +32,7 @@ Violating any of these is a bug even if tests pass. Check every change against t
 4. **Every published figure carries provenance** — factor source + version, grid-intensity tier
    (`live` | `snapshot` | `annual`), and the ledger event id that produced it.
 5. **Never invent emission factors, coefficients, grid intensities or prices.** Factors come only from
-   `factors/*.json` (vendored with commit provenance) or a documented live API. Missing value → fail
+   `src/emissiongate/data/factors/*.json` (vendored with commit provenance) or a documented live API. Missing value → fail
    loudly or fall back to a documented tier. Synthetic prices exist only in the estate generator and are
    labelled synthetic.
 6. **Fail closed on guardrails.** Protected tag, missing required tag, or unknown policy state → never a
@@ -78,11 +78,11 @@ src/emissiongate/
   core/                DETERMINISTIC: energy, factors, grid tiers, projection, policy, ranking, patches/, ledger, sci, scoring
   llm/                 LLM client protocol, Ollama client (structured output), prompts/ (jinja)
   tools/               side effects: cur (duckdb), metrics, tf (tofu subprocess), grid_uk (httpx), github (httpx)
+  data/                shipped inputs (ADR-0026): factors/ (Cloud Carbon Footprint, never edit by hand),
+                       default policy.yaml + suppressions.yaml, tofu/versions.tf (provider constraint),
+                       grid/ (snapshot, CC BY 4.0), defaults.env
   report/              run report (HTML) + PR body (markdown) templates
 scripts/               generate_estate.py, check_agent_files.py, codex-cloud-install.sh
-tofu/versions.tf       pinned provider constraint used by `make providers` and copied into the estate
-factors/               vendored Cloud Carbon Footprint coefficients (never edit by hand)
-fixtures/              grid snapshot (CC BY 4.0), llm_cases/ for the model bake-off
 runs/<run_id>/         ledger.sqlite, checkpoint.json, manifest.json, report.html, prs/*.md,
                        prediction.json (gate runs) — all gitignored; predictions return via sync-feedback
 ```
@@ -257,7 +257,7 @@ rule gives the safe path. More specific rules live in `src/emissiongate/core/AGE
   commands, boto3 or AWS CLI calls anywhere in `src/` or `scripts/`. Safe path: plan-only validation.
 - **Missing provenance (P1, invariant 4).** Flag figures without factor version, tier or ledger event id.
 - **Invented values (P1, invariant 5).** Flag literal coefficients, intensities or prices outside
-  `factors/` and the estate generator. Safe path: load from the factors file; add new data with provenance.
+  `data/factors/` and the estate generator. Safe path: load from the factors file; add new data with provenance.
 - **Default-allow guardrails (P0, invariant 6).** Flag policy checks that allow on unknown or missing input,
   or a PR path for `region_shift`/`decommission`.
 - **Unvalidated or unbounded repair (P1, invariant 7).** Flag PR drafts created without a successful plan, or

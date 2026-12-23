@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from functools import lru_cache
+from importlib.resources import files
 from pathlib import Path
 from typing import Literal
 
@@ -52,8 +53,8 @@ class InstanceSpec:
 
 
 def default_factors_dir() -> Path:
-    """`factors/` at the repository root (editable install). config.py may pass another path."""
-    return Path(__file__).resolve().parents[3] / "factors"
+    """The factors shipped in the package (ADR-0026). config.py may pass another path."""
+    return Path(str(files("emissiongate"))) / "data" / "factors"
 
 
 class Factors:

@@ -14,7 +14,7 @@ them in one commit or none.
    `src/emissiongate/core/AGENTS.md` first.
 3. Register it in `core/patches/registry.py`.
 4. A savings function in `core/` following METHODOLOGY §3. Add the formula to METHODOLOGY §3 and a golden
-   test computed from the vendored factors. No new coefficients unless they come from `factors/`.
+   test computed from the vendored factors. No new coefficients unless they come from `src/emissiongate/data/factors/`.
 5. `policy.yaml` — which environments and tags allow it; whether it is advisory-only.
 6. Tests: default-parameter selection; a `tofu`-marked render test against the seed-42 estate (fmt,
    validate, plan with `-plugin-dir`); a policy test showing protected tags block it.

@@ -13,8 +13,8 @@ build/
 .env
 .env.local
 
-# generated
-data/
+# generated (the packaged src/emissiongate/data/ is committed)
+/data/
 .estate/
 runs/
 emissions.csv

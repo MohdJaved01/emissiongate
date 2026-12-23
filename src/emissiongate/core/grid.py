@@ -60,7 +60,7 @@ def _utc(text: str) -> datetime:
 
 
 def parse_snapshot(doc: dict) -> GridSnapshot:
-    """Parse a snapshot written by `emissiongate grid-snapshot` (fixtures/grid/uk_london_*.json)."""
+    """Parse a snapshot written by `emissiongate grid-snapshot` (data/grid/uk_london_*.json)."""
     if doc.get("region") != SNAPSHOT_REGION:
         raise ValueError(f"snapshot region {doc.get('region')!r} is not {SNAPSHOT_REGION}")
     slots = []

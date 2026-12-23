@@ -230,7 +230,7 @@ published number.
 - **Real-world HCL.** The safety screen (step 8) refuses data sources, registry or git modules and remote
   backends. Most production repositories use at least one, so they would be "not evaluated" until the
   screen has a safe way to plan them.
-- **Provider version.** Only the AWS provider `~> 6.0` from [`tofu/versions.tf`](../tofu/versions.tf) is
+- **Provider version.** Only the AWS provider `~> 6.0` from [`versions.tf`](../src/emissiongate/data/tofu/versions.tf) is
   mirrored; other pins fail to initialise.
 - **Coverage.** S3, Lambda, EKS and other resource types are listed as not carbon-relevant.
   Only AWS factors are vendored; Azure and Google Cloud need their own factor files.

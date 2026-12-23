@@ -59,8 +59,8 @@ def test_ci_mode_ignores_dotenv_and_policy_in_the_working_directory(tmp_path: Pa
     s = load_settings(tree, ci=True)
     assert s.ci
     assert s.tofu_bin == "tofu"
-    assert s.policy_path == config.PACKAGE_ROOT / "policy.yaml"
-    assert s.suppressions_path == config.PACKAGE_ROOT / "suppressions.yaml"
+    assert s.policy_path == config.PACKAGE_DATA / "policy.yaml"
+    assert s.suppressions_path == config.PACKAGE_DATA / "suppressions.yaml"
     assert s.policy()["gate"]["ack_kg_co2e_yr"] == 100.0
 
 
@@ -77,7 +77,9 @@ def test_ci_mode_honours_the_job_environment(
 ) -> None:
     trusted = tmp_path / "org-config" / "policy.yaml"
     trusted.parent.mkdir()
-    trusted.write_text((ROOT / "policy.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    trusted.write_text(
+        (config.PACKAGE_DATA / "policy.yaml").read_text(encoding="utf-8"), encoding="utf-8"
+    )
     monkeypatch.setenv("EG_POLICY", str(trusted))
     s = load_settings(_hostile_tree(tmp_path), ci=True)
     assert s.policy_path == trusted
@@ -108,6 +110,16 @@ def test_every_trusted_path_is_refused_inside_the_tree(tmp_path: Path, name: str
     clean = check_trusted(s, tree)
     planted = dataclasses.replace(s, **{name: tree / "sub" / ".." / "planted"})
     assert clean == [] and [p.split(" ")[0] for p in check_trusted(planted, tree)] == [name]
+
+
+def test_running_from_inside_the_checkout_needs_only_the_documented_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("EG_DATA_DIR", "EG_RUNS_DIR", "EG_TOFU_PLUGIN_DIR"):
+        monkeypatch.setenv(name, str(tmp_path / "outside" / name))
+    tree = tmp_path / "estate"
+    tree.mkdir()
+    assert check_trusted(load_settings(tree, ci=True), tree) == []
 
 
 def test_a_tofu_binary_inside_the_tree_is_refused(tmp_path: Path) -> None:
@@ -167,20 +179,20 @@ def test_the_gate_reads_policy_from_the_base_commit(tmp_path: Path) -> None:
     from emissiongate.orchestrator.gate import Gate
 
     repo = tmp_path / "repo"
-    config = repo / ".emissiongate"
-    config.mkdir(parents=True)
+    committed = repo / ".emissiongate"
+    committed.mkdir(parents=True)
     _git(repo, "init", "-b", "main", "-q")
     _git(repo, "config", "user.email", "test@example.invalid")
     _git(repo, "config", "user.name", "sec-test")
     names = ("policy.yaml", "suppressions.yaml")
     for name in names:
-        (config / name).write_bytes((ROOT / name).read_bytes())
+        (committed / name).write_bytes((config.PACKAGE_DATA / name).read_bytes())
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "base")
     base = gitrefs.rev_parse(repo, "HEAD")
     _git(repo, "checkout", "-q", "-b", "pr")
     for name in names:
-        (config / name).write_text("this: is not a policy\n", encoding="utf-8")
+        (committed / name).write_text("this: is not a policy\n", encoding="utf-8")
     (repo / "leak.tf").write_text('data "http" "x" {}\n', encoding="utf-8")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "pr rewrites the policy")

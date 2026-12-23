@@ -15,6 +15,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from emissiongate.config import PACKAGE_DATA
 from emissiongate.core import hcl
 from emissiongate.core.factors import Factors
 from emissiongate.estate import terraform as tfw
@@ -46,7 +47,7 @@ def main() -> None:
         print(out / "gpu_fleet.tf")
         return
     with tempfile.TemporaryDirectory() as tmp:
-        generate(42, Path(tmp) / "data", out, ROOT / "tofu" / "versions.tf", Factors.load())
+        generate(42, Path(tmp) / "data", out, PACKAGE_DATA / "tofu" / "versions.tf", Factors.load())
     src = ROOT / "estate-repo"
     for rel in ("README.md", ".gitignore", ".github/workflows/emissiongate-gate.yml"):
         dest = out / rel

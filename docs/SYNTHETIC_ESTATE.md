@@ -56,7 +56,7 @@ cut for today (BUILD_PLAN "if behind").
 - **No data sources** (they call AWS). AMIs are variables with synthetic literal defaults
   (`var.ami_x86_64`, `var.ami_arm64`).
 - Local backend only. No remote state.
-- `versions.tf` is copied from `tofu/versions.tf` (AWS provider `~> 6.0`). Validation runs
+- `versions.tf` is copied from `src/emissiongate/data/tofu/versions.tf` (AWS provider `~> 6.0`). Validation runs
   `tofu init -plugin-dir=.tofu-providers`, so no run downloads providers (ADR-0014).
 - ASGs use `availability_zones` literals and an `aws_launch_template`.
 - One file per resource group: `gpu_inference.tf`, `dev_api.tf`, ... so PR diffs are small.

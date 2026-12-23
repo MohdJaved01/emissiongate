@@ -2,9 +2,7 @@
 # Enforced only once a ruleset on main requires code-owner review.
 *                       @MohdJaved01
 /src/emissiongate/core/ @MohdJaved01
-/factors/               @MohdJaved01
-/policy.yaml            @MohdJaved01
-/suppressions.yaml      @MohdJaved01
+/src/emissiongate/data/ @MohdJaved01
 /.github/               @MohdJaved01
 /AGENTS.md              @MohdJaved01
 /.agents/               @MohdJaved01

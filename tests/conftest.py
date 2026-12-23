@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from emissiongate.config import load_settings
+from emissiongate.config import PACKAGE_DATA, load_settings
 from emissiongate.core.factors import Factors
 from emissiongate.estate.generator import generate
 from emissiongate.tools.tf import TofuConfig, TofuError, check_ready
@@ -32,7 +32,7 @@ def factors() -> Factors:
 def estate(tmp_path_factory: pytest.TempPathFactory, factors: Factors) -> EstatePaths:
     base = tmp_path_factory.mktemp("estate42")
     data, tf = base / "data", base / "estate"
-    manifest = generate(42, data, tf, ROOT / "tofu" / "versions.tf", factors)
+    manifest = generate(42, data, tf, PACKAGE_DATA / "tofu" / "versions.tf", factors)
     return EstatePaths(data, tf, manifest)
 
 

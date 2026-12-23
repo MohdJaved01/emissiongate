@@ -151,8 +151,8 @@ a month, and a regulatory log bucket that must never get an expiry rule. Details
 [docs/SYNTHETIC_ESTATE.md](docs/SYNTHETIC_ESTATE.md).
 
 Coefficients come from Cloud Carbon Footprint (Apache-2.0), vendored at commit `f584c549`
-([factors/](factors/)). Grid data for time-shifting comes from a committed UK Carbon Intensity snapshot
-(CC BY 4.0).
+([factors/](src/emissiongate/data/factors/)). Grid data for time-shifting comes from a committed UK
+Carbon Intensity snapshot (CC BY 4.0).
 
 ## Results
 
@@ -245,10 +245,8 @@ This was built in a hackathon. The design covers more than the code does; this t
 
 ```
 src/emissiongate/   cli, orchestrator, agents, core (deterministic), llm, tools, report, estate generator
-factors/            vendored Cloud Carbon Footprint coefficients
-fixtures/grid/      committed UK grid-intensity snapshot (CC BY 4.0)
-policy.yaml         guardrails, thresholds, gate settings
-tofu/versions.tf    provider constraint for the mirror and the estate
+  data/             shipped in the package: factors/ (Cloud Carbon Footprint), policy.yaml (guardrails,
+                    thresholds, gate settings), grid/ (UK snapshot, CC BY 4.0), tofu/versions.tf
 estate-repo/        workflow, README and .gitignore of the demo estate repository
 scripts/            estate-repo builder, agent-file checker
 docs/               design document, methodology, ADRs, sample run; hackathon/ deck, log
