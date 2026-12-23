@@ -765,6 +765,7 @@ def test_a_template_that_two_groups_share_is_not_edited() -> None:
         # named without a reference, or through something that hides which one it is
         {"dr.tf": fleet.replace("REF", '"web"')},
         {"dr.tf": fleet.replace("REF", "var.template")},
+        {"dr.tf": fleet.replace("REF", 'var.x ? "web" : aws_launch_template.b.name')},
         {"dr.tf": fleet.replace("REF", "data.aws_launch_template.b.name")},
         {"dr.tf": node.replace("REF", '"lt-0a1b2c3d"')},
         {
@@ -776,6 +777,11 @@ def test_a_template_that_two_groups_share_is_not_edited() -> None:
         {"dr.tf.json": '{"resource": {"aws_x": {"i": {"launch_template": {"id": "lt-1"}}}}}'},
     ):
         assert not _own_template(alone[WEB], alone, code | extra), extra
+    named = code | {"main.tf": group + 'resource "aws_launch_template" "web" {\n  name = "w"\n}\n'}
+    module = 'module "dr" {\n  template = REF\n}\n'
+    for extra, own in (('"w"', False), ('["lt-0a1b"]', False), ('"x"', True)):
+        files = named | {"dr.tf": module.replace("REF", extra)}
+        assert _own_template(alone[WEB], alone, files) is own, extra
     others = {"b.tf": group.replace("web", "web_b"), "c.tf": "# my.aws_launch_template.web\n"}
     assert _own_template(alone[WEB], alone, code | others)
     others["d.tf"] = fleet.replace("REF", "aws_launch_template.b.name")
