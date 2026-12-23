@@ -161,11 +161,14 @@ jobs:
           git branch -q before HEAD~1
           hook() { # as pre-commit runs `language: docker`
             docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src:rw,Z" --workdir /src \
-              -e PRE_COMMIT_TO_REF="$(git rev-parse HEAD)" --entrypoint emissiongate emissiongate:ci "$@"
+              --entrypoint emissiongate emissiongate:ci "$@"
           }
           hook gate --local --base before | tee "$RUNNER_TEMP/local.txt"
           grep -q "check would fail" "$RUNNER_TEMP/local.txt" # no telemetry here, so an assumed load
           if hook gate --local --base before --strict > /dev/null; then exit 1; fi
+          # Without --user, as on Windows and with rootless Docker, git sees someone else's repository.
+          docker run --rm -v "$PWD:/src:rw,Z" --workdir /src --entrypoint emissiongate emissiongate:ci \
+            gate --local --base before | grep -q "check would fail"
           [ -z "$(git status --porcelain)" ]
       - name: The Action evaluates it (ADR-0030)
         id: action
