@@ -51,6 +51,8 @@ UNUSABLE = (
     OSError,
     yaml.YAMLError,
     ValueError,
+    OverflowError,
+    RecursionError,
     LookupError,
     TypeError,
     AttributeError,
@@ -72,40 +74,62 @@ def trusted_settings(
     return used, policy, sources
 
 
+def _number(where: str, value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        raise ConfigError(f"{where} is not a plain, finite number")
+    return float(value)
+
+
 def _check(policy: Policy) -> None:
     """Every value the gate reads later, so that a whole `policy.yaml` with a gap fails here."""
     gate = policy.gate
     conclusion("not_evaluated", gate)
-    low, high = (float(x) for x in gate["assumed_utilisation_band"])
-    figures = [gate[k] for k in ("warn_kg_co2e_yr", "ack_kg_co2e_yr", "assumed_gpu_utilisation")]
-    if not all(math.isfinite(float(x)) for x in (*figures, low, high)):
-        raise ConfigError("a threshold or an assumed load is not a finite number")
-    if not 0 <= low < high <= 1 or not 0 <= float(gate["assumed_gpu_utilisation"]) <= 1:
+    for key in ("warn_kg_co2e_yr", "ack_kg_co2e_yr", "max_suggestions"):
+        _number(f"gate.{key}", gate[key])
+    low, high = (
+        _number("gate.assumed_utilisation_band", x) for x in gate["assumed_utilisation_band"]
+    )
+    gpu = _number("gate.assumed_gpu_utilisation", gate["assumed_gpu_utilisation"])
+    if not 0 <= low < high <= 1 or not 0 <= gpu <= 1:
         raise ConfigError("the assumed loads must be shares from 0 to 1, the lower one first")
     if not isinstance(gate["ack_label"], str) or not gate["ack_label"]:
         raise ConfigError("gate.ack_label must be text")
-    if int(gate["max_suggestions"]) < 0 or "assumed_schedule" not in gate:
+    if gate["max_suggestions"] < 0 or "assumed_schedule" not in gate:
         raise ConfigError("gate.max_suggestions or gate.assumed_schedule is not usable")
     for key in ("lookback_days", "rightsize_target_p95_max"):
-        float(policy.thresholds[key])
+        _number(f"thresholds.{key}", policy.thresholds[key])
     for key in ("max_wall_seconds", "max_llm_calls_per_run", "max_tokens_per_run"):
-        float(policy.ceilings[key])
+        _number(f"ceilings.{key}", policy.ceilings[key])
 
 
-def present(repo: Path, ref: str) -> list[str]:
-    """The configuration files commit `ref` has, for a run that does not read them."""
+def unread(repo: Path, ref: str, ledger: Ledger, state: str) -> str | None:
+    """What to say in a run that does not read the repository's configuration, if it has one."""
+    found: list[str] = []
     try:
         sha = gitrefs.rev_parse(repo, ref)
     except gitrefs.GitError:  # a plan file, read in a checkout without that commit
-        return []
-    out = []
-    for name in (*consumer.NAMES, *WHOLE.values()):
+        sha = ""
+    for name in (*consumer.NAMES, *WHOLE.values()) if sha else ():
         try:
             if gitrefs.read_blob(repo, sha, f"{FOLDER}/{name}") is not None:
-                out.append(name)
+                found.append(name)
         except gitrefs.GitError:
-            out.append(name)
-    return out
+            found.append(name)
+    ledger.append(
+        state=state,
+        kind="tool_call",
+        agent="diff_collector",
+        tool="git.look_for_configuration",
+        detail={"ref": ref, "sha": sha, "found": ", ".join(found)},
+    )
+    if not sha:
+        return "the base commit is not in the checkout, so any configuration in it was not read"
+    if found:
+        return (
+            f"the repository's configuration ({', '.join(found)}) was not read; "
+            "--config-from-base reads it"
+        )
+    return None
 
 
 def _read(

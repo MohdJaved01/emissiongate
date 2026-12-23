@@ -690,8 +690,13 @@ def test_only_what_the_workflow_asks_for_is_written(
         ({"config.yml": "version: 1\nsuppressions: [{until: 2027-02-30}]\n"}, "does not exist"),
         ({"policy.yaml": "gate: [\n"}, "ParserError"),
         ({"policy.yaml": "- a list\n"}, "not a YAML mapping"),
-        ({"policy.yaml": "no gate"}, "has no 'gate' section"),
         ({"suppressions.yaml": "suppressions: 7\n"}, "TypeError"),
+        ({"policy.yaml": ("max_suggestions: 3", "max_suggestions: .inf")}, "max_suggestions"),
+        ({"policy.yaml": ("lookback_days: 35", "lookback_days: .inf")}, "lookback_days"),
+        ({"policy.yaml": ("warn_kg_co2e_yr: 25.0", "warn_kg_co2e_yr: '25'")}, "warn_kg_co2e_yr"),
+        ({"policy.yaml": ("ack_kg_co2e_yr: 100.0", "ack_kg_co2e_yr: yes")}, "ack_kg_co2e_yr"),
+        ({"policy.yaml": ("\ngate:", "\nold_gate:")}, "has no 'gate' section"),
+        ({"policy.yaml": "[" * 3000}, "RecursionError"),
         (None, "GitError"),  # a checkout without a commit
         ("organisation", "there is no config.yml"),
     ],
@@ -710,9 +715,10 @@ def test_a_configuration_that_cannot_be_used_fails_the_check(
         (repo / ".emissiongate").mkdir(parents=True)
         _git(repo, "init", "-b", "main", "-q")
         for name, body in (files or {}).items():
-            if body == "no gate":
+            if isinstance(body, tuple):
                 whole = (PACKAGE_DATA / name).read_text(encoding="utf-8")
-                body = whole.replace("\ngate:", "\nold_gate:")
+                assert body[0] in whole
+                body = whole.replace(*body)
             (repo / ".emissiongate" / name).write_text(body, encoding="utf-8")
         if files:
             _git(repo, "config", "user.email", "test@example.invalid")
