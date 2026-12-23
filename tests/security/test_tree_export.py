@@ -140,3 +140,33 @@ def test_the_gate_never_plans_a_refused_tree(
     run = Gate(settings, repo, "main", "pr").run()
     assert run.result.status == "not_evaluated"
     assert "leak" in (run.comment or "") and "safety" in (run.comment or "")
+
+
+def test_a_planted_bare_repository_is_never_used(repo: Path, tmp_path: Path) -> None:
+    """A PR commits a directory that git would take for a repository, whose config runs a command
+    when an object is missing. The engine, pointed at that directory, must refuse it."""
+    proof = tmp_path / "ran"
+    plant = repo / "infra"
+    for name in ("objects", "refs"):
+        (plant / name).mkdir(parents=True)
+    (plant / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8", newline="\n")
+    (plant / "config").write_text(
+        "[core]\n\trepositoryformatversion = 1\n\tbare = true\n"
+        "[extensions]\n\tpartialClone = evil\n"
+        '[remote "evil"]\n\turl = .\n\tpromisor = true\n'
+        f"\tuploadpack = \"touch '{proof.as_posix()}'; false\"\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    missing = "1" * 40
+    subprocess.run(["git", "-C", str(plant), "cat-file", "-t", missing], capture_output=True)
+    assert proof.exists(), "the plant does not work, so this test proves nothing"
+    proof.unlink()
+    for read in (
+        lambda: gitrefs._git(plant, "cat-file", "-t", missing),
+        lambda: gitrefs.rev_parse(plant, missing),
+        lambda: gitrefs.export_tree(plant, missing, tmp_path / "out"),
+    ):
+        with pytest.raises(gitrefs.GitError):
+            read()
+        assert not proof.exists()

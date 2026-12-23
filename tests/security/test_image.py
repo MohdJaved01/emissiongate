@@ -6,7 +6,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
 from packaging.specifiers import SpecifierSet
 
 from emissiongate.config import PACKAGE_DATA
@@ -36,6 +35,26 @@ def test_the_base_image_is_pinned_by_digest() -> None:
             stages.add(rest[1])
     assert len(external) == 1 and re.fullmatch(r"python:[\w.-]+@sha256:[0-9a-f]{64}", external[0])
     assert {"fetch-amd64", "fetch-arm64"} <= stages
+
+
+def test_no_build_frontend_is_downloaded() -> None:
+    """`# syntax=` fetches the program that interprets every other line, by a mutable tag."""
+    text = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert not re.search(r"^#\s*(syntax|escape|check)\s*=", text, re.M | re.I)
+
+
+def test_nothing_comes_from_another_image() -> None:
+    stages = {v.split()[-1] for k, v in STEPS if k == "FROM" and " AS " in v}
+    sources = {m for _, v in STEPS for m in re.findall(r"\bfrom=([^\s,]+)", v)}
+    assert sources == {"tools", "engine"} and sources <= stages
+    installs = [v for _, v in STEPS if "apt-get install" in v]
+    assert len(installs) == 1
+    assert re.search(r"apt-get install -y -qq --no-install-recommends git &&", installs[0])
+
+
+def test_git_trusts_only_the_checkout_mount() -> None:
+    (run,) = [v for k, v in STEPS if k == "RUN" and "git config" in v]
+    assert re.findall(r"safe\.directory (\S+)", run) == ["/estate"]
 
 
 def test_every_download_is_checked_by_sha256() -> None:
@@ -90,16 +109,24 @@ def test_the_build_context_is_an_allowlist() -> None:
     }
 
 
-@pytest.mark.parametrize(
-    "flag",
-    ["--network none", "--read-only", "--cap-drop ALL", "--security-opt no-new-privileges"],
-)
-def test_ci_runs_the_image_with_every_restriction(flag: str) -> None:
+def test_ci_runs_the_image_with_every_restriction() -> None:
     script = (ROOT / "scripts" / "check_image.sh").read_text(encoding="utf-8")
     code = "\n".join(ln for ln in script.splitlines() if not ln.lstrip().startswith("#"))
-    locked = code[code.index("locked=(") : code.index(")", code.index("locked=("))]
-    assert flag in " ".join(locked.split())
-    runs = re.findall(r"docker run (\S+)", code)
-    assert len(runs) == 3 and set(runs) == {'"${locked[@]}"'}
+    code = code.replace("\\\n", " ")
+    start = code.index("locked=(")
+    locked = " ".join(code[start : code.index(")", start)].split())
+    for flag in (
+        "--network none",
+        "--read-only",
+        "--cap-drop ALL",
+        "--security-opt no-new-privileges",
+    ):
+        assert flag in locked, flag
+    runs = [ln for ln in code.splitlines() if "docker run" in ln]
+    unrestricted = [ln for ln in runs if '"${locked[@]}"' not in ln]
+    assert len(runs) == 8 and len(unrestricted) == 1  # the negative control
+    assert "$restrictions" in unrestricted[0]
+    outside = code.replace(code[start : code.index(")", start)], "")
+    assert not re.search(r"--(privileged|cap-add|network|pid|ipc|userns)\b|seccomp", outside)
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "run: scripts/check_image.sh emissiongate:ci" in ci and "ubuntu-24.04-arm" in ci

@@ -1,13 +1,19 @@
-# syntax=docker/dockerfile:1
 # The EmissionGate image (ADR-0028): the engine, OpenTofu and the AWS provider, ready to run with no
 # network, as a non-root user, on a read-only root filesystem. For linux/amd64 and linux/arm64.
 #
+#   mkdir -p out
 #   docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-#     --tmpfs /tmp -v "$PWD/estate:/estate:ro" -v "$PWD/out:/work" IMAGE gate --ci ...
+#     --tmpfs /tmp --user "$(id -u):$(id -g)" -v "$PWD/estate:/estate:ro" -v "$PWD/out:/work" \
+#     IMAGE gate --ci --estate-dir /estate --base BASE_SHA --head HEAD_SHA
 #
-# Everything downloaded is pinned: the base image by digest, OpenTofu and the provider by SHA-256 for
-# each architecture, Python packages by the hashes in requirements/. tests/security/test_image.py
-# checks that it stays so.
+# Always pass --ci for a pull request, and mount its checkout at /estate, never at /work: without --ci
+# the engine reads .env and policy.yaml from the working directory. scripts/check_image.sh runs this.
+#
+# Downloads are pinned: the base image by digest, OpenTofu and the provider by SHA-256 for each
+# architecture, Python packages by the hashes in requirements/. The one exception is git, from Debian's
+# signed repository at its current version. There is no `# syntax=` line on purpose: it would fetch a
+# build frontend by a mutable tag, and the frontend interprets every pin below.
+# tests/security/test_image.py checks that all this stays so.
 
 FROM python:3.13-slim-trixie@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534 AS base
 
@@ -34,7 +40,8 @@ RUN set -eux; \
     python -m zipfile -e /fetch/aws.zip "$mirror"; \
     mv /fetch/tofu/tofu /out/usr/local/bin/tofu; \
     mv /fetch/tofu/LICENSE /out/usr/share/doc/opentofu/LICENSE; \
-    chmod 0755 /out/usr/local/bin/tofu "$mirror"/terraform-provider-aws*
+    chmod 0755 /out/usr/local/bin/tofu "$mirror/terraform-provider-aws"; \
+    test -s "$mirror/LICENSE"
 
 # --- The engine, from the lock ----------------------------------------------------------------------
 FROM base AS engine
@@ -55,21 +62,21 @@ RUN /build/bin/pip wheel --no-deps --no-build-isolation -w /dist . \
 FROM base
 LABEL org.opencontainers.image.title="EmissionGate" \
       org.opencontainers.image.description="Carbon at merge time: a deterministic gate for infrastructure pull requests" \
-      org.opencontainers.image.source="https://github.com/MohdJaved01/emissiongate" \
-      org.opencontainers.image.licenses="Apache-2.0"
-# git reads the pull request's commits. Nothing is installed at run time, so pip goes.
+      org.opencontainers.image.source="https://github.com/MohdJaved01/emissiongate"
+# git reads the pull request's commits. Nothing is installed at run time, so pip and ensurepip go.
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends git \
  && rm -rf /var/lib/apt/lists/* \
  && python -m pip uninstall -y -q pip \
+ && rm -rf /usr/local/lib/python3.13/ensurepip \
  && groupadd --gid 65532 emissiongate \
  && useradd --uid 65532 --gid 65532 --no-create-home --home-dir /tmp --shell /usr/sbin/nologin emissiongate \
  && install -d -o emissiongate -g emissiongate /work \
- && git config --system safe.directory '*'
+ && git config --system safe.directory /estate
 COPY --from=tools /out/ /
 COPY --from=engine /opt/venv /opt/venv
-# The repository is mounted by its owner, never by this user, so git needs safe.directory. HOME is a
-# tmpfs: with a read-only root, /tmp and /work are the only places to write.
+# git refuses a repository owned by another user, so only the mount point for the checkout is named safe.
+# HOME is a tmpfs: with a read-only root, /tmp and /work are the only places to write.
 ENV PATH=/opt/venv/bin:/usr/local/bin:/usr/bin:/bin \
     HOME=/tmp \
     PYTHONDONTWRITEBYTECODE=1 \

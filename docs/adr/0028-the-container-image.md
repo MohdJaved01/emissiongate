@@ -18,7 +18,10 @@ runners without `sudo`, and the publish job's egress.
   - The base image is pinned by digest.
   - OpenTofu and the AWS provider are pinned by SHA-256 for each architecture (`ADD --checksum`).
   - Python packages come from `requirements/` (ADR-0027).
+  - The checksums are the ones in OpenTofu's and the provider's release files; the provider's also match
+    the OpenTofu registry.
   - Only `git` comes from Debian's signed repository, at its current version.
+  - There is no `# syntax=` line, which would download a build frontend by a mutable tag.
 - **Base: `python:3.13-slim-trixie`.** The image recipe is MIT, Python is PSF-licensed and Debian's
   packages carry their own free licences. A distroless base is smaller, but it has no `git`, which the
   gate needs to read commits, and no shell, which the proof below uses.
@@ -26,7 +29,11 @@ runners without `sudo`, and the publish job's egress.
 - **It is built to be run locked down:** user 65532, no `pip`, and only `/work` and `/tmp` written to. So
   `--network none --read-only --cap-drop ALL --security-opt no-new-privileges` all work.
 - **CI proves it on both architectures.** `scripts/check_image.sh` checks those restrictions from
-  inside, then runs the offline demo and the gate under them (`check_wheel.sh`, as for the wheel).
+  inside, and checks that an unrestricted container is reported as such. It then runs the offline demo
+  and the gate under them (`check_wheel.sh`, as for the wheel), and the gate as the Dockerfile documents
+  it: a read-only checkout owned by another user, and an output directory on the host.
+- **git trusts only `/estate`,** where the checkout is mounted. The engine itself never lets git discover
+  a bare repository or fetch (THREAT_MODEL B1.8).
 - **The build context is an allowlist,** so `.env`, runs and git history cannot reach a layer.
 
 ## Consequences
@@ -38,5 +45,11 @@ runners without `sudo`, and the publish job's egress.
   provider and could use a smaller one.
 - Inside a container, `--network none` and a non-root user do what `scripts/sandbox.sh` does on a bare
   runner. The container shares the host's kernel in both cases.
+- **`--ci` is up to the caller.** Without it, `.env` and `policy.yaml` in `/work` are read, as on a laptop.
+  The GitHub Action will always pass it.
+- **Before the first push, the licences must be in order.** Pushing redistributes OpenTofu and the AWS
+  provider (MPL-2.0), `git` (GPL-2.0) and the Debian base. Their licence texts are in the image. The
+  release must also say where to get the source of each exact version, and must not label the whole
+  image Apache-2.0.
 - **Not done here:** pushing the image, its SBOM and provenance, and signing it. They come with the
   release pipeline, because they publish something and need a first version tag.

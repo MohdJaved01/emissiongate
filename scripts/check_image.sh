@@ -1,30 +1,45 @@
 #!/usr/bin/env bash
-# Prove that the image runs with every restriction on (ADR-0028). Needs docker; run on the host.
+# Prove that the image runs with every restriction on (ADR-0028). Needs docker and git; run on the host.
 #
 #   scripts/check_image.sh IMAGE
 #
-# No network, a read-only root filesystem, no capabilities, no new privileges and a non-root user.
-# Under those it runs scripts/check_wheel.sh: the offline demo, then the gate.
+# It probes the restrictions from inside (no network, read-only root, no capabilities, no new
+# privileges, non-root), and probes an unrestricted container too, where they must be reported
+# missing. Then it runs the offline demo and the gate, and the gate as documented in the Dockerfile:
+# a checkout owned by someone else, mounted read-only, and an output directory on the host.
 set -euo pipefail
 image="${1:?usage: $0 IMAGE}"
 scripts="$(cd "$(dirname "$0")" && pwd)"
+fail() { echo "check_image.sh: $*" >&2; exit 1; }
 locked=(--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges
   --pids-limit 512 --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777)
+
+# One line per missing restriction. The unrestricted container must print all four.
+restrictions='
+  [ "$(ls /sys/class/net)" = lo ] || echo "MISSING no network"
+  ! touch /work/probe 2>/dev/null || echo "MISSING read-only root"
+  [ "$(grep -cE "^Cap(Inh|Prm|Eff|Bnd|Amb):.0+$" /proc/self/status)" = 5 ] || echo "MISSING no capabilities"
+  grep -qE "^NoNewPrivs:.1$" /proc/self/status || echo "MISSING no new privileges"
+'
+echo "== restrictions"
+missing="$(docker run "${locked[@]}" --entrypoint bash "$image" -uc "$restrictions; echo probed")"
+[ "$missing" = probed ] || fail "$missing"
+# shellcheck disable=SC2016
+missing="$(docker run --rm --entrypoint bash "$image" -uc "$restrictions; echo probed")"
+[ "$(grep -c MISSING <<< "$missing")" = 4 ] || fail "the probe is blind: it saw only: $missing"
 
 echo "== contents"
 docker run "${locked[@]}" --entrypoint bash "$image" -euc '
   fail() { echo "check_image.sh: $*" >&2; exit 1; }
   [ "$(id -u):$(id -g)" = 65532:65532 ] || fail "runs as $(id)"
   for python in /opt/venv/bin/python /usr/local/bin/python; do
-    "$python" -Ic "import sys, importlib.util as u; sys.exit(u.find_spec(\"pip\") is not None)" \
+    "$python" -Ic "import sys, importlib.util as u; sys.exit(any(map(u.find_spec, (\"pip\", \"ensurepip\"))))" \
       || fail "$python can still install packages"
   done
-  for dir in / /usr/local/bin /opt/venv /opt/tofu-providers /etc /work; do
-    ! touch "$dir/probe" 2>/dev/null || fail "$dir is writable"
+  for licence in /usr/share/doc/opentofu/LICENSE /usr/share/doc/git/copyright \
+    "$(find /opt/tofu-providers -name LICENSE)"; do
+    [ -s "$licence" ] || fail "a licence is missing: $licence"
   done
-  ! timeout 5 bash -c "exec 3<>/dev/tcp/1.1.1.1/443" 2>/dev/null || fail "it has a network"
-  grep -q "^CapEff:.0*$" /proc/self/status || fail "it has capabilities"
-  [ -s /usr/share/doc/opentofu/LICENSE ] || fail "the OpenTofu licence is missing"
   tofu version
   git --version
 '
@@ -33,4 +48,24 @@ docker run "${locked[@]}" "$image" --help > /dev/null
 echo "== demo and gate"
 docker run "${locked[@]}" --tmpfs /work:rw,noexec,nosuid,nodev,uid=65532,gid=65532,mode=0755 \
   -v "$scripts:/scripts:ro" --entrypoint bash "$image" /scripts/check_wheel.sh
+
+echo "== as documented: a read-only checkout and an output directory on the host"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/estate" "$tmp/out"
+chmod 0755 "$tmp" "$tmp/estate"
+as_me=(--user "$(id -u):$(id -g)" -v "$tmp/out:/work")
+docker run "${locked[@]}" "${as_me[@]}" "$image" estate --seed 42 > /dev/null
+cp "$tmp"/out/.estate/*.tf "$tmp/estate/"
+estate() { git -C "$tmp/estate" -c user.name=image -c user.email=image@example.invalid "$@"; }
+estate init -q -b main && estate add -A && estate commit -q -m base && estate checkout -q -b pr
+sed -i -E 's/^( *(min_size|max_size|desired_capacity) *= *).*/\110/' "$tmp/estate/legacy_worker.tf"
+estate commit -q -a -m "scale out"
+gate=(gate --ci --estate-dir /estate --base main --head pr)
+docker run "${locked[@]}" "${as_me[@]}" -v "$tmp/estate:/estate:ro" "$image" "${gate[@]}" > /dev/null
+grep -q '"status": *"pass_with_warning"' "$tmp"/out/runs/*/evaluation.json || fail "wrong gate result"
+# The image's own user, reading a checkout that another user owns.
+docker run "${locked[@]}" --tmpfs /work:rw,noexec,nosuid,nodev,uid=65532,gid=65532,mode=0755 \
+  -v "$tmp/estate:/estate:ro" "$image" "${gate[@]}" | grep "gate status:" | grep -v not_evaluated \
+  || fail "the image's user cannot evaluate a mounted checkout"
 docker image inspect "$image" --format '{{.Architecture}}: {{.Size}} bytes'
