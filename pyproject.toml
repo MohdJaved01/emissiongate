@@ -12,7 +12,7 @@ license = "Apache-2.0"
 # THIRD_PARTY.md attributes the packaged factors (Apache-2.0) and grid snapshot (CC BY 4.0).
 license-files = ["LICENSE", "NOTICE", "THIRD_PARTY.md"]
 dependencies = [
-  "duckdb>=1.5,<2",
+  "duckdb>=1.5,<3",
   "pandas>=3.0,<4",
   "pyarrow>=25",
   "pydantic>=2.13,<3",
