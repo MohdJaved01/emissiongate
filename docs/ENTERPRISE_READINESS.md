@@ -345,6 +345,9 @@ sections.
   differences; never force agreement.
 - [ ] **Cost.** Replace synthetic prices with the customer's billing (effective cost) or public
   price-list files, and label the source.
+  *(Found 23 Dec: today a missing price stops the carbon figure too, so a repository without the demo's
+  `prices_synthetic.json` is always "not evaluated". Cost must become optional: publish the carbon and
+  say the cost is unknown. Needed before the pilot, so before the rest of this item.)*
 - [ ] **Review.** A carbon-accounting practitioner reviews the methodology. Its version appears in every
   comment and evidence bundle.
 

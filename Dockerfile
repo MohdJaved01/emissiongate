@@ -6,6 +6,8 @@
 #     --tmpfs /tmp --user "$(id -u):$(id -g)" -v "$PWD/estate:/estate:ro" -v "$PWD/out:/work" \
 #     IMAGE gate --ci --estate-dir /estate --base BASE_SHA --head HEAD_SHA
 #
+# Telemetry and prices are read from /work/data, or from EG_DATA_DIR. The gate still needs the prices
+# file: without one it evaluates nothing (ENTERPRISE_READINESS E4, Cost).
 # Always pass --ci for a pull request, and mount its checkout at /estate, never at /work: without --ci
 # the engine reads .env and policy.yaml from the working directory. scripts/check_image.sh runs this.
 #

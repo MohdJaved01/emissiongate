@@ -45,6 +45,9 @@ runners without `sudo`, and the publish job's egress.
   provider and could use a smaller one.
 - Inside a container, `--network none` and a non-root user do what `scripts/sandbox.sh` does on a bare
   runner. The container shares the host's kernel in both cases.
+- **The gate still needs a prices file.** Without `prices_synthetic.json` in the data directory no resource
+  is quantified, so the result is "not evaluated". Found while testing this image; it is an engine
+  limit, tracked under E4 (Cost), and has to be lifted before anyone outside the demo uses the image.
 - **`--ci` is up to the caller.** Without it, `.env` and `policy.yaml` in `/work` are read, as on a laptop.
   The GitHub Action will always pass it.
 - **Before the first push, the licences must be in order.** Pushing redistributes OpenTofu and the AWS
