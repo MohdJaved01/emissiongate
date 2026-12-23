@@ -20,7 +20,8 @@ Applies to everything under `core/`. The root `AGENTS.md` still applies; this fi
   functions that is not mirrored in `docs/METHODOLOGY.md`. Safe path: update the methodology and golden
   tests in the same change, with an ADR.
 - **Hidden defaults (P0).** Flag `dict.get(..., <number>)`, `or <number>` or similar fallbacks on factor,
-  intensity or price lookups. Safe path: raise, or fall back to a documented tier with provenance.
+  intensity or price lookups. Safe path: raise, or fall back to a documented tier with provenance. For a price only,
+  an explicit unknown (`None`) is also safe, because cost decides nothing (ADR-0029).
 - **Impurity (P1).** Flag I/O, logging of payloads, global state or non-injected randomness/clock in `core/`.
 - **Guardrail defaults (P0).** Flag policy code that returns "allowed" when a tag, policy key or
   suppression file is missing or unparseable.

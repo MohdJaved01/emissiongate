@@ -9,12 +9,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class Frozen(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
 
 # ---------- provenance ----------
 
 GridTier = Literal["live", "snapshot", "annual"]
+DataOrigin = Literal["synthetic", "customer"]
 
 
 class Provenance(Frozen):
@@ -253,7 +254,7 @@ class Projection(Frozen):
     kg_co2e_yr_before_low: float | None = None  # assumed basis only (same band as after)
     kg_co2e_yr_before_high: float | None = None
     kwh_yr_delta: float
-    usd_synthetic_yr_delta: float
+    usd_synthetic_yr_delta: float | None  # None: a price is missing, so the cost is unknown
     provenance: list[Provenance]
     quantified: bool = True
     reason: str | None = None  # why not quantified
@@ -287,6 +288,7 @@ class GateResult(Frozen):
     accepted_reason: str | None = None
     ledger_run_id: str
     projection_event_id: int | None = None  # ledger event holding every projection
+    data_origin: DataOrigin | None = None  # EG_DATA_ORIGIN; None: not declared (invariant 12)
 
 
 class GateEvaluation(Frozen):

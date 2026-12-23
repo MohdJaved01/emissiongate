@@ -205,7 +205,9 @@ published number.
 3. Replace the synthetic-telemetry step with real utilisation, written **outside the checkout** to
    `$EG_DATA_DIR/metrics/<resource-name>.json` (the Terraform name with `-` for `_`) in the format
    `emissiongate estate --telemetry-only` produces. Without it, every changed resource is shown as an
-   assumed range.
+   assumed range. `prices_synthetic.json` there is optional: without a price the cost is "unknown", and
+   the carbon figure and the check are not affected. Set `EG_DATA_ORIGIN: customer` in both workflows, so
+   the comment does not call your figures synthetic.
 4. To set thresholds per repository, commit `.emissiongate/policy.yaml` (and optionally
    `suppressions.yaml`) to the default branch. With `--config-from-base` the gate reads them from the
    PR's base commit, so a PR cannot loosen its own check.
@@ -235,7 +237,8 @@ published number.
 - **Coverage.** S3, Lambda, EKS and other resource types are listed as not carbon-relevant.
   Only AWS factors are vendored; Azure and Google Cloud need their own factor files.
 - **Real utilisation data** (step 3) and a **pinned version** (step 2).
-- **Cost figures** are synthetic list prices, labelled as such.
+- **Cost figures** are synthetic list prices, labelled as such. Without a price the cost is reported as
+  unknown; the carbon figure and the check do not depend on it.
 
 What is built and what is designed only, across the whole project:
 [README status table](../README.md#status-built-vs-designed).

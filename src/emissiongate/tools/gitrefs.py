@@ -7,6 +7,7 @@ planned (THREAT_MODEL B1). Symlinks and submodules are never written; they are r
 
 from __future__ import annotations
 
+import os
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -25,9 +26,31 @@ class ExportedTree:
     refused: list[str] = field(default_factory=list)  # entries not exported, with the reason
 
 
+# A pull request can commit a directory laid out as a bare repository, with a config of its own. If
+# git found it (an --estate-dir below the checkout's root), reading a missing object would start a
+# lazy fetch, which runs a command from that config (THREAT_MODEL B1.8). So: bare repositories are
+# never discovered, nothing is ever fetched, and no hook or file-system monitor runs. Settings given
+# with -c win over any repository's own.
+HARDENED = (
+    "-c",
+    "safe.bareRepository=explicit",
+    "-c",
+    "protocol.allow=never",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    f"core.hooksPath={os.devnull}",
+)
+
+
 def _git(repo: Path, *args: str, stdin: bytes | None = None) -> bytes:
     proc = subprocess.run(
-        ["git", "-C", str(repo), *args], input=stdin, capture_output=True, timeout=60, check=False
+        ["git", *HARDENED, "-C", str(repo), *args],
+        input=stdin,
+        capture_output=True,
+        timeout=60,
+        check=False,
+        env=os.environ | {"GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"},
     )
     if proc.returncode != 0:
         raise GitError(proc.stderr.decode("utf-8", errors="replace").strip()[:500])

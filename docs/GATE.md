@@ -18,7 +18,7 @@ reports (a PR comment and a check, not a new PR).
 1. An engineer opens or updates a PR on the infrastructure repo that touches `*.tf`.
 2. Within about a minute the **`EmissionGate / carbon`** check is set and one comment is posted (updated in place on every
    push, never a new comment per push):
-   - the net change in kWh/yr and kgCO2e/yr, and synthetic cost, for the PR as a whole
+   - the net change in kWh/yr and kgCO2e/yr, and synthetic cost (or that it is unknown), for the PR as a whole
    - a row per changed resource: before, after, delta, and whether utilisation was **observed** (existing
      resource with telemetry) or **assumed** (new resource) — assumed figures are shown as a range
    - suggestions: lower-carbon alternatives from the same patch templates the sweep uses, each already

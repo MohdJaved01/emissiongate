@@ -83,6 +83,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           EG_RUNS_DIR: ${{ runner.temp }}/eg-publish   # step env, not $GITHUB_ENV (zizmor github-env)
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          EG_DATA_ORIGIN: synthetic   # as in emissiongate-gate.yml
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: >-
           emissiongate gate-publish

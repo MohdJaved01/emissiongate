@@ -79,7 +79,7 @@ def _not_quantified(address: str, reason: str) -> Projection:
         kg_co2e_yr_before=0.0,
         kg_co2e_yr_after=0.0,
         kwh_yr_delta=0.0,
-        usd_synthetic_yr_delta=0.0,
+        usd_synthetic_yr_delta=None,
         provenance=[],
         quantified=False,
         reason=reason,
@@ -156,17 +156,16 @@ def _observed(c: _Ctx, data_dir: Path, name: str) -> pj.Observed | None:
 def _storage_projection(c: _Ctx, addr: str, b: Unit | None, h: Unit | None) -> Projection:
     storage_prices = c.prices.get("storage_usd_per_gb_month_synthetic", {})
 
-    def side(u: Unit | None) -> tuple[float, float, float, tuple]:
+    def side(u: Unit | None) -> tuple[float, float, float | None, tuple]:
         if u is None:
             return 0.0, 0.0, 0.0, ()
         if u.storage_gb is None or u.storage_type is None or not u.region:
             raise ValueError("volume size, type or region unknown")
-        if u.storage_type not in storage_prices:
-            raise ValueError(f"no synthetic price for storage class {u.storage_type}")
         gb = u.storage_gb * u.count
         s = energy.storage(c.factors, gb / 1000.0, u.storage_type)
         i = c.factors.region_g_per_kwh(u.region)
-        usd = gb * storage_prices[u.storage_type] * 12
+        price = storage_prices.get(u.storage_type)
+        usd = None if price is None else gb * price * 12  # unknown cost, known carbon
         return s.kwh, energy.kg_co2e(s.kwh, i.value), usd, (*s.provenance, i.provenance)
 
     try:
@@ -180,7 +179,7 @@ def _storage_projection(c: _Ctx, addr: str, b: Unit | None, h: Unit | None) -> P
         kg_co2e_yr_before=bg,
         kg_co2e_yr_after=hg,
         kwh_yr_delta=hk - bk,
-        usd_synthetic_yr_delta=hu - bu,
+        usd_synthetic_yr_delta=None if hu is None or bu is None else hu - bu,
         provenance=list(dict.fromkeys(hp or bp)),
     )
 
@@ -361,7 +360,18 @@ class Gate:
         tracker.start()
         policy = Policy.from_docs(s.policy(), s.suppressions())
         prices_path = s.data_dir / "prices_synthetic.json"
-        prices = json.loads(prices_path.read_text(encoding="utf-8")) if prices_path.exists() else {}
+        prices_file = prices_path.read_bytes() if prices_path.exists() else None
+        prices = json.loads(prices_file) if prices_file is not None else {}
+        ledger.append(
+            state=STATE,
+            kind="tool_call",
+            agent="diff_collector",
+            tool="prices.load",
+            detail={
+                "found": prices_file is not None,
+                "sha256": hashlib.sha256(prices_file).hexdigest() if prices_file else None,
+            },
+        )
         c = _Ctx(
             ledger=ledger,
             budget=Budget(policy.ceilings),
@@ -385,6 +395,7 @@ class Gate:
                 "ci": s.ci,
                 "policy_source": config_sources["policy"],
                 "suppressions_source": config_sources["suppressions"],
+                "data_origin": s.data_origin or "not declared",
             },
         )
         base_dir, head_dir = tmp / "base", tmp / "head"
@@ -517,7 +528,13 @@ class Gate:
                 kind="decision",
                 agent="quantifier",
                 payload=[p.model_dump(mode="json") for p in projections],
-                detail={"projections": len(projections), "tier": "annual"},
+                detail={
+                    "projections": len(projections),
+                    "tier": "annual",
+                    "cost_unknown": sum(
+                        p.quantified and p.usd_synthetic_yr_delta is None for p in projections
+                    ),
+                },
             )
             self._projection_event = event.seq
             try:
@@ -756,6 +773,7 @@ class Gate:
             suggestions=suggestions,
             ledger_run_id=c.ledger.run_id,
             projection_event_id=getattr(self, "_projection_event", None),
+            data_origin=self.s.data_origin,
         )
         measurement = tracker.stop()
         runtime_s = time.monotonic() - t0

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -140,3 +141,54 @@ def test_the_gate_never_plans_a_refused_tree(
     run = Gate(settings, repo, "main", "pr").run()
     assert run.result.status == "not_evaluated"
     assert "leak" in (run.comment or "") and "safety" in (run.comment or "")
+
+
+def test_a_planted_bare_repository_is_never_used(repo: Path, tmp_path: Path) -> None:
+    """A PR commits a directory that git would take for a repository, whose config runs a command
+    when an object is missing. The engine, pointed at that directory, must refuse it."""
+    proof = tmp_path / "ran"
+    plant = repo / "infra"
+    for name in ("objects", "refs"):
+        (plant / name).mkdir(parents=True)
+    (plant / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8", newline="\n")
+    (plant / "config").write_text(
+        "[core]\n\trepositoryformatversion = 1\n\tbare = true\n"
+        "[extensions]\n\tpartialClone = evil\n"
+        '[remote "evil"]\n\turl = .\n\tpromisor = true\n'
+        f"\tuploadpack = \"touch '{proof.as_posix()}'; false\"\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    missing = "1" * 40
+    subprocess.run(["git", "-C", str(plant), "cat-file", "-t", missing], capture_output=True)
+    assert proof.exists(), "the plant does not work, so this test proves nothing"
+    proof.unlink()
+    for read in (
+        lambda: gitrefs._git(plant, "cat-file", "-t", missing),
+        lambda: gitrefs.rev_parse(plant, missing),
+        lambda: gitrefs.export_tree(plant, missing, tmp_path / "out"),
+    ):
+        # refused as a repository, not merely unable to find the object
+        with pytest.raises(gitrefs.GitError, match="cannot use bare repository"):
+            read()
+        assert not proof.exists()
+
+
+def test_every_git_call_is_hardened(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second line of defence, for a git too old for safe.bareRepository (before 2.38)."""
+    seen: list[tuple[list[str], dict[str, str]]] = []
+
+    def record(argv: list[str], **kw) -> subprocess.CompletedProcess[bytes]:
+        seen.append((argv, kw["env"]))
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    monkeypatch.setattr(gitrefs.subprocess, "run", record)
+    gitrefs._git(repo, "status")
+    ((argv, env),) = seen
+    before = argv[1 : argv.index("-C")]
+    settings = dict(v.split("=", 1) for v in before[1::2])
+    assert set(before[::2]) == {"-c"} and argv[argv.index("-C") + 1 :] == [str(repo), "status"]
+    assert settings["safe.bareRepository"] == "explicit"
+    assert settings["protocol.allow"] == "never" and settings["core.fsmonitor"] == "false"
+    assert settings["core.hooksPath"] == os.devnull
+    assert env["GIT_NO_LAZY_FETCH"] == "1"
