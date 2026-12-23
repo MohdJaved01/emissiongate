@@ -31,6 +31,7 @@ Humans decide; the agent cannot apply, merge or delete anything.
 | Augmentation log (AI usage across the lifecycle) | [docs/hackathon/augmentation-log.md](docs/hackathon/augmentation-log.md) |
 | How the PR gate runs, step by step, and how another repo adopts it | [docs/USING_THE_GATE.md](docs/USING_THE_GATE.md) |
 | Using the gate on plans your own pipeline makes | [docs/PLAN_JSON.md](docs/PLAN_JSON.md) |
+| What changed in each version | [CHANGELOG.md](CHANGELOG.md) |
 | Demo video | link above |
 
 **Built with:** Claude Code (all code in this repository) and Claude (design and documents). Codex licences
