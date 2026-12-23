@@ -169,7 +169,7 @@ def test_guardrails_hold_for_suggestions_too(
     run = _gate(tmp_path, estate, pr_repo, "gpu", config)
     assert run.result.status == "ack_required" and run.result.suggestions == []
     assert run.result.net_kg_co2e_yr == pytest.approx(683.517, abs=5e-3)  # still measured
-    notes = [n for n in run.notes if "limited by policy" in n]
+    notes = [n for n in run.notes if "policy limits" in n]
     assert (note in notes[0]) if note else (notes == [])
 
 

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import math
+import subprocess
 from pathlib import Path
 
 import yaml
@@ -18,6 +20,8 @@ from emissiongate.core import consumer
 from emissiongate.core.consumer import ConfigError, ConsumerConfig
 from emissiongate.core.factors import FACTORS_FILE, Factors
 from emissiongate.core.ledger import Ledger
+from emissiongate.core.policy import Policy, PolicyError
+from emissiongate.core.verdict import conclusion
 from emissiongate.tools import gitrefs
 
 FOLDER = ".emissiongate"
@@ -41,14 +45,77 @@ def effective(s: Settings, configs: list[ConsumerConfig]) -> tuple[dict, dict]:
     return consumer.merge(load_yaml(s.policy_path), load_yaml(s.suppressions_path), configs, cpu)
 
 
+UNUSABLE = (
+    gitrefs.GitError,
+    subprocess.TimeoutExpired,
+    OSError,
+    yaml.YAMLError,
+    ValueError,
+    LookupError,
+    TypeError,
+    AttributeError,
+)
+
+
 def trusted_settings(
+    s: Settings, repo: Path | None, ref: str, tmp: Path, ledger: Ledger, state: str
+) -> tuple[Settings, Policy, dict[str, str]]:
+    """Settings and policy in force, and where they came from. `ConfigError` if unusable."""
+    try:
+        used, sources = _read(s, repo, ref, tmp, ledger, state)
+        policy = Policy.from_docs(used.policy(), used.suppressions())
+        _check(policy)
+    except PolicyError as exc:
+        raise ConfigError(str(exc)) from exc
+    except UNUSABLE as exc:
+        raise ConfigError(f"{type(exc).__name__}: {exc}") from exc
+    return used, policy, sources
+
+
+def _check(policy: Policy) -> None:
+    """Every value the gate reads later, so that a whole `policy.yaml` with a gap fails here."""
+    gate = policy.gate
+    conclusion("not_evaluated", gate)
+    low, high = (float(x) for x in gate["assumed_utilisation_band"])
+    figures = [gate[k] for k in ("warn_kg_co2e_yr", "ack_kg_co2e_yr", "assumed_gpu_utilisation")]
+    if not all(math.isfinite(float(x)) for x in (*figures, low, high)):
+        raise ConfigError("a threshold or an assumed load is not a finite number")
+    if not 0 <= low < high <= 1 or not 0 <= float(gate["assumed_gpu_utilisation"]) <= 1:
+        raise ConfigError("the assumed loads must be shares from 0 to 1, the lower one first")
+    if not isinstance(gate["ack_label"], str) or not gate["ack_label"]:
+        raise ConfigError("gate.ack_label must be text")
+    if int(gate["max_suggestions"]) < 0 or "assumed_schedule" not in gate:
+        raise ConfigError("gate.max_suggestions or gate.assumed_schedule is not usable")
+    for key in ("lookback_days", "rightsize_target_p95_max"):
+        float(policy.thresholds[key])
+    for key in ("max_wall_seconds", "max_llm_calls_per_run", "max_tokens_per_run"):
+        float(policy.ceilings[key])
+
+
+def present(repo: Path, ref: str) -> list[str]:
+    """The configuration files commit `ref` has, for a run that does not read them."""
+    try:
+        sha = gitrefs.rev_parse(repo, ref)
+    except gitrefs.GitError:  # a plan file, read in a checkout without that commit
+        return []
+    out = []
+    for name in (*consumer.NAMES, *WHOLE.values()):
+        try:
+            if gitrefs.read_blob(repo, sha, f"{FOLDER}/{name}") is not None:
+                out.append(name)
+        except gitrefs.GitError:
+            out.append(name)
+    return out
+
+
+def _read(
     s: Settings, repo: Path | None, ref: str, tmp: Path, ledger: Ledger, state: str
 ) -> tuple[Settings, dict[str, str]]:
     """Settings with the policy and suppressions in force, and where they came from.
 
     With `repo`, reads commit `ref` of it. `.emissiongate/config.yml` changes the defaults;
     `policy.yaml` and `suppressions.yaml` replace them whole, and cannot be mixed with either
-    configuration file. Raises `ConfigError` for anything unusable: never a silent default.
+    configuration file.
     """
     sources = {"policy": str(s.policy_path), "suppressions": str(s.suppressions_path)}
     configs: list[ConsumerConfig] = []

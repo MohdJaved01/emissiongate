@@ -643,3 +643,73 @@ def test_a_plan_written_by_terraform() -> None:
     assert (unit.instance_type, unit.count, unit.region) == ("t2.micro", 1, "us-west-1")
     assert not unit.missing
     assert c.after == compare(view(sides.before), view(planjson.planned(doc))).after
+
+
+# --- guardrails on suggestions (invariant 6): every instance, and no tag nobody can read ----
+
+
+def tag(key: str, value: str) -> dict:
+    return {"key": key, "value": value, "propagate_at_launch": True}
+
+
+FULL = [tag("Environment", "dev"), tag("Owner", "x")]
+
+
+def guarded(tmp_path: Path, *tags: list | None, **change: object) -> tuple[list, list, list]:
+    """(allowed, blocked, suppressed) for a new group with one instance per entry of `tags`."""
+    from types import SimpleNamespace
+
+    from emissiongate.config import load_settings
+    from emissiongate.contracts import Resource
+    from emissiongate.core.policy import Policy
+    from emissiongate.orchestrator.gate import Gate
+
+    made = []
+    for n, t in enumerate(tags):
+        values = d.asg(3, name=f"web-{n}", arn=None, tag=t)
+        if t is None:
+            del values["tag"]
+        made.append(d.change(f'{WEB}["{n}"]', "create", None, values, **change))
+    template = d.change("aws_launch_template.t", "create", None, d.template())
+    sides, _ = one(d.plan([*made, template], configs=[d.ASG_CONFIG, d.TEMPLATE_CONFIG]))
+    unit = sides["after"][WEB] if len(tags) > 1 else sides["after"][f'{WEB}["0"]']
+    s = load_settings(tmp_path, ci=True)
+    ctx = SimpleNamespace(policy=Policy.from_docs(s.policy(), s.suppressions()))
+    r = Resource(resource_id="web", kind="ec2_asg", region="eu-west-1", tags=unit.tags)
+    return Gate(s, tmp_path, "b", "h")._guardrails(ctx, r, unit)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_one_protected_instance_protects_the_block_they_share(tmp_path: Path, order: int) -> None:
+    both = [FULL, [*FULL, tag("Role", "DR")]][::order]
+    assert guarded(tmp_path, *both)[:2] == ([], ["tag:Role=DR"])
+    allowed, blocked, _ = guarded(tmp_path, FULL, FULL)
+    assert "schedule" in allowed and blocked == []
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    [
+        [*FULL, {"key": "Role"}],  # the value is known only after apply
+        [*FULL, {"value": "DR"}],
+        [*FULL, None],
+        None,  # all of them
+    ],
+)
+def test_a_tag_the_plan_does_not_say_refuses(tmp_path: Path, hidden: list | None) -> None:
+    allowed, blocked, _ = guarded(tmp_path, FULL, hidden)
+    assert allowed == [] and "unknown-tag:Role" in blocked
+
+
+def test_a_sensitive_tag_refuses(tmp_path: Path) -> None:
+    mask = {"tag": [{}, {}, {"value": True}]}
+    tags = [*FULL, tag("Role", "DR")]
+    allowed, blocked, _ = guarded(tmp_path, tags, tags, after_sensitive=mask)
+    assert allowed == [] and blocked == ["unknown-tag:Role"]
+
+
+def test_many_limited_resources_make_one_short_note() -> None:
+    from emissiongate.orchestrator.gate import _limited_note
+
+    note = _limited_note([(f"module.m.{WEB}_{n}", ["missing-tag:Owner"]) for n in range(500)])
+    assert "for 500 resources" in note and "missing-tag:Owner" in note and len(note) < 400

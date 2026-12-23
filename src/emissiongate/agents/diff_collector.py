@@ -33,10 +33,12 @@ class Unit:
     hours_per_year: float = 8760.0
     schedules: tuple[tuple[str, str, int], ...] = ()
     tags: dict[str, str] = field(default_factory=dict)
+    unclear_tags: frozenset[str] = frozenset()  # tags whose value the plan does not say; "*": any
     storage_gb: float | None = None
     storage_type: str | None = None
     missing: tuple[str, ...] = ()  # attributes the plan did not resolve: never defaulted
     raw: tuple = field(default=(), repr=False)  # all the plan says about it, only ever compared
+    instances: tuple[Unit, ...] = field(default=(), repr=False, compare=False)  # that it stands for
     parts: tuple[tuple[str, str], ...] = ()  # (module, `type.name`) its figure is read from
     first_version: bool = False  # its type is right only if the group is new (planjson.FIRST)
 
@@ -85,6 +87,23 @@ def _tags(values: dict) -> dict[str, str]:
         tags = values.get("tags")
         pairs = list(tags.items()) if isinstance(tags, dict) else []
     return {str(k): str(v) for k, v in pairs if k is not None and v is not None}
+
+
+def _unclear_tags(values: dict, raw: dict) -> frozenset[str]:
+    """Tags whose value is unknown or sensitive. `raw` still has what `values` hides."""
+    if "tag" in values or "tag" in raw:
+        tags = values.get("tag")
+        if not isinstance(tags, list):
+            return frozenset("*")
+        pairs = [
+            (t.get("key"), t.get("value")) if isinstance(t, dict) else (None,) * 2 for t in tags
+        ]
+    else:
+        tags = values.get("tags")
+        if "tags" not in values or (tags is None and raw.get("tags") is not None):
+            return frozenset("*")
+        pairs = list(tags.items()) if isinstance(tags, dict) else []
+    return frozenset("*" if k is None else str(k) for k, v in pairs if k is None or v is None)
 
 
 def _number(value: Any, whole: bool = True) -> float | None:
@@ -175,6 +194,7 @@ def view(side: planjson.Side) -> PlanView:
             i.group,
             i.module,
             tags=_tags(v),
+            unclear_tags=_unclear_tags(v, i.raw),
             raw=(i.raw,),
             parts=((i.module, i.short),),
         )
@@ -244,7 +264,9 @@ def _rows(base: PlanView, head: PlanView) -> tuple[dict[str, Unit], dict[str, Un
             if together and units:
                 total = sum(u.count for u in units)
                 raw = tuple(u.raw for u in units)
-                rows[group] = replace(units[0], address=group, count=total, raw=raw)
+                rows[group] = replace(
+                    units[0], address=group, count=total, raw=raw, instances=tuple(units)
+                )
             elif units:
                 rows.update({u.address: u for u in units})
     return out

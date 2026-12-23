@@ -42,7 +42,9 @@ def config_validate(
 ) -> None:
     """Check a configuration and print the gate settings it leads to. Exit 2 if it is refused."""
     from emissiongate.core.consumer import ConfigError, parse
-    from emissiongate.orchestrator.configuration import effective, organisation
+    from emissiongate.orchestrator.configuration import WHOLE, effective, organisation
+
+    REPLACED = ("config.yaml", *WHOLE.values())
 
     try:
         configs = [organisation(org_config)[0]] if org_config else []
@@ -50,6 +52,9 @@ def config_validate(
             raise ConfigError("there is no such file")
         if path.name != "config.yml":
             raise ConfigError("the gate reads only a file named config.yml")
+        beside = [n for n in REPLACED if (path.parent / n).exists()]
+        if beside:
+            raise ConfigError(f"the gate refuses it together with {', '.join(beside)} beside it")
         configs.append(parse(path.read_bytes()))
         policy, _ = effective(load_settings(ci=True), configs)
     except ConfigError as exc:

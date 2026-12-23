@@ -64,15 +64,27 @@ def test_suppressions_are_added() -> None:
         ("version: 1\ngate: {ack_kg_co2: 500}", "gate.ack_kg_co2: Extra inputs"),
         ("version: 1\ngates: {}", "gates: Extra inputs"),
         ("version: 1\ngate: {ack_kg_co2e_yr: '500'}", "gate.ack_kg_co2e_yr"),
-        ("version: 1\ngate: {ack_kg_co2e_yr: .inf}", "gate.ack_kg_co2e_yr"),
-        ("version: 1\ngate: {ack_kg_co2e_yr: .nan}", "gate.ack_kg_co2e_yr"),
+        ("version: 1\ngate: {ack_kg_co2e_yr: .inf}", "'.inf' is not a plain number"),
+        ("version: 1\ngate: {ack_kg_co2e_yr: .nan}", "'.nan' is not a plain number"),
         ("version: 1\ngate: {ack_kg_co2e_yr: -1}", "gate.ack_kg_co2e_yr"),
         ("version: 1\ngate: {ack_kg_co2e_yr: }", "gate.ack_kg_co2e_yr: it has no value"),
         ("version: 1\ngate:", "gate: it has no value"),
         ("version: 1\ngate: {not_evaluated_conclusion: success}", "not_evaluated_conclusion"),
         ("version: 1\ngate: {ack_label: 'a,b'}", "gate.ack_label"),
         ("version: 1\ngate: {assumed_schedule: ['0 8 1 * *', '0 9 * * *']}", "assumed_schedule"),
-        ("version: 1\ngate: {assumed_utilisation_band: [0.9, 0.1]}", "lowest load comes first"),
+        ("version: 1\ngate: {assumed_utilisation_band: [0.9, 0.1]}", "must be the lower one"),
+        ("version: 1\ngate: {assumed_utilisation_band: [0.5, 0.5]}", "must be the lower one"),
+        ("version: 1\ngate: {ack_kg_co2e_yr: 0250}", "line 2: '0250' is not a plain number"),
+        ("version: 1\ngate: {ack_kg_co2e_yr: 4:10}", "'4:10' is not a plain number"),
+        ("version: 1\ngate: {ack_kg_co2e_yr: 1_000}", "'1_000' is not a plain number"),
+        ("version: 1\ngate: {ack_kg_co2e_yr: 0x10}", "'0x10' is not a plain number"),
+        ("version: 1\ngate: {ack_kg_co2e_yr: 1.0e999}", "gate.ack_kg_co2e_yr"),
+        ("version: 1\nsuppressions: [{until: 2027-02-30}]", "a value that does not exist"),
+        ("version: !!int abc", "not a plain number"),
+        ("version: !!bool x", "not valid YAML"),
+        ("version: !!timestamp x", "not valid YAML"),
+        ("? [a, b]\n: 1", "not valid YAML"),
+        ("version: 1\n<<: {gate: {}}", "not valid YAML"),
         ("version: 1\nprotected_tags: [{key: A, values: [b], action: allow}]", "action"),
         ("version: 1\nversion: 1", "names 'version' twice"),
         ("version: 1\ngate: {max_suggestions: 1, max_suggestions: 9}", "twice"),
@@ -132,6 +144,14 @@ def test_validate_shows_the_settings_in_force(tmp_path: Path) -> None:
     path.write_text("version: 1\ngate: {ack_kg_co2e_yr: 300}\n")
     code, out = _cli("validate", str(path), "--org-config", str(tmp_path / "org"))
     assert code == 0 and "warn_kg_co2e_yr: 7" in out and "ack_kg_co2e_yr: 300" in out
+
+
+@pytest.mark.parametrize("name", ["policy.yaml", "suppressions.yaml", "config.yaml"])
+def test_validate_also_looks_beside_the_file(tmp_path: Path, name: str) -> None:
+    (tmp_path / "config.yml").write_text("version: 1\n")
+    (tmp_path / name).write_text("version: 1\n")
+    code, out = _cli("validate", str(tmp_path / "config.yml"))
+    assert code == 2 and name in out
 
 
 @pytest.mark.parametrize(

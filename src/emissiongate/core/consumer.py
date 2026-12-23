@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from datetime import date
 from typing import Annotated, Any, Literal
 
@@ -125,8 +126,8 @@ class ConsumerConfig(_Strict):
     @model_validator(mode="after")
     def _band_in_order(self) -> ConsumerConfig:
         band = self.gate.assumed_utilisation_band
-        if band and band[0] > band[1]:
-            raise ValueError("gate.assumed_utilisation_band: the lowest load comes first")
+        if band and band[0] >= band[1]:  # an assumed figure is always a range (invariant 14)
+            raise ValueError("gate.assumed_utilisation_band: the first load must be the lower one")
         return self
 
 
@@ -139,11 +140,29 @@ class _Loader(yaml.SafeLoader):
         return super().compose_node(parent, index)
 
     def construct_mapping(self, node: Any, deep: bool = False) -> dict:
-        keys = [self.construct_object(k, deep=True) for k, _ in node.value]
-        twice = {str(k) for k in keys if keys.count(k) > 1}
-        if twice:
-            raise ConfigError(f"it names {sorted(twice)[0]!r} twice")
+        seen = set()
+        for k, _ in node.value:
+            key = self.construct_object(k, deep=True)
+            if key in seen:
+                raise ConfigError(f"it names {str(key)!r} twice")
+            seen.add(key)
         return super().construct_mapping(node, deep)
+
+
+_DECIMAL = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?")
+
+
+def _decimal(loader: _Loader, node: yaml.ScalarNode) -> int | float:
+    """YAML 1.1 reads 0250 as 168 and 4:10 as 250. Nobody writes a threshold that way on purpose."""
+    if not _DECIMAL.fullmatch(node.value):
+        raise ConfigError(
+            f"line {node.start_mark.line + 1}: {node.value[:40]!r} is not a plain number"
+        )
+    return int(node.value) if re.fullmatch(r"-?[0-9]{1,18}", node.value) else float(node.value)
+
+
+for _tag in ("int", "float"):
+    _Loader.add_constructor(f"tag:yaml.org,2002:{_tag}", _decimal)
 
 
 def _empty(value: Any, where: str = "") -> list[str]:
@@ -166,7 +185,11 @@ def parse(raw: bytes) -> ConsumerConfig:
     except yaml.MarkedYAMLError as exc:
         line = exc.problem_mark.line + 1 if exc.problem_mark else "?"
         raise ConfigError(f"it is not valid YAML (line {line}: {exc.problem})") from None
-    except (yaml.YAMLError, RecursionError):
+    except ConfigError:
+        raise
+    except ValueError as exc:  # for example the date 2027-02-30
+        raise ConfigError(f"it has a value that does not exist ({exc})") from None
+    except (yaml.YAMLError, RecursionError, KeyError, AttributeError, TypeError):
         raise ConfigError("it is not valid YAML") from None
     if not isinstance(doc, dict):
         raise ConfigError("it is not a mapping; it must at least say `version: 1`")

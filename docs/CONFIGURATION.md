@@ -40,7 +40,8 @@ suppressions:
 | `suppressions` | suggestions you do not want, until a date or for good. `resource_id` is the address in the code, `intervention` is `*` or one of `rightsize`, `schedule`, `graviton`, `storage_tier`, `time_shift`; **added** | none |
 
 Tags and suppressions limit what the gate **suggests**, never what it measures: a protected resource
-still counts in the net change. Because `Environment` and `Owner` are required by default, a resource
+still counts in the net change. With `count` or `for_each`, one protected instance protects the block
+they share, and a tag whose value the plan does not know yet counts as protected. Because `Environment` and `Owner` are required by default, a resource
 without them gets no suggestion, and the comment says so.
 
 A pull request that edits the file is checked with the file as it was before. The new values apply once
@@ -57,8 +58,12 @@ emissiongate config validate .emissiongate/config.yml
 checks what a schema cannot, for example that the warning threshold is not above the other one.
 
 **A file that cannot be used fails the check**, with the reason. That covers an unknown or repeated key, a
-wrong type, a key without a value and a YAML alias. The gate never goes on with a default in place of
+wrong type, a key without a value, a number that is not plain decimal, a YAML alias, and a `config.yml` that
+is a symlink. The gate never goes on with a default in place of
 something you wrote.
+
+Outside the Action, `emissiongate gate` reads the file only with `--config-from-base`, and says so when it
+does not.
 
 ## An organisation's defaults
 

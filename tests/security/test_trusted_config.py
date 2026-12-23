@@ -225,6 +225,11 @@ def test_the_gate_reads_policy_from_the_base_commit(tmp_path: Path) -> None:
         assert start[key] == f"commit:{base}:.emissiongate/{name}"
 
 
+def _git_out(repo: Path, *args: str) -> str:
+    cmd = ["git", "-C", str(repo), *args]
+    return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout.strip()
+
+
 def _config_repo(tmp: Path, files: dict[str, str]) -> Path:
     repo = tmp / "repo"
     (repo / ".emissiongate").mkdir(parents=True)
@@ -288,7 +293,7 @@ def test_config_yml_comes_from_the_base_commit_after_the_organisations(tmp_path:
     )
     (tmp_path / "t").mkdir()
     ledger = Ledger(tmp_path / "ledger.sqlite", "t", clock)
-    used, _ = trusted_settings(s, repo, "main", tmp_path / "t", ledger, "TEST")
+    used, _, _ = trusted_settings(s, repo, "main", tmp_path / "t", ledger, "TEST")
     ledger.close()
     gate_cfg = used.policy()["gate"]
     assert gate_cfg["not_evaluated_conclusion"] == "neutral"  # the repository's, over the other
@@ -313,6 +318,28 @@ def test_an_unusable_configuration_stops_the_gate(tmp_path: Path, files, org, wh
         _configured_gate(tmp_path, _config_repo(tmp_path, files), org).run()
     last = _ledger(tmp_path)[-1]
     assert last.kind == "error" and last.detail["configuration_refused"] is True
+
+
+@pytest.mark.parametrize("path", [".emissiongate/config.yml", ".emissiongate"])
+@pytest.mark.parametrize("mode", ["120000", "160000"])
+def test_a_configuration_that_is_not_a_plain_file_is_refused(
+    tmp_path: Path, path: str, mode: str
+) -> None:
+    """A symlink or a submodule: "not there" would leave the default in force."""
+    from emissiongate.core.consumer import ConfigError
+
+    repo = _config_repo(tmp_path, {})
+    sha = _git_out(repo, "rev-parse", "HEAD:leak.tf" if mode == "120000" else "HEAD")
+    _git(repo, "update-index", "--add", "--cacheinfo", f"{mode},{sha},{path}")
+    _git(repo, "commit", "-q", "-m", "not a file")
+    with pytest.raises(ConfigError, match=r"is not a (plain file|directory) in the commit"):
+        _configured_gate(tmp_path, repo).run()
+
+
+def test_a_run_that_does_not_read_the_repositorys_file_says_so(tmp_path: Path) -> None:
+    gate = _configured_gate(tmp_path, _config_repo(tmp_path, {"config.yml": "version: 1\n"}))
+    gate.config_from_base = False
+    assert any("(config.yml) was not read" in n for n in gate.run().notes)
 
 
 def test_an_organisation_file_that_is_missing_is_not_ignored(tmp_path: Path) -> None:

@@ -56,6 +56,15 @@ def test_suppression_removes_intervention_until_expiry() -> None:
     assert "schedule" in v_later.allowed
 
 
+def test_a_tag_nobody_can_read_yet_refuses() -> None:
+    tags = {"Environment": "dev", "Owner": "x"}
+    assert not _policy().evaluate(_res(tags), TODAY, {"CostCentre"}).refused  # no rule needs it
+    v = _policy().evaluate(_res(tags), TODAY, {"Role"})
+    assert v.refused and v.blocked_by == ("unknown-tag:Role",)
+    v = _policy().evaluate(_res(tags), TODAY, {"*"})
+    assert v.refused and "unknown-tag:Role" in v.blocked_by
+
+
 def test_a_suppression_may_name_the_address() -> None:
     sup = {"suppressions": [{"resource_id": "aws_instance.web", "intervention": "*"}]}
     p = Policy.from_docs(SETTINGS.policy(), sup)

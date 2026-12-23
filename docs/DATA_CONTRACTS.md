@@ -297,6 +297,8 @@ class GateResult(Frozen):
     projection_event_id: int | None = None  # ledger event holding every projection
     data_origin: DataOrigin | None = None  # EG_DATA_ORIGIN; None: not declared (invariant 12)
     plan_source: PlanSource = "sandbox"  # "sandbox" | "plan-json" | "plan-pair" (ADR-0031)
+    assumed_band: tuple[float, float] | None  # loads, 0 to 1, that assumed figures were made with
+    assumed_gpu: float | None  # (ADR-0033); publish states these, not its own
 
 
 class SourceBlock(Frozen):

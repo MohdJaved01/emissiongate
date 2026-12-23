@@ -103,17 +103,18 @@ checkout="$(git rev-parse --show-toplevel)"
 dir="$(mktemp -d)" # outside the checkout, and removed: the plan holds secrets
 trap 'rm -rf "$dir"' EXIT
 tofu show -json "$PLANFILE" > "$dir/plan.json"
-base="$(git ls-remote origin "refs/heads/$BASE_BRANCH_NAME" | cut -f1)" # the clone may not have it
+git fetch --quiet --depth 1 origin "refs/heads/$BASE_BRANCH_NAME" # the clone may not have it
+base="$(git rev-parse FETCH_HEAD)"
 cd "$dir"
 export EG_RUNS_DIR="${EG_RUNS_DIR:?a directory for results, outside any checkout}" EG_DATA_ORIGIN=customer
 emissiongate gate --ci --plan-json "$dir/plan.json" --estate-dir "$checkout" \
-  --base "$base" --head "$HEAD_COMMIT" \
+  --base "$base" --head "$HEAD_COMMIT" --config-from-base \
   --pr "$PULL_NUM" --repo "$BASE_REPO_OWNER/$BASE_REPO_NAME" --post
 ```
 
 When an acknowledgement is needed, the plan step fails. After the label and the review, comment
-`atlantis plan` to run it again. The thresholds are the shipped ones, or those in the file
-`EG_POLICY_PATH` names.
+`atlantis plan` to run it again. The thresholds come from
+the target branch's `.emissiongate/config.yml`, over the shipped ones ([CONFIGURATION.md](CONFIGURATION.md)).
 
 Atlantis runs this once per project, and each run updates the same comment, so the last project's
 result is the one that stays. Use it where a pull request plans one project. One comment for several

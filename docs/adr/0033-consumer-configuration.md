@@ -30,7 +30,8 @@ repositories had fifty copies.
   branch (publish), never from the pull request's tree. An organisation's file inside the pull request's checkout
   is refused.
 - **Anything unclear is an error**: an unknown or repeated key, a wrong type (`"100"` is not a number), an empty
-  value, an alias, a file over 256 KiB, a file named `config.yaml`, a warning threshold above the
+  value, a number that is not plain decimal (YAML reads `0250` as 168), an alias, a symlink, a file over
+  256 KiB, a file named `config.yaml`, a warning threshold above the
   acknowledgement threshold, or an assumed load outside its own range. Evaluate exits with code 2 and publish sets a failing
   check that says why. The pydantic models are the rule; the JSON Schema is generated from them, and a
   test compares the two.
@@ -42,10 +43,11 @@ repositories had fifty copies.
 
 - The ledger and the evidence name every source: the commit, or the SHA-256 of the organisation's file.
 - A resource without an `Environment` or `Owner` tag no longer gets a suggestion in the gate. The comment
-  names the reason.
+  names the reason. One protected instance of a `for_each` protects the block they share.
 - A broken file on the default branch fails every pull request until it is fixed. The pull request that breaks it is itself
   checked with the old file, so run `emissiongate config validate` in it.
 - **A repository can raise a threshold its organisation set.** Bounds, "only stricter" and per-path settings are
   E5, and so is a schema for `policy.yaml` itself.
-- The two halves must be given the same organisation file. If they are not, publish's own is what decides the
-  check.
+- The two halves must be given the same organisation file. If they are not, publish's thresholds decide the
+  check, on figures made with evaluate's assumed loads. The comment states the loads that were used, and says
+  when the configuration on the default branch now has others.

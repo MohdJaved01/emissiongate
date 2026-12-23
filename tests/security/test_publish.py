@@ -683,30 +683,61 @@ def test_only_what_the_workflow_asks_for_is_written(
     assert run.exit_code == 1  # the job itself still says that an acknowledgement is needed
 
 
-@pytest.mark.parametrize("bad", ["repository", "organisation"])
+@pytest.mark.parametrize(
+    ("files", "why"),
+    [
+        ({"config.yml": "version: 1\n", "policy.yaml": "version: 1\n"}, "replaces every default"),
+        ({"config.yml": "version: 1\nsuppressions: [{until: 2027-02-30}]\n"}, "does not exist"),
+        ({"policy.yaml": "gate: [\n"}, "ParserError"),
+        ({"policy.yaml": "- a list\n"}, "not a YAML mapping"),
+        ({"policy.yaml": "no gate"}, "has no 'gate' section"),
+        ({"suppressions.yaml": "suppressions: 7\n"}, "TypeError"),
+        (None, "GitError"),  # a checkout without a commit
+        ("organisation", "there is no config.yml"),
+    ],
+)
 @respx.mock
 def test_a_configuration_that_cannot_be_used_fails_the_check(
-    tmp_path: Path, monkeypatch, bad: str
+    tmp_path: Path, monkeypatch, files, why: str
 ) -> None:
     """The change that breaks it is merged by then, so the check must say what is wrong."""
     api = Api()
     kw = {}
-    if bad == "repository":
-        repo = _policy_repo(tmp_path, "ack_kg_co2e_yr: 100.0", "ack_kg_co2e_yr: 100.0")
-        (repo / ".emissiongate" / "config.yml").write_text("version: 1\n", encoding="utf-8")
-        _git(repo, "add", "-A")
-        _git(repo, "commit", "-q", "-m", "both kinds")
-        kw["config_repo"] = repo
-    else:
+    if files == "organisation":
         monkeypatch.setenv("EG_ORG_CONFIG", str(tmp_path / "nowhere"))
+    else:
+        kw["config_repo"] = repo = tmp_path / "trusted"
+        (repo / ".emissiongate").mkdir(parents=True)
+        _git(repo, "init", "-b", "main", "-q")
+        for name, body in (files or {}).items():
+            if body == "no gate":
+                whole = (PACKAGE_DATA / name).read_text(encoding="utf-8")
+                body = whole.replace("\ngate:", "\nold_gate:")
+            (repo / ".emissiongate" / name).write_text(body, encoding="utf-8")
+        if files:
+            _git(repo, "config", "user.email", "test@example.invalid")
+            _git(repo, "config", "user.name", "sec-test")
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-q", "-m", "configuration")
     run = _publish(tmp_path, _artefact(tmp_path, _evaluation(after=0.0, status="pass")), **kw)
-    assert run.exit_code == 1 and api.comments == []
+    assert run.exit_code == 1 and api.comments == [] and why in run.problem
     (check,) = api.checks
     assert check["conclusion"] == "failure"
     assert check["output"]["title"] == "configuration not usable"
-    assert ("replaces every default" if bad == "repository" else "there is no") in check["output"][
-        "summary"
-    ]
+
+
+@respx.mock
+def test_the_comment_states_the_loads_the_figure_was_made_with(tmp_path: Path) -> None:
+    """The default branch's configuration can change after a pull request was evaluated."""
+    api = Api()
+    repo = _policy_repo(tmp_path, "assumed_gpu_utilisation: 0.50", "assumed_gpu_utilisation: 0.90")
+    ev = _evaluation()
+    ev["result"] |= {"assumed_band": [0.1, 0.9], "assumed_gpu": 0.5}
+    ev["result"]["projections"][0]["basis"] = "assumed"
+    _publish(tmp_path, _artefact(tmp_path, ev), config_repo=repo)
+    (comment,) = api.comments
+    assert "GPU 50%" in comment and "GPU 90%" not in comment
+    assert "made with other loads than the configuration" in comment
 
 
 @pytest.mark.parametrize("why", ["workflow", "artefact"])

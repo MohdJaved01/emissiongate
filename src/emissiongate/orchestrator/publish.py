@@ -40,9 +40,9 @@ from emissiongate.agents import reporter
 from emissiongate.config import Settings
 from emissiongate.contracts import GateEvaluation
 from emissiongate.core import locate
+from emissiongate.core.consumer import ConfigError
 from emissiongate.core.factors import FACTORS_FILE, Factors
 from emissiongate.core.ledger import Ledger
-from emissiongate.core.policy import Policy, PolicyError
 from emissiongate.core.verdict import conclusion, verdict
 from emissiongate.orchestrator.configuration import trusted_settings
 from emissiongate.orchestrator.gate import accept, upsert
@@ -354,11 +354,10 @@ class Publisher:
         run_dir.mkdir(parents=True, exist_ok=True)
         ledger = Ledger(run_dir / "ledger.sqlite", run_id, self.clock)
         try:
-            s, sources = trusted_settings(
+            s, policy, sources = trusted_settings(
                 self.s, self.config_repo, self.config_ref, tmp, ledger, STATE
             )
-            policy = Policy.from_docs(s.policy(), s.suppressions())
-        except PolicyError as exc:  # ConfigError too: no default stands in for a broken file
+        except ConfigError as exc:  # no default stands in for a broken file
             ledger.append(
                 state="REFUSED",
                 kind="error",
@@ -455,6 +454,12 @@ class Publisher:
             ledger.close()
             return PublishRun(None, "failure", None, run_dir, 1, None, check_url, str(exc))
         reason = ev.reason or why
+        notes = list(ev.notes)
+        if reporter.assumptions_differ(ev.result, gate_cfg):
+            notes.append(
+                "assumed figures were made with other loads than the configuration on the default "
+                "branch has now; run the evaluation again to use those"
+            )
         result = ev.result.model_copy(
             update={
                 "status": status,
@@ -484,7 +489,7 @@ class Publisher:
                 ev.energy_wh,
                 ev.energy_label,
                 reason,
-                ev.notes,
+                notes,
                 publish_run_id=run_id,
             )
             (run_dir / "comment.md").write_text(comment, encoding="utf-8", newline="\n")

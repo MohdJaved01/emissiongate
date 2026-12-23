@@ -62,14 +62,22 @@ def rev_parse(repo: Path, ref: str) -> str:
 
 
 def read_blob(repo: Path, sha: str, path: str) -> bytes | None:
-    """Contents of `path` at commit `sha`, or None if the commit has no such file."""
-    entries = _git(repo, "ls-tree", "-z", sha, "--", path).split(b"\0")
-    entry = next((e for e in entries if e), None)
-    if entry is None:
-        return None
-    mode, kind, obj = entry.split(b"\t", 1)[0].decode().split()
-    if kind != "blob" or mode not in BLOB_MODES:
-        return None
+    """Contents of `path` at commit `sha`, or None if the commit has nothing there.
+
+    Something else there (a symlink, a submodule, a directory), or in place of a directory on the
+    way, is an error: the caller would take None for "not configured".
+    """
+    parts = path.split("/")
+    for n in range(1, len(parts) + 1):
+        name = "/".join(parts[:n])
+        entries = [e for e in _git(repo, "ls-tree", "-z", sha, "--", name).split(b"\0") if e]
+        if not entries:
+            return None
+        mode, kind, obj = entries[0].split(b"\t", 1)[0].decode().split()
+        if n < len(parts) and kind != "tree":
+            raise GitError(f"{name} is not a directory in the commit (a symlink or a submodule?)")
+        if n == len(parts) and (kind != "blob" or mode not in BLOB_MODES):
+            raise GitError(f"{name} is not a plain file in the commit (a symlink?)")
     return _git(repo, "cat-file", "blob", obj)
 
 

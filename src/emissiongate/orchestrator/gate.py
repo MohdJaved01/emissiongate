@@ -43,7 +43,7 @@ from emissiongate.core.regions import region_time_zone
 from emissiongate.core.utilisation import summarise
 from emissiongate.core.verdict import conclusion, verdict
 from emissiongate.orchestrator.budget import Budget, BudgetExceeded
-from emissiongate.orchestrator.configuration import trusted_settings
+from emissiongate.orchestrator.configuration import present, trusted_settings
 from emissiongate.orchestrator.measure import Tracker
 from emissiongate.tools import gitrefs, metrics, tf
 from emissiongate.tools.scm import Scm, ScmError
@@ -304,6 +304,17 @@ def upsert(ledger: Ledger, scm: Scm, pr: int, comment: str, state: str) -> str |
     return url
 
 
+def _limited_note(limited: list[tuple[str, list[str]]]) -> str:
+    """One line however many resources there are: GitHub refuses a comment that is too long."""
+    why = sorted({b for _, blocked in limited for b in blocked})
+    where = [address[:200] for address, _ in limited[:3]]
+    return (
+        f"policy limits the suggestions for {len(limited)} resource{'s' * (len(limited) > 1)} "
+        f"({', '.join(where)}{', ...' if len(limited) > 3 else ''}): "
+        f"{', '.join(b[:100] for b in why[:5])}{', ...' if len(why) > 5 else ''}"
+    )
+
+
 class Gate:
     def __init__(
         self,
@@ -327,11 +338,13 @@ class Gate:
         self.config_from_base = config_from_base
         self.plans = plans
 
-    def _trusted_settings(self, tmp: Path, ledger: Ledger) -> tuple[Settings, dict[str, str]]:
+    def _trusted_settings(
+        self, tmp: Path, ledger: Ledger
+    ) -> tuple[Settings, Policy, dict[str, str]]:
         repo = self.estate_dir if self.config_from_base else None
         try:
             return trusted_settings(self.s, repo, self.base_ref, tmp, ledger, STATE)
-        except (ConfigError, gitrefs.GitError) as exc:
+        except ConfigError as exc:
             ledger.append(
                 state="REFUSED",
                 kind="error",
@@ -377,10 +390,9 @@ class Gate:
         t0 = time.monotonic()
         run_id = f"{started.strftime('%Y%m%dT%H%M%SZ')}-gate-pr{self.pr}"
         run_dir, ledger = self._open_ledger(run_id)
-        s, config_sources = self._trusted_settings(tmp, ledger)
+        s, policy, config_sources = self._trusted_settings(tmp, ledger)
         tracker = Tracker(s.country_iso)
         tracker.start()
-        policy = Policy.from_docs(s.policy(), s.suppressions())
         prices_path = s.data_dir / "prices_synthetic.json"
         prices_file = prices_path.read_bytes() if prices_path.exists() else None
         prices = json.loads(prices_file) if prices_file is not None else {}
@@ -401,6 +413,13 @@ class Gate:
             factors=Factors.load(s.factors_dir / FACTORS_FILE),
             prices=prices,
         )
+        if self.estate_dir is not None and not self.config_from_base:
+            unread = present(self.estate_dir, self.base_ref)
+            if unread:
+                c.notes.append(
+                    f"the repository's configuration ({', '.join(unread)}) was not read; "
+                    "--config-from-base reads it"
+                )
         # In CI the tofu data directory is per run and outside the checkout (THREAT_MODEL B2, B3).
         tofu_data = tmp / "tofu-data" if s.ci else s.cwd / ".eg-cache" / "tofu-data"
         cfg = tf.TofuConfig(
@@ -748,6 +767,7 @@ class Gate:
         lo_u, hi_u = (float(x) for x in gate_cfg["assumed_utilisation_band"])
         on_cron, off_cron = gate_cfg["assumed_schedule"]
         out: list[GateSuggestion] = []
+        limited: list[tuple[str, list[str]]] = []
         for p in sorted(projections, key=lambda x: x.kg_co2e_yr_before - x.kg_co2e_yr_after):
             if not p.quantified or p.kg_co2e_yr_after <= p.kg_co2e_yr_before:
                 continue
@@ -781,23 +801,21 @@ class Gate:
                 tf_address=unit.address,
             )
             # The same guardrails as a sweep's pull request (invariant 6).
-            verdict = c.policy.evaluate(resource, self.clock().date())
-            if verdict.blocked_by or verdict.suppressed_by:
+            allowed, blocked, suppressed = self._guardrails(c, resource, unit)
+            if blocked or suppressed:
                 c.ledger.append(
                     state=STATE,
                     kind="decision",
                     agent="strategist",
                     detail={
                         "address": p.address,
-                        "guardrails": ", ".join(verdict.blocked_by + verdict.suppressed_by),
-                        "allowed": ", ".join(verdict.allowed),
+                        "guardrails": ", ".join(blocked + suppressed)[:500],
+                        "allowed": ", ".join(allowed),
                     },
                 )
-            if verdict.blocked_by:
-                c.notes.append(
-                    f"{p.address}: suggestions limited by policy ({', '.join(verdict.blocked_by)})"
-                )
-            if verdict.refused:
+            if blocked:
+                limited.append((p.address, blocked))
+            if not allowed:
                 continue
             spec = factors.instance(unit.instance_type).value
             options: list[tuple[str, dict[str, str], pj.UnitState, float]] = []
@@ -813,7 +831,9 @@ class Gate:
                         params = {"target_instance_type": t, "image_param": "ami_arm64"}
                         options.append(("graviton", params, state, u_cpu))
                         break
-            if not unit.schedules and c.policy.schedule_allowed(unit.tags):
+            if not unit.schedules and all(
+                c.policy.schedule_allowed(u.tags) for u in unit.instances or (unit,)
+            ):
                 hours = pj.hours_per_year([(on_cron, "", 1), (off_cron, "", 0)])
                 params = {
                     "on_cron": on_cron,
@@ -838,7 +858,7 @@ class Gate:
                     options.append(("rightsize", {"target_instance_type": t}, state, u_new))
                     break
             for template, params, state, u in options:
-                if template not in verdict.allowed:
+                if template not in allowed:
                     continue
                 c.budget.check()
                 try:
@@ -907,9 +927,28 @@ class Gate:
                         ledger_event_id=event.seq,
                     )
                 )
+        if limited:
+            c.notes.append(_limited_note(limited))
         out.sort(key=lambda g: g.kg_co2e_yr_delta_vs_head)
         keep = int(gate_cfg["max_suggestions"])
         return [g for g in out if g.kg_co2e_yr_delta_vs_head < 0][:keep]
+
+    def _guardrails(
+        self, c: _Ctx, resource: Resource, unit: Unit
+    ) -> tuple[list[str], list[str], list[str]]:
+        """(allowed interventions, what blocks, what suppresses). One edit changes every instance
+        of a `count` or `for_each`, so it is allowed only where every instance allows it."""
+        found = [
+            c.policy.evaluate(
+                resource.model_copy(update={"tags": u.tags}), self.clock().date(), u.unclear_tags
+            )
+            for u in unit.instances or (unit,)
+        ]
+        return (
+            [i for i in found[0].allowed if all(i in v.allowed for v in found)],
+            sorted({b for v in found for b in v.blocked_by}),
+            sorted({b for v in found for b in v.suppressed_by}),
+        )
 
     # ---- result ----------------------------------------------------------------------------
 
@@ -984,6 +1023,8 @@ class Gate:
             projection_event_id=getattr(self, "_projection_event", None),
             data_origin=self.s.data_origin,
             plan_source=self.plans.source if self.plans else "sandbox",
+            assumed_band=tuple(float(x) for x in gate_cfg["assumed_utilisation_band"]),
+            assumed_gpu=float(gate_cfg["assumed_gpu_utilisation"]),
         )
         measurement = tracker.stop()
         runtime_s = time.monotonic() - t0

@@ -79,13 +79,27 @@ def describe(c: ResourceChange) -> str:
     return "changed: " + ", ".join(parts)
 
 
-def basis(p: Projection, gate_cfg: dict, factors: Factors, lookback_days: int) -> str:
+def _assumed(result: GateResult, gate_cfg: dict) -> tuple[float, float, float]:
+    """(lowest, highest, GPU load) the figures were made with, as the evaluation states them."""
+    low, high = result.assumed_band or gate_cfg["assumed_utilisation_band"]
+    gpu = result.assumed_gpu
+    return low, high, gate_cfg["assumed_gpu_utilisation"] if gpu is None else gpu
+
+
+def assumptions_differ(result: GateResult, gate_cfg: dict) -> bool:
+    now = (*gate_cfg["assumed_utilisation_band"], gate_cfg["assumed_gpu_utilisation"])
+    assumed = any(p.basis == "assumed" and p.quantified for p in result.projections)
+    return assumed and tuple(map(float, now)) != tuple(map(float, _assumed(result, gate_cfg)))
+
+
+def basis(
+    p: Projection, assumed: tuple[float, float, float], factors: Factors, lookback_days: int
+) -> str:
     if ".aws_ebs_volume." in f".{p.address}":
         return "configuration (storage size and class; no utilisation needed)"
     if p.basis == "assumed":
-        lo, hi = gate_cfg["assumed_utilisation_band"]
+        lo, hi, gpu = assumed
         cpu = factors.constant("default_cpu_utilization").value
-        gpu = gate_cfg["assumed_gpu_utilisation"]
         return (
             f"**assumed** (no telemetry): CPU {cpu:.0%} (CCF default), GPU {gpu:.0%}; "
             f"range {lo:.0%}–{hi:.0%}"
@@ -121,7 +135,7 @@ def gate_comment(
             {
                 "address": c.address,
                 "what": describe(c),
-                "basis": basis(p, gate_cfg, factors, lookback_days),
+                "basis": basis(p, _assumed(result, gate_cfg), factors, lookback_days),
                 "p": p,
                 "delta": delta,
             }
@@ -265,7 +279,7 @@ def check_unusable() -> tuple[str, str]:
 def check_configuration(problem: str) -> tuple[str, str]:
     return (
         "configuration not usable",
-        f"The gate's configuration on the default branch cannot be used: {text(problem, 1000)}. "
+        f"The gate's configuration cannot be used: {text(problem, 1000)}. "
         "Nothing is evaluated with a default in its place, so this check fails until it is fixed. "
         "`emissiongate config validate` checks the file.",
     )
