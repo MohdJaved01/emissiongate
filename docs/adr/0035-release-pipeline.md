@@ -40,7 +40,7 @@ licences of its parts require.
 
 - A release takes two pull requests, because a commit cannot contain the digest of an image that is built from it.
 - Between releases, any change to the engine makes the Action build the image again. Users who pin a release do not see this.
-- The registry's first package is private until the owner makes it public. The Action then builds the image instead.
+- A registry package that is not public cannot be pulled by the Action, which then builds the image instead.
 - Two builds of one commit do not give the same digest: `git` comes from Debian at its current version. The
   attestation says which run made an image; it cannot be reproduced bit for bit.
 - Whoever can write to `main` can publish an image, and whoever can push a `v*` tag can release from a commit of their
