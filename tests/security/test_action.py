@@ -34,7 +34,8 @@ def _run(command: str, tmp: Path, **env: str) -> subprocess.CompletedProcess[str
     bin_dir.mkdir()
     for tool in ("docker", "sudo"):
         stub = bin_dir / tool
-        stub.write_text(f'#!/usr/bin/env bash\necho "{tool} $*" >> "$CALLS"\n', newline="\n")
+        extra = 'eval "${CONTAINER:-}"\n' if tool == "docker" else ""
+        stub.write_text(f'#!/usr/bin/env bash\necho "{tool} $*" >> "$CALLS"\n{extra}', newline="\n")
         stub.chmod(0o755)
     base = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
     base |= {
@@ -51,6 +52,8 @@ def _run(command: str, tmp: Path, **env: str) -> subprocess.CompletedProcess[str
         "TARGET": (tmp / "estate").as_posix(),
     }
     (tmp / "estate" / ".git").mkdir(parents=True)
+    config = '[remote "origin"]\n\turl = https://github.com/o/r\n' + env.pop("SETUP", "") + "\n"
+    (tmp / "estate" / ".git" / "config").write_text(config, encoding="utf-8")
     path = f'export PATH="$(cd "{bin_dir.as_posix()}" && pwd):$PATH"; '
     script = (ROOT / "scripts" / "action.sh").as_posix()
     return subprocess.run(
@@ -75,6 +78,64 @@ def test_evaluate_gets_no_token_and_no_network(tmp_path: Path) -> None:
         assert flag in gate
     mounts = re.findall(r"-v \S*?(:/\w+(?::ro)?)(?= )", gate)
     assert mounts == [":/estate:ro", ":/work"] and "--config-from-base" in gate
+
+
+HOSTILE = "echo '::set-output name=evidence-path::/etc'; echo '::error::x' >&2; "
+
+
+@pytest.mark.parametrize("code", [0, 3])
+@pytest.mark.parametrize("command", ["evaluate", "publish"])
+def test_a_container_cannot_issue_workflow_commands(tmp_path: Path, command, code) -> None:
+    """The runner obeys `::set-output::` in a step's log. Everything a container prints must sit
+    between `::stop-commands::TOKEN` and `::TOKEN::`, also when it fails."""
+    env = {"CONTAINER": f"{HOSTILE} exit {code}"} | (
+        {"GITHUB_TOKEN": "x"} if command == "publish" else {}
+    )
+    proc = _run(command, tmp_path, **env)
+    assert proc.returncode == code, proc.stderr
+    lines = proc.stdout.splitlines()
+    (start,) = [i for i, ln in enumerate(lines) if ln.startswith("::stop-commands::")]
+    token = lines[start].split("::")[2]
+    assert re.fullmatch(r"[0-9a-f]{32}", token)
+    end = lines.index(f"::{token}::")
+    said = [i for i, ln in enumerate(lines) if ln.startswith("::set-output")]
+    assert said and all(start < i < end for i in said)
+
+
+def test_every_container_that_can_print_is_silenced() -> None:
+    runs = [ln.strip() for ln in CODE.replace("\\\n", " ").splitlines() if "docker run" in ln]
+    loud = [ln for ln in runs if not ln.startswith("said docker run")]
+    assert len(runs) == 5 and len(loud) == 3
+    assert any("gate-outputs" in ln and "2> /dev/null" in ln and "| grep -xE" in ln for ln in loud)
+    assert any("--detach" in ln and "> /dev/null" in ln for ln in loud)  # the listener
+    assert any("--entrypoint python" in ln and " -c '" in ln for ln in loud)  # our own probe
+
+
+def test_the_upload_path_is_fixed_before_any_container_runs() -> None:
+    steps = ACTION["runs"]["steps"]
+    assert steps[0]["id"] == "paths" and "docker" not in steps[0]["run"]
+    fixed = "${{ steps.paths.outputs.evidence }}"
+    upload = next(s for s in steps if s.get("uses", "").startswith("actions/upload-artifact"))
+    assert upload["with"]["path"] == fixed
+    assert ACTION["outputs"]["evidence-path"]["value"] == fixed
+    assert "evidence-path" not in CODE and 'evidence="$work/evidence"' in CODE
+    assert steps[0]["run"].count("$RUNNER_TEMP/emissiongate/evidence") == 1
+    for name in ("evaluate", "publish"):  # and it is empty if collect.sh refuses
+        body = _function(name)
+        assert body.index('fresh "$evidence"') < body.index("said docker run")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "\textraheader = AUTHORIZATION: basic eA==",
+        "\turl = https://x-access-token:ghs_x@github.com/o/r",
+    ],
+)
+def test_evaluate_refuses_a_checkout_that_holds_a_token(tmp_path: Path, line: str) -> None:
+    proc = _run("evaluate", tmp_path, SETUP=line)
+    assert proc.returncode == 1 and "persist-credentials" in proc.stderr
+    assert not [c for c in _calls(tmp_path) if "docker run" in c]
 
 
 def test_evaluate_refuses_a_token(tmp_path: Path) -> None:

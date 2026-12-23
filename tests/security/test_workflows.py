@@ -15,7 +15,10 @@ ROOT = Path(__file__).resolve().parents[2]
 ESTATE = ROOT / "estate-repo" / ".github" / "workflows"
 EVALUATE = ESTATE / "emissiongate-gate.yml"
 PUBLISH = ESTATE / "emissiongate-publish.yml"
-ALL = sorted((ROOT / ".github" / "workflows").glob("*.yml")) + sorted(ESTATE.glob("*.yml"))
+EXAMPLES = ROOT / "examples" / "workflows"
+ALL = [
+    p for d in (ROOT / ".github" / "workflows", ESTATE, EXAMPLES) for p in sorted(d.glob("*.yml"))
+]
 PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 
 
@@ -32,7 +35,7 @@ def _steps(wf: dict) -> list[dict]:
     return [s for job in wf["jobs"].values() for s in job.get("steps", [])]
 
 
-@pytest.mark.parametrize("path", ALL, ids=lambda p: p.name)
+@pytest.mark.parametrize("path", ALL, ids=lambda p: f"{p.parent.parent.name}-{p.name}")
 def test_every_action_is_pinned_by_full_sha(path: Path) -> None:
     for step in _steps(_load(path)):
         if step.get("uses") == "./" and path.name == "ci.yml":
@@ -41,12 +44,14 @@ def test_every_action_is_pinned_by_full_sha(path: Path) -> None:
             assert PINNED.match(step["uses"]), f"{path.name}: {step['uses']} is not pinned by SHA"
 
 
-@pytest.mark.parametrize("path", ALL, ids=lambda p: p.name)
+@pytest.mark.parametrize("path", ALL, ids=lambda p: f"{p.parent.parent.name}-{p.name}")
 def test_no_pull_request_target(path: Path) -> None:
     assert "pull_request_target" not in _on(_load(path))
 
 
-@pytest.mark.parametrize("path", sorted(ESTATE.glob("*.yml")), ids=lambda p: p.name)
+@pytest.mark.parametrize(
+    "path", sorted(ESTATE.glob("*.yml")), ids=lambda p: f"{p.parent.parent.name}-{p.name}"
+)
 def test_estate_workflows_grant_nothing_by_default(path: Path) -> None:
     wf = _load(path)
     assert wf["permissions"] == {}
@@ -173,3 +178,50 @@ def test_both_steps_declare_the_same_data_origin() -> None:
         for path in (EVALUATE, PUBLISH)
     ]
     assert found == [["synthetic"], ["synthetic"]]
+
+
+def test_the_example_workflows_match_the_reference_ones() -> None:
+    """The Action's examples must trigger on, wait for and permit exactly what the copied workflows
+    do. A missing `name` or `labeled` type fails silently: no check, or a stale acceptance."""
+    for name in ("emissiongate-gate.yml", "emissiongate-publish.yml"):
+        ours, theirs = _load(EXAMPLES / name), _load(ESTATE / name)
+        assert ours["name"] == theirs["name"] == name.removesuffix(".yml")
+        assert ours["permissions"] == {} and ours["concurrency"] == theirs["concurrency"]
+        (job,), (reference,) = ours["jobs"].values(), theirs["jobs"].values()
+        assert job["permissions"] == reference["permissions"]
+        assert job.get("if") == reference.get("if") and job["timeout-minutes"]
+        want, got = _on(theirs), _on(ours)
+        assert set(got) == set(want)
+        for event, settings in want.items():
+            for key, value in settings.items():
+                assert set(got[event][key]) >= set(value), f"{name}: {event}.{key}"
+    assert _on(_load(EXAMPLES / "emissiongate-publish.yml"))["workflow_run"]["workflows"] == [
+        _load(EXAMPLES / "emissiongate-gate.yml")["name"]
+    ]
+
+
+def test_the_example_workflows_use_the_action_as_it_expects() -> None:
+    action = yaml.safe_load((ROOT / "action.yml").read_text(encoding="utf-8"))
+    required = {k for k, v in action["inputs"].items() if v.get("required")}
+    used = {}
+    for path in sorted(EXAMPLES.glob("*.yml")):
+        steps = _steps(_load(path))
+        (step,) = [s for s in steps if s["uses"].startswith("MohdJaved01/emissiongate@")]
+        assert required <= set(step["with"]) <= set(action["inputs"])
+        assert step["uses"].endswith("@" + "0" * 40)  # a placeholder that cannot run unpinned
+        used[step["with"]["command"]] = step["with"]
+        checkout = steps[0]["with"]
+        assert checkout["persist-credentials"] is False
+        assert checkout["path"] == step["with"]["path"]
+    assert set(used) == {"evaluate", "publish"}
+    assert "github-token" in used["publish"] and "github-token" not in used["evaluate"]
+
+
+def test_ci_lints_every_workflow_it_ships() -> None:
+    """zizmor skips a directory that is not `.github/workflows`, so the examples are named as files."""
+    lint = _load(ROOT / ".github" / "workflows" / "ci.yml")["jobs"]["workflow-lint"]["steps"]
+    (actionlint,) = [s["run"] for s in lint if '/actionlint"' in s.get("run", "")]
+    (zizmor,) = [s["run"] for s in lint if s.get("run", "").startswith("zizmor ")]
+    for run in (actionlint, zizmor):
+        assert "examples/workflows/*.yml" in run and "estate-repo/.github/workflows" in run
+    assert "action.yml" in zizmor

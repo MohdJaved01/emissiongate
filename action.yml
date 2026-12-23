@@ -3,7 +3,7 @@
 #
 #   evaluate  on pull_request: plans the pull request's code. No token, no network.
 #   publish   on workflow_run: comments and sets the check. Holds the token, never sees that code, and
-#             can reach nothing but GitHub's API.
+#             reaches nothing directly but GitHub's API.
 #
 # Pin it by full commit SHA. That also pins the engine, its factors, OpenTofu and the provider: until
 # an image is published, the Action builds it from this commit.
@@ -61,7 +61,7 @@ inputs:
 
 outputs:
   status:
-    description: "pass, pass_with_warning, ack_required, accepted, not_evaluated, or refused."
+    description: "pass, pass_with_warning, ack_required, accepted, not_evaluated, refused, or stale (publish: the pull request has moved on, nothing published)."
     value: ${{ steps.run.outputs.status }}
   net_kg_co2e_yr:
     description: Net change in kgCO2e per year, or empty when not evaluated.
@@ -71,11 +71,17 @@ outputs:
     value: ${{ steps.run.outputs.coverage }}
   evidence-path:
     description: Directory with the result and the ledger.
-    value: ${{ steps.run.outputs.evidence-path }}
+    value: ${{ steps.paths.outputs.evidence }}
 
 runs:
   using: composite
   steps:
+    # Fixed before any container runs, so nothing a container prints can change what is uploaded.
+    - name: Paths
+      id: paths
+      shell: bash
+      run: echo "evidence=$RUNNER_TEMP/emissiongate/evidence" >> "$GITHUB_OUTPUT"
+
     - name: Download the evaluation (untrusted data)
       if: inputs.command == 'publish'
       continue-on-error: true # a missing artefact fails the check closed in the next step
@@ -106,10 +112,10 @@ runs:
       run: '"$GITHUB_ACTION_PATH/scripts/action.sh" "$COMMAND"'
 
     - name: Keep the result and the ledger
-      if: always() && steps.run.outputs.evidence-path != ''
+      if: always() && steps.paths.outputs.evidence != ''
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
         name: emissiongate-${{ inputs.command == 'publish' && format('publish-{0}', inputs.run-id) || format('gate-{0}', inputs.pr-number) }}
-        path: ${{ steps.run.outputs.evidence-path }}
+        path: ${{ steps.paths.outputs.evidence }}
         retention-days: 90
         if-no-files-found: ignore

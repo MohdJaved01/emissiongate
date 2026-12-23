@@ -13,6 +13,11 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # New digests of the same Python only. Another Python version is a change of our own: Dockerfile
+      # paths, the lock and the CI matrix move together.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

@@ -5,11 +5,14 @@
 #   action.sh publish        comment and set the check: the token, and GitHub's API only
 #   action.sh check-egress   prove the publish network's restriction; no token needed (CI)
 #
-# Settings come from the environment, set by action.yml. Everything the container writes is untrusted
-# until collect.sh has copied it, and nothing it prints becomes an output unless it matches a pattern.
+# Settings come from the environment, set by action.yml. What the container writes is untrusted until
+# collect.sh has copied it to the evidence directory, whose path is fixed in action.yml, never an
+# output of this step. What it prints goes to the log with workflow commands switched off (`said`), and
+# becomes an output only if it matches a pattern (`report`).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 work="${RUNNER_TEMP:?}/emissiongate"
+evidence="$work/evidence"
 fail() { echo "::error title=EmissionGate::$*" >&2; exit 1; }
 need() { [[ "${!1:-}" =~ ^($2)$ ]] || fail "$3"; }
 
@@ -23,25 +26,33 @@ image() {  # the image to run: the pinned one, or one built from this commit
     echo "$IMAGE"
     return
   fi
-  docker build --quiet --tag emissiongate:action "$here/.." > /dev/null || fail "the image did not build"
-  echo emissiongate:action
+  # The ID, not a tag: on a shared host another job could move a tag between two uses.
+  docker build --quiet "$here/.." || fail "the image did not build"
 }
 
 fresh() { rm -rf "$1"; mkdir -p "$1"; }
 
-report() {  # $1: image, $2: the container's /work, $3: evidence directory for upload
-  "$here/collect.sh" "$2/runs" "$3"
-  echo "evidence-path=$3" >> "${GITHUB_OUTPUT:-/dev/null}"
+said() {  # run a command whose output is untrusted: `::set-output::` and the like stay plain text
+  local token code=0
+  token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  echo "::stop-commands::$token"
+  "$@" || code=$?
+  echo "::$token::"
+  return "$code"
+}
+
+report() {  # $1: image, $2: status when the run left no result
+  "$here/collect.sh" "$work/out/runs" "$evidence"
   local result comment
-  result="$(find "$3" -mindepth 2 -maxdepth 2 -name gate_result.json)"
-  comment="$(find "$3" -mindepth 2 -maxdepth 2 -name comment.md -size -1024k)"
-  [ -n "$comment" ] && cat "$comment" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  result="$(find "$evidence" -mindepth 2 -maxdepth 2 -name gate_result.json)"
+  comment="$(find "$evidence" -mindepth 2 -maxdepth 2 -name comment.md -size -1024k)"
+  if [ -n "$comment" ]; then cat "$comment" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; fi
   if [ -z "$result" ]; then
-    echo "status=refused" >> "${GITHUB_OUTPUT:-/dev/null}"
+    echo "status=$2" >> "${GITHUB_OUTPUT:-/dev/null}"
     return
   fi
   docker run "${locked[@]}" --network none -v "$(dirname "$result"):/in:ro" "$1" \
-    gate-outputs --result /in/gate_result.json \
+    gate-outputs --result /in/gate_result.json 2> /dev/null \
     | grep -xE 'status=[a-z_]+|net_kg_co2e_yr=-?[0-9]+\.[0-9]|net_kg_co2e_yr=|coverage=[0-9]+/[0-9]+' \
     | tee -a "${GITHUB_OUTPUT:-/dev/null}"
 }
@@ -52,9 +63,11 @@ evaluate() {
   need HEAD_SHA '[0-9a-f]{40}' "head-sha must be a full commit SHA"
   need PR_NUMBER '[1-9][0-9]*' "pr-number is missing: run evaluate on pull_request"
   need EG_DATA_ORIGIN 'synthetic|customer' "data-origin must be synthetic or customer"
-  local estate telemetry=() img
+  local estate telemetry=() img code=0
   estate="$(realpath -e "${TARGET:?}")"
   [ -d "$estate/.git" ] || fail "path must be the root of the pull request's checkout"
+  ! grep -qsiE 'extraheader|://[^/[:space:]]+@' "$estate/.git/config" \
+    || fail "the checkout holds a token: set persist-credentials: false on actions/checkout"
   if [ -n "${TELEMETRY:-}" ]; then
     local data
     data="$(realpath -e "$TELEMETRY")"
@@ -63,17 +76,21 @@ evaluate() {
   fi
   img="$(image)"
   fresh "$work/out"
-  docker run "${locked[@]}" --network none -v "$estate:/estate:ro" -v "$work/out:/work" \
-    ${telemetry[@]+"${telemetry[@]}"} -e EG_DATA_ORIGIN -e EG_COUNTRY_ISO -e GITHUB_ACTIONS=true "$img" \
+  fresh "$evidence"
+  said docker run "${locked[@]}" --network none -v "$estate:/estate:ro" -v "$work/out:/work" \
+    ${telemetry[@]+"${telemetry[@]}"} -e EG_DATA_ORIGIN -e EG_COUNTRY_ISO "$img" \
     gate --ci --config-from-base --estate-dir /estate --base "$BASE_SHA" --head "$HEAD_SHA" \
-    --pr "$PR_NUMBER" --repo "${GITHUB_REPOSITORY:?}"
-  fresh "$work/evidence"
-  report "$img" "$work/out" "$work/evidence"
+    --pr "$PR_NUMBER" --repo "${GITHUB_REPOSITORY:?}" || code=$?
+  report "$img" refused  # the ledger is kept also when the run failed
+  return "$code"
 }
 
 # --- publish: a network that reaches api.github.com:443 and nothing else -------------------------------
-NET=emissiongate-publish
-BRIDGE=eg-publish0
+# Names of this run only, so two jobs on one host do not touch each other's network or rules.
+id="$(od -An -N5 -tx1 /dev/urandom | tr -d ' \n')"
+NET="emissiongate-$id"
+BRIDGE="eg-$id"  # at most 15 characters
+PORT=47811
 rules=()
 rule() {  # insert a rule and remember it, so exactly these are removed again
   sudo iptables -w -I "$@"
@@ -85,6 +102,7 @@ closed() {
     # shellcheck disable=SC2086  # each rule is a list of words, written below
     sudo iptables -w -D $r || true
   done
+  docker rm --force "$NET-listener" > /dev/null 2>&1 || true
   docker network rm "$NET" > /dev/null 2>&1 || true
 }
 restricted_network() {
@@ -92,7 +110,6 @@ restricted_network() {
   addresses="$(getent ahostsv4 api.github.com | awk '{print $1}' | sort -u)"
   [ -n "$addresses" ] || fail "api.github.com does not resolve"
   trap closed EXIT
-  docker network rm "$NET" > /dev/null 2>&1 || true
   docker network create --driver bridge --ipv6=false \
     --opt "com.docker.network.bridge.name=$BRIDGE" "$NET" > /dev/null
   # Inserted at the top, so the last one is matched first: allow the API, refuse the rest.
@@ -105,9 +122,22 @@ restricted_network() {
     network+=(--add-host "api.github.com:$ip")
   done
 }
+listener() {  # $1: image. Something on the runner itself that an unrestricted container could reach.
+  docker run --detach --name "$NET-listener" "${locked[@]}" --network host --entrypoint python "$1" \
+    -I -m http.server "$PORT" --directory /work > /dev/null
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    if (exec 3<> "/dev/tcp/127.0.0.1/$PORT") 2> /dev/null; then return; fi
+    sleep 0.5
+  done
+  fail "the probe's own listener did not start"
+}
+refusals() {  # packets our REJECT rule has stopped
+  sudo iptables -w -nvxL DOCKER-USER | awk -v b="$BRIDGE" '$3 == "REJECT" && index($0, b) {print $1}'
+}
 probe() {  # $1: image. Runs without the token, before anything that has it.
-  docker run "${locked[@]}" "${network[@]}" --entrypoint python "$1" -I -c '
-import socket, sys
+  docker run "${locked[@]}" ${network[@]+"${network[@]}"} -e "PORT=$PORT" --entrypoint python "$1" -I -c '
+import os, socket, sys
 
 def opens(host, port):
     try:
@@ -128,7 +158,7 @@ gateway = ".".join(str(b) for b in bytes.fromhex(gateway)[::-1])
 wrong = []
 if not opens("api.github.com", 443):
     wrong.append("GitHub API is not reachable")
-for host, port in (("1.1.1.1", 443), ("8.8.8.8", 53), ("169.254.169.254", 80), ("168.63.129.16", 80), (gateway, 22)):
+for host, port in (("1.1.1.1", 443), ("8.8.8.8", 53), ("169.254.169.254", 80), ("168.63.129.16", 80), (gateway, 22), (gateway, int(os.environ["PORT"]))):
     if opens(host, port):
         wrong.append(f"{host}:{port} is reachable")
 if opens("api.github.com", 80):
@@ -152,18 +182,21 @@ publish() {
   img="$(image)"
   mkdir -p "$work/evaluation"
   fresh "$work/out"
+  fresh "$evidence"
   network=()
   if [ "$RESTRICT_EGRESS" = true ]; then
     restricted_network
+    listener "$img"
     probe "$img"
+    [ "$(refusals)" -gt 0 ] || fail "the firewall rules did not take effect"
   fi
-  docker run "${locked[@]}" ${network[@]+"${network[@]}"} -v "$trusted:/estate:ro" \
+  said docker run "${locked[@]}" ${network[@]+"${network[@]}"} -v "$trusted:/estate:ro" \
     -v "$work/evaluation:/evaluation:ro" -v "$work/out:/work" \
-    -e GITHUB_TOKEN -e EG_DATA_ORIGIN -e GITHUB_ACTIONS=true "$img" \
+    -e GITHUB_TOKEN -e EG_DATA_ORIGIN "$img" \
     gate-publish --evaluation /evaluation --repo "${GITHUB_REPOSITORY:?}" --head-sha "$HEAD_SHA" \
     --base-branch "$BASE_BRANCH" --config-repo /estate || code=$?
-  fresh "$work/evidence"
-  report "$img" "$work/out" "$work/evidence"
+  # No result: refused, or (exit 0) the pull request has moved on and nothing was published.
+  if [ "$code" = 0 ]; then report "$img" stale; else report "$img" refused; fi
   return "$code"
 }
 
@@ -173,7 +206,9 @@ case "${1:-}" in
   check-egress)
     img="$(image)"
     restricted_network
+    listener "$img"
     probe "$img"
+    [ "$(refusals)" -gt 0 ] || fail "the firewall rules did not take effect"
     # The probe must be able to fail: the default network is not restricted.
     network=()
     if (probe "$img") 2> /dev/null; then fail "the egress probe is blind"; fi

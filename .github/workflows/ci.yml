@@ -114,9 +114,9 @@ jobs:
           echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/actionlint.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/actionlint.tgz" -C "$RUNNER_TEMP" actionlint
       - name: actionlint (with shellcheck on every run step)
-        run: '"$RUNNER_TEMP/actionlint" .github/workflows/*.yml estate-repo/.github/workflows/*.yml'
+        run: '"$RUNNER_TEMP/actionlint" .github/workflows/*.yml estate-repo/.github/workflows/*.yml examples/workflows/*.yml'
       - name: zizmor (offline; any finding fails, suppressions are inline with a reason)
-        run: zizmor --offline .github/workflows estate-repo/.github/workflows
+        run: zizmor --offline .github/workflows estate-repo/.github/workflows examples/workflows/*.yml action.yml
 
   # The container image (ADR-0028), built and tested on each architecture it ships for. Not pushed.
   image:
@@ -182,5 +182,6 @@ jobs:
         run: |
           scripts/action.sh check-egress
           # and it cleans up after itself
-          if sudo iptables -S | grep eg-publish0; then exit 1; fi
-          if docker network inspect emissiongate-publish 2> /dev/null; then exit 1; fi
+          if sudo iptables -S | grep -e '-i eg-'; then exit 1; fi
+          if docker network ls --format '{{.Name}}' | grep emissiongate-; then exit 1; fi
+          if docker ps --all --format '{{.Names}}' | grep emissiongate-; then exit 1; fi

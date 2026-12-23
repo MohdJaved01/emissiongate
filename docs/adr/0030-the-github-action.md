@@ -24,11 +24,17 @@ that plans untrusted code and the job that holds the token.
     runner itself included;
   - there is no DNS, because Docker's resolver would answer from the host; the name comes from
     `--add-host`;
-  - a probe without the token proves this first, and publish fails if it does not hold.
+  - a probe without the token proves this first, including against a listener on the runner and by the
+    firewall's own counters, and publish fails if it does not hold.
+
+  This limits direct egress. It cannot stop code that uses GitHub's API itself, or the evidence artefact,
+  as the way out; what keeps such code out is the hash-locked and pinned contents of the image.
 
   `restrict-egress: false` is for runners whose own network already does this.
 - **Pinning the Action pins the engine.** Until an image is published, the Action builds it from its own
   commit. Afterwards each release names its image by digest. An `image` input must be a digest.
+- **Nothing a container prints is a command.** Workflow commands are switched off around every container, and
+  the directory to upload is fixed before the first one runs.
 - **Outputs are checked on the host.** `status`, `net_kg_co2e_yr` and `coverage` reach the workflow only if
   they match a pattern. The comment is also the job summary.
 - **`data-origin` is required**, so nobody's figures are mislabelled (ADR-0029).
@@ -40,8 +46,10 @@ that plans untrusted code and the job that holds the token.
 - An adopter's workflow is a checkout and one step. The demo estate moves to it once this is merged and
   there is a commit to pin.
 - Building the image takes a minute or two in each job until the release pipeline publishes one.
-- The API's addresses are read once, at the start of the job. If GitHub moves them within the job, publish
-  fails and the required check stays pending.
+- The API's addresses are read once, at the start of the job. If publish fails there, or anywhere before it
+  can set the check, the check keeps its earlier state for that commit, or stays pending on a new one. The
+  failed job is visible, and it has to be run again.
+- The two workflows to copy are in `examples/workflows/`, and CI lints and tests them.
 - GitHub Enterprise Server needs a configurable API host, which is the SCM adapter item.
 - Not in this version: the `plan-json` mode, and choosing between the comment and the check (`report`).
 - `scripts/sandbox.sh` stays for CI here and for runners without containers.

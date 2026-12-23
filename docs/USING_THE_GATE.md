@@ -196,41 +196,12 @@ published number.
 
 **Steps**
 
-The [GitHub Action](../action.yml) does all of this in one step per workflow (ADR-0030). Pin it by full
-commit SHA:
-
-```yaml
-# .github/workflows/emissiongate-gate.yml
-on: { pull_request: { paths: ["**/*.tf"] }, pull_request_review: { types: [submitted, dismissed] } }
-permissions: {}
-jobs:
-  evaluate:
-    runs-on: ubuntu-latest
-    permissions: { contents: read }
-    steps:
-      - uses: actions/checkout@<sha>
-        with: { path: estate, fetch-depth: 0, persist-credentials: false }
-      - uses: MohdJaved01/emissiongate@<sha>
-        with: { command: evaluate, path: estate, data-origin: customer }
-
-# .github/workflows/emissiongate-publish.yml
-on: { workflow_run: { workflows: [emissiongate-gate], types: [completed] } }
-permissions: {}
-jobs:
-  publish:
-    if: github.event.workflow_run.path == '.github/workflows/emissiongate-gate.yml'
-    runs-on: ubuntu-latest
-    permissions: { actions: read, checks: write, contents: read, issues: read, pull-requests: write }
-    steps:
-      - uses: actions/checkout@<sha>
-        with: { ref: "${{ github.event.repository.default_branch }}", path: trusted, persist-credentials: false }
-      - uses: MohdJaved01/emissiongate@<sha>
-        with:
-          command: publish
-          path: trusted
-          data-origin: customer
-          github-token: ${{ github.token }}
-```
+The [GitHub Action](../action.yml) does all of this (ADR-0030). Copy
+[`emissiongate-gate.yml`](../examples/workflows/emissiongate-gate.yml) and
+[`emissiongate-publish.yml`](../examples/workflows/emissiongate-publish.yml) from `examples/workflows/` to
+`.github/workflows/` on the default branch, replace the zeros with a full commit SHA of this repository,
+the same in both, and make `EmissionGate / carbon` a required check. Then see steps 3 and 4 below for
+utilisation data and thresholds.
 
 Without the Action, copy the workflows:
 

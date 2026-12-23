@@ -1,0 +1,35 @@
+# EmissionGate, step 1 of 2: evaluate. Copy both files to .github/workflows/ on the default branch.
+# Plans the pull request's code in a container with no network and no token (ADR-0030).
+name: emissiongate-gate # emissiongate-publish.yml is triggered by this name
+
+on:
+  pull_request:
+    # Labels too: adding or removing the acceptance label must run the gate again.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths: ["**/*.tf", "**/*.tf.json", "**/*.tofu", "**/*.tofu.json", "**/*.tfvars"]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions: {}
+
+concurrency:
+  group: emissiongate-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: estate
+          fetch-depth: 0
+          persist-credentials: false # the Action refuses a checkout that holds a token
+      - uses: MohdJaved01/emissiongate@0000000000000000000000000000000000000000 # replace with a full commit SHA
+        with:
+          command: evaluate
+          path: estate
+          data-origin: customer
