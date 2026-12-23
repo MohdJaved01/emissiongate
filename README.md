@@ -30,6 +30,7 @@ Humans decide; the agent cannot apply, merge or delete anything.
 | Pitch deck (10 slides) | [docs/hackathon/EmissionGate-pitch.pdf](docs/hackathon/EmissionGate-pitch.pdf) · [.pptx](docs/hackathon/EmissionGate-pitch.pptx) |
 | Augmentation log (AI usage across the lifecycle) | [docs/hackathon/augmentation-log.md](docs/hackathon/augmentation-log.md) |
 | How the PR gate runs, step by step, and how another repo adopts it | [docs/USING_THE_GATE.md](docs/USING_THE_GATE.md) |
+| Using the gate on plans your own pipeline makes | [docs/PLAN_JSON.md](docs/PLAN_JSON.md) |
 | Demo video | link above |
 
 **Built with:** Claude Code (all code in this repository) and Claude (design and documents). Codex licences
@@ -211,6 +212,7 @@ This was built in a hackathon. The design covers more than the code does; this t
 | Sweep end to end, offline, with PR drafts, report and scoring | M6 | built (`--resume` not built) |
 | Agent's own energy and kgCO2e in the report (CodeCarbon) | M10 (part) | built — labelled estimated (RAM is modelled) |
 | PR gate in GitHub Actions with comment, check and acknowledgement label | M6.5 | built |
+| PR gate on plans made elsewhere, OpenTofu or Terraform (plan-JSON mode) | E2 | built |
 | Local LLM for parameter choice and PR narrative, offline fallback | M7 (part) | built (scan planning and classification not built) |
 | Model bake-off (gpt-oss vs Qwen, measured) | M1.5 | designed, not built |
 | Opening real PRs and learning from rejection labels | M8 | designed, not built |

@@ -1,7 +1,8 @@
 # The EmissionGate GitHub Action (ADR-0030): the pull-request gate in two steps, each in the container
 # image with every restriction on. Use it from two workflows (docs/USING_THE_GATE.md):
 #
-#   evaluate  on pull_request: plans the pull request's code. No token, no network.
+#   evaluate  on pull_request: plans the pull request's code, or reads the plan your own plan job made
+#             (ADR-0031, docs/PLAN_JSON.md). No token, no network.
 #   publish   on workflow_run: comments and sets the check. Holds the token, never sees that code, and
 #             reaches nothing directly but GitHub's API.
 #
@@ -28,6 +29,18 @@ inputs:
     required: true
   telemetry:
     description: "evaluate: optional directory with metrics/ and prices, outside `path`. Read-only."
+    default: ""
+  plan-json:
+    description: >-
+      evaluate: a plan your job made against real state (`tofu show -json` or `terraform show -json`), read
+      instead of planning. Outside any checkout. It holds secrets: use it in the job that made it, and never
+      upload it.
+    default: ""
+  base-plan:
+    description: "evaluate: with `head-plan`, two plans to compare instead of one `plan-json`."
+    default: ""
+  head-plan:
+    description: "evaluate: see `base-plan`."
     default: ""
   runner-country:
     description: ISO 3166-1 alpha-3 country of the runner, for the gate's own footprint.
@@ -100,6 +113,9 @@ runs:
         COMMAND: ${{ inputs.command }}
         TARGET: ${{ inputs.path }}
         TELEMETRY: ${{ inputs.telemetry }}
+        PLAN_JSON: ${{ inputs.plan-json }}
+        BASE_PLAN: ${{ inputs.base-plan }}
+        HEAD_PLAN: ${{ inputs.head-plan }}
         IMAGE: ${{ inputs.image }}
         RESTRICT_EGRESS: ${{ inputs.restrict-egress }}
         BASE_SHA: ${{ inputs.base-sha }}

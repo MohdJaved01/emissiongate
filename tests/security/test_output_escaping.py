@@ -159,4 +159,4 @@ def test_every_comment_states_coverage() -> None:
     )
     md = _render(_result(changes=changes, projections=[p], status="not_evaluated"), "nothing")
     assert "**Coverage:** 2 changed resources seen · 0 quantified · 1 not quantified · " in md
-    assert "1 not carbon-relevant" in md
+    assert "1 not assessed" in md

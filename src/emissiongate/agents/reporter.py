@@ -38,6 +38,11 @@ _KINDS = {
 }
 
 
+# GitHub refuses a comment over 65,536 characters, and a real plan can change hundreds of resources.
+# Each list shows this many and says how many more there are; every total covers all of them.
+MAX_LISTED = 40
+
+
 def _checked(attrs: dict[str, str]) -> dict[str, str]:
     """Plan attribute values in their expected formats, for display (THREAT_MODEL B5)."""
     return {k: checked(_KINDS[k], v) if k in _KINDS else v for k, v in attrs.items()}
@@ -72,7 +77,7 @@ def describe(c: ResourceChange) -> str:
 
 
 def basis(p: Projection, gate_cfg: dict, factors: Factors, lookback_days: int) -> str:
-    if p.address.startswith("aws_ebs_volume."):
+    if ".aws_ebs_volume." in f".{p.address}":
         return "configuration (storage size and class; no utilisation needed)"
     if p.basis == "assumed":
         lo, hi = gate_cfg["assumed_utilisation_band"]
@@ -125,6 +130,7 @@ def gate_comment(
     costs = [p.usd_synthetic_yr_delta for p in result.projections]  # none if not quantified
     known = [c for c in costs if c is not None]
     net = sum(r["delta"] for r in rows)
+    long = len(rows) > MAX_LISTED
     seen = sum(1 for c in result.changes if c.change != "unchanged")
     return render_markdown(
         "gate_comment.md.j2",
@@ -138,7 +144,9 @@ def gate_comment(
         usd=None if costs and not known else sum(known),  # nothing changed costs nothing
         cost_rows=len(costs),
         cost_unknown=len(costs) - len(known),
-        rows=rows,
+        rows=sorted(rows, key=lambda r: -abs(r["delta"]))[:MAX_LISTED] if long else rows,
+        quantified=len(rows),
+        listed=MAX_LISTED,
         suggestions=result.suggestions,
         not_quantified=not_quantified,
         other=other,

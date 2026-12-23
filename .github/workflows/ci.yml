@@ -176,6 +176,40 @@ jobs:
           echo "$GOT"
           [ "$GOT" = "pass_with_warning 59.2 1/1" ]
           [ -s "$(find "$EVIDENCE" -name evaluation.json)" ] && [ -s "$(find "$EVIDENCE" -name ledger.sqlite)" ]
+      - name: The plans a plan job would have made of it (ADR-0031)
+        run: |
+          plans="$RUNNER_TEMP/plans"
+          for side in base head; do mkdir -p "$plans/$side"; done
+          git -C "$RUNNER_TEMP/estate" archive HEAD~1 | tar -x -C "$plans/base"
+          git -C "$RUNNER_TEMP/estate" archive HEAD | tar -x -C "$plans/head"
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$plans:/work" \
+            --entrypoint bash emissiongate:ci -euc '
+              for side in base head; do
+                cd "/work/$side"
+                tofu init -input=false -plugin-dir="$EG_TOFU_PLUGIN_DIR" > /dev/null
+                tofu plan -input=false -refresh=false -out=plan.bin > /dev/null
+                tofu show -json plan.bin > "/work/$side.json"
+              done'
+      - name: The Action reads those plans instead of planning
+        id: plans
+        uses: ./ # zizmor: ignore[self-repository]
+        with:
+          command: evaluate
+          image: emissiongate:ci
+          path: ${{ runner.temp }}/estate
+          base-plan: ${{ runner.temp }}/plans/base.json
+          head-plan: ${{ runner.temp }}/plans/head.json
+          telemetry: ${{ runner.temp }}/telemetry/data
+          data-origin: synthetic
+          base-sha: ${{ steps.pr.outputs.base }}
+          head-sha: ${{ steps.pr.outputs.head }}
+          pr-number: 1${{ matrix.pr }}
+      - name: And gives the same result
+        env:
+          GOT: ${{ steps.plans.outputs.status }} ${{ steps.plans.outputs.net_kg_co2e_yr }} ${{ steps.plans.outputs.coverage }}
+        run: |
+          echo "$GOT"
+          [ "$GOT" = "pass_with_warning 59.2 1/1" ]
       - name: Publish can reach GitHub's API and nothing else
         env:
           IMAGE: emissiongate:ci

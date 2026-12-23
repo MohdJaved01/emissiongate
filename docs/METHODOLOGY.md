@@ -82,8 +82,15 @@ The gate compares two configurations, so for some resources there is no utilisat
 | new resource, no telemetry | CPU `default_cpu_utilization` = 0.50 (CCF's `AVG_CPU_UTILIZATION_2020`); GPU 0.50 (no published default); band 0.10–0.90 | `assumed` |
 | removed resource | current observed energy, as a negative delta | `observed` |
 
-Hours come from `aws_autoscaling_schedule` recurrences (24×7 when none). Totals use the annual tier, like
-the sweep. Assumed figures are always published as central value plus range, never as a bare number.
+Hours come from `aws_autoscaling_schedule` recurrences (24×7 when none), one weekly on time and one weekly
+off time. Over one week, `hours = Σ (next switch − on switch)`, scaled by 8760 / 168. Example: on Monday
+08:00, off Friday 20:00 is 108 hours a week, 5,631 a year. Anything else (several times, monthly, only on or
+only off, two time zones, an end time) has no known hours, so the group is "not quantified". So is a
+scheduled size outside the bounds that hold at that time: the action's own `min_size` and `max_size`, or the
+group's when no action changes them. A `start_time` in the future is ignored: the figure is for a full year
+of the schedule. While a schedule applies, the group's size is the scheduled one; otherwise it is
+`desired_capacity`, kept within `min_size` and `max_size` as AWS does (ADR-0031). Totals use the annual tier,
+like the sweep. Assumed figures are always published as central value plus range, never as a bare number.
 After merge, the sweep compares the prediction with observed values (GATE §7).
 
 Cost is shown beside the carbon and decides nothing. When a price is missing, the resource's cost is

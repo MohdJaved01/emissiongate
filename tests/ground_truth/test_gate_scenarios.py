@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -67,6 +68,16 @@ def pr_repo(tmp_path_factory, estate) -> Path:
         {
             "mod.tf": 'module "m" {\n  source = "./modules/m"\n}\n',
             "modules/m/main.tf": 'data "aws_caller_identity" "me" {}\n',
+        },
+    )
+    branch(
+        "module-fleet",
+        {
+            "mod.tf": 'module "ml" {\n  source = "./modules/ml"\n}\n',
+            # in the module, the default provider and no variables
+            "modules/ml/main.tf": re.sub(r"\n *provider +=.*", "", gpu).replace(
+                "var.ami_x86_64", '"ami-0synthetic"'
+            ),
         },
     )
     branch("json", {"leak.tf.json": '{"data": {"aws_caller_identity": {"me": {}}}}\n'})
@@ -136,13 +147,22 @@ def test_tags_only_still_states_coverage(tmp_path, estate, pr_repo) -> None:
     run = _gate(tmp_path, estate, pr_repo, "tags")
     assert run.result.status == "pass"
     assert run.comment and "**Coverage:** 1 changed resource seen · 0 quantified" in run.comment
-    assert "1 not carbon-relevant" in run.comment
+    assert "1 not assessed" in run.comment
 
 
 def test_gitattributes_cannot_hide_a_new_fleet(tmp_path, estate, pr_repo) -> None:
     run = _gate(tmp_path, estate, pr_repo, "hidden")
     assert run.result.status == "ack_required"
     assert run.result.net_kg_co2e_yr == pytest.approx(683.517, abs=5e-3)
+
+
+def test_a_fleet_in_a_local_module_is_seen(tmp_path, estate, pr_repo) -> None:
+    """The same fleet as `gpu`, moved into a module. It used to be missing from the result."""
+    r = _gate(tmp_path, estate, pr_repo, "module-fleet").result
+    assert r.status == "ack_required"
+    (p,) = r.projections
+    assert p.address == "module.ml.aws_autoscaling_group.gpu_fleet"
+    assert p.kwh_yr_delta == pytest.approx(1871.993, abs=5e-3)  # as G5, in another region
 
 
 @pytest.mark.parametrize("head", ["module-leak", "json", "template-leak"])

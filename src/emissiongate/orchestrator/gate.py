@@ -1,10 +1,11 @@
 """PR gate (GATE.md, ADR-0015): carbon delta of one pull request, before merge. No LLM in CI.
 
-The gate informs; humans decide (AGENTS.md invariant 14). It plans base and head offline, projects
-energy per changed resource, posts one sticky comment with validated suggestions, and fails the job
-only at `policy.yaml -> gate.ack_kg_co2e_yr` unless a human added the acknowledgement label with a
-reason for the current head commit. It never pushes, approves or merges. A GitHub error never
-changes the job result; it is ledgered and the comment stays in the job log.
+The gate informs; humans decide (AGENTS.md invariant 14). It plans base and head offline, or reads
+plans the customer's own plan job made (`PlanFiles`, ADR-0031), projects energy per changed
+resource, posts one sticky comment with validated suggestions, and fails the job only at
+`policy.yaml -> gate.ack_kg_co2e_yr` unless a human added the acknowledgement label with a reason
+for the current head commit. It never pushes, approves or merges. A GitHub error never changes the
+job result; it is ledgered and the comment stays in the job log.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import re
 import tempfile
 import time
 from collections.abc import Callable
@@ -27,10 +29,11 @@ from emissiongate.contracts import (
     GatePrediction,
     GateResult,
     GateSuggestion,
+    PlanSource,
     Projection,
     Resource,
 )
-from emissiongate.core import energy, hcl, hclparse, patches, safety
+from emissiongate.core import energy, hcl, hclparse, patches, planjson, safety
 from emissiongate.core import projection as pj
 from emissiongate.core.factors import FACTORS_FILE, FactorNotFound, Factors
 from emissiongate.core.ledger import Ledger
@@ -44,6 +47,41 @@ from emissiongate.tools import gitrefs, metrics, tf
 from emissiongate.tools.github import GitHub, GitHubError
 
 STATE = "EVALUATING"
+SHA = re.compile(r"[0-9a-f]{40}")
+TELEMETRY_ID = re.compile(r"[A-Za-z0-9_-]{1,255}")  # names a file: never a path
+
+
+@dataclass(frozen=True)
+class PlanFiles:
+    """Plans made by the customer's plan job: one against real state, or one per side (ADR-0031)."""
+
+    plan: Path | None = None
+    base: Path | None = None
+    head: Path | None = None
+
+    def __post_init__(self) -> None:
+        given = [self.plan is not None, self.base is not None, self.head is not None]
+        if given not in ([True, False, False], [False, True, True]):
+            raise ValueError("give one plan file, or one for the base and one for the head")
+
+    @property
+    def source(self) -> PlanSource:
+        return "plan-json" if self.plan else "plan-pair"
+
+    def files(self) -> list[tuple[str, Path]]:
+        sides = (("plan", self.plan), ("base", self.base), ("head", self.head))
+        return [(side, path) for side, path in sides if path is not None]
+
+    def untrusted(self, checkout: Path | None) -> list[str]:
+        """Plan files a pull request could have committed (THREAT_MODEL B2): in its checkout, or in
+        any other git working tree."""
+        found = []
+        for side, path in self.files():
+            real = path.resolve()
+            inside = checkout is not None and real.is_relative_to(checkout.resolve())
+            if inside or any((parent / ".git").exists() for parent in real.parents):
+                found.append(f"{side} plan ({path}) is inside a checkout; write it outside of one")
+        return found
 
 
 @dataclass
@@ -124,8 +162,11 @@ def _ledger_history(c: _Ctx, ws: tf.Workspace, start: int, agent: str, **detail:
     return len(ws.history)
 
 
-def _observed(c: _Ctx, data_dir: Path, name: str) -> pj.Observed | None:
-    rid = name.replace("_", "-")
+def _observed(c: _Ctx, data_dir: Path, unit: Unit) -> pj.Observed | None:
+    """Telemetry is found by name, so only for a resource whose name says which one it is."""
+    name, rid = unit.name, unit.name.replace("_", "-")
+    if not unit.in_root or not TELEMETRY_ID.fullmatch(rid):
+        return None
     tel = metrics.load(data_dir / "metrics", rid)
     c.ledger.append(
         state=STATE,
@@ -301,7 +342,7 @@ class Gate:
     def __init__(
         self,
         settings: Settings,
-        estate_dir: Path,
+        estate_dir: Path | None,
         base: str,
         head: str,
         pr: int = 0,
@@ -309,15 +350,19 @@ class Gate:
         github: GitHub | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         config_from_base: bool = False,
+        plans: PlanFiles | None = None,
     ) -> None:
+        if estate_dir is None and (plans is None or config_from_base or settings.ci):
+            raise ValueError("a checkout is needed, except to read a plan file outside CI")
         self.s = settings
         self.estate_dir = estate_dir
         self.base_ref, self.head_ref = base, head
         self.pr, self.repo, self.github, self.clock = pr, repo, github, clock
         self.config_from_base = config_from_base
+        self.plans = plans
 
     def _trusted_settings(self, tmp: Path, ledger: Ledger) -> tuple[Settings, dict[str, str]]:
-        if not self.config_from_base:
+        if not self.config_from_base or self.estate_dir is None:
             s = self.s
             return s, {"policy": str(s.policy_path), "suppressions": str(s.suppressions_path)}
         return trusted_settings(self.s, self.estate_dir, self.base_ref, tmp, ledger)
@@ -333,7 +378,10 @@ class Gate:
         refusal is ledgered unless the runs directory itself is the untrusted path, in which case
         nothing is written there at all.
         """
-        untrusted = check_trusted(self.s, self.estate_dir) if self.s.ci else []
+        untrusted: list[str] = []
+        if self.s.ci and self.estate_dir is not None:
+            untrusted = check_trusted(self.s, self.estate_dir)
+            untrusted += self.plans.untrusted(self.estate_dir) if self.plans else []
         if any(u.startswith("runs_dir ") for u in untrusted):
             raise UntrustedInput("; ".join(untrusted))
         run_dir = self.s.runs_dir / run_id
@@ -396,8 +444,15 @@ class Gate:
                 "policy_source": config_sources["policy"],
                 "suppressions_source": config_sources["suppressions"],
                 "data_origin": s.data_origin or "not declared",
+                "plan_source": self.plans.source if self.plans else "sandbox",
             },
         )
+        if self.plans is not None:
+            shas = [self._commit(c, side, r) for side, r in self._refs()]
+            finish = self._finisher(c, run_dir, tracker, t0, started, *shas)
+            return self._from_plans(c, s, self.plans, finish)
+
+        assert self.estate_dir is not None  # checked in __init__
         base_dir, head_dir = tmp / "base", tmp / "head"
         base_tree = gitrefs.export_tree(self.estate_dir, self.base_ref, base_dir)
         head_tree = gitrefs.export_tree(self.estate_dir, self.head_ref, head_dir)
@@ -487,63 +542,184 @@ class Gate:
                     return finish(
                         "not_evaluated", [], [], [], reason=_short(side, error or "plan failed")
                     )
-                views[side] = diff_collector.read_plan(plan)
-            changes = diff_collector.pair(views["base"], views["head"])
-            relevant = [ch for ch in changes if ch.carbon_relevant]
-            if not relevant:
-                # Coverage stays visible: no comment only when nothing changed at all (E1).
-                seen = any(ch.change != "unchanged" for ch in changes)
-                return finish("pass", changes, [], [], no_comment=not seen)
-            projections: list[Projection] = []
-            observed: dict[str, pj.Observed | None] = {}
-            gate_cfg = policy.gate
-            for ch in relevant:
-                b = views["base"].units.get(ch.address)
-                h = views["head"].units.get(ch.address)
-                unit = h or b
-                assert unit is not None
-                gaps = sorted({*(b.missing if b else ()), *(h.missing if h else ())})
-                if gaps or not unit.region:
-                    reason = "unknown: " + ", ".join(gaps or ["region"])
-                    projections.append(_not_quantified(ch.address, reason))
-                    continue
-                if unit.tf_type in diff_collector.STORAGE_TYPES:
-                    projections.append(_storage_projection(c, ch.address, b, h))
-                    continue
-                obs = _observed(c, s.data_dir, unit.name) if b is not None else None
-                observed[ch.address] = obs
-                projections.append(
-                    pj.project(
-                        ch.address,
-                        _state(b),
-                        _state(h),
-                        obs,
-                        c.factors,
-                        gate_cfg,
-                        c.prices.get("instance_usd_per_hour_synthetic"),
-                    )
-                )
-            event = c.ledger.append(
-                state=STATE,
-                kind="decision",
-                agent="quantifier",
-                payload=[p.model_dump(mode="json") for p in projections],
-                detail={
-                    "projections": len(projections),
-                    "tier": "annual",
-                    "cost_unknown": sum(
-                        p.quantified and p.usd_synthetic_yr_delta is None for p in projections
-                    ),
-                },
+                try:
+                    views[side] = diff_collector.view(planjson.planned(plan))
+                except (planjson.PlanError, RecursionError) as exc:
+                    return self._unreadable(c, side, exc, finish)
+            found = diff_collector.compare(views["base"], views["head"])
+            return self._quantify(
+                c,
+                s,
+                found,
+                finish,
+                lambda ps, observed: self._suggest(c, ws_head, head_dir, found.after, ps, observed),
             )
-            self._projection_event = event.seq
+
+    # ---- plans made elsewhere (ADR-0031) -----------------------------------------------------
+
+    def _refs(self) -> tuple[tuple[str, str], tuple[str, str]]:
+        return ("base", self.base_ref), ("head", self.head_ref)
+
+    def _commit(self, c: _Ctx, side: str, ref: str) -> str:
+        """The commit a plan is reported for. A full SHA is taken as given, since the checkout of a
+        plan job may be shallow; a name is resolved in the checkout; "" when there is none."""
+        if SHA.fullmatch(ref):
+            return ref
+        if self.estate_dir is None:
+            return ""
+        sha = gitrefs.rev_parse(self.estate_dir, ref)
+        c.ledger.append(
+            state=STATE,
+            kind="tool_call",
+            agent="diff_collector",
+            tool="git.rev_parse",
+            detail={"side": side, "sha": sha},
+        )
+        return sha
+
+    def _read_plan(self, c: _Ctx, side: str, path: Path) -> tuple[dict, str]:
+        """The plan document and its SHA-256, ledgered. Nothing inside it is: it holds secrets."""
+        if not path.is_file():
+            raise planjson.PlanError("there is no such file; did the plan job write it?")
+        with path.open("rb") as f:
+            raw = f.read(planjson.MAX_BYTES + 1)
+        doc, digest = planjson.load(raw), hashlib.sha256(raw).hexdigest()
+        c.ledger.append(
+            state=STATE,
+            kind="tool_call",
+            agent="diff_collector",
+            tool="plan.read",
+            detail={
+                "side": side,
+                "bytes": len(raw),
+                "sha256": digest,
+                "format_version": doc["format_version"],
+                "written_by_version": doc["terraform_version"],
+            },
+        )
+        return doc, digest
+
+    def _unreadable(
+        self, c: _Ctx, side: str, exc: Exception, finish: Callable[..., GateRun]
+    ) -> GateRun:
+        """A plan the reader refuses is not evaluated, and never a carbon verdict (ADR-0022)."""
+        why = str(exc) if isinstance(exc, planjson.PlanError) else "it cannot be read"
+        c.ledger.append(
+            state=STATE,
+            kind="error",
+            agent="diff_collector",
+            detail={"side": side, "plan_refused": True, "reason": why},
+        )
+        name = "plan" if side == "plan" else f"{side} plan"
+        return finish("not_evaluated", [], [], [], reason=f"the {name} cannot be used: {why}")
+
+    def _from_plans(
+        self, c: _Ctx, s: Settings, plans: PlanFiles, finish: Callable[..., GateRun]
+    ) -> GateRun:
+        views, digests, drifted = [], set(), frozenset[str]()
+        for side, path in plans.files():
             try:
-                suggestions = self._suggest(
-                    c, ws_head, head_dir, views["head"], projections, observed
+                c.budget.check()
+                doc, digest = self._read_plan(c, side, path)
+                if digest in digests:
+                    raise planjson.PlanError("it is the same file as the base plan")
+                digests.add(digest)
+                if side == "plan":
+                    sides = planjson.changes(doc)
+                    views = [diff_collector.view(x) for x in (sides.before, sides.after)]
+                    drifted = sides.drifted
+                else:
+                    views.append(diff_collector.view(planjson.planned(doc)))
+            except BudgetExceeded as exc:
+                return finish("not_evaluated", [], [], [], reason=f"ceiling {exc.ceiling}")
+            except (planjson.PlanError, OSError, RecursionError) as exc:
+                return self._unreadable(c, side, exc, finish)
+        try:
+            found = diff_collector.compare(*views)
+        except RecursionError as exc:
+            return self._unreadable(c, plans.files()[-1][0], exc, finish)
+        units = found.before | found.after
+        moved = {units[ch.address].group for ch in found.changes if ch.carbon_relevant} & drifted
+        if moved:
+            c.notes.append(
+                f"{len(moved)} of these resources had also been changed outside the code; the "
+                "figures include undoing that"
+            )
+        # A suggestion needs a plan of the suggested change (invariant 7), which only sandbox mode
+        # can make. The comment says so.
+        return self._quantify(c, s, found, finish, None)
+
+    # ---- figures ------------------------------------------------------------------------------
+
+    def _quantify(
+        self,
+        c: _Ctx,
+        s: Settings,
+        found: diff_collector.Comparison,
+        finish: Callable[..., GateRun],
+        suggest: Callable[..., list[GateSuggestion]] | None,
+    ) -> GateRun:
+        changes = found.changes
+        relevant = [ch for ch in changes if ch.carbon_relevant]
+        nowhere = sum(not u.region for u in found.after.values())
+        if nowhere:
+            c.notes.append(
+                f"the region of {nowhere} resource{'s' if nowhere > 1 else ''} is not known, so a "
+                "move to another region would not show here"
+            )
+        if not relevant:
+            # Coverage stays visible: no comment only when nothing changed at all (E1), and nothing
+            # could have changed unseen.
+            seen = nowhere or any(ch.change != "unchanged" for ch in changes)
+            return finish("pass", changes, [], [], no_comment=not seen)
+        projections: list[Projection] = []
+        observed: dict[str, pj.Observed | None] = {}
+        for ch in relevant:
+            b, h = found.before.get(ch.address), found.after.get(ch.address)
+            unit = h or b
+            assert unit is not None
+            gaps = {*(b.missing if b else ()), *(h.missing if h else ())}
+            gaps |= {"region"} if any(u is not None and not u.region for u in (b, h)) else set()
+            if gaps:
+                reason = "unknown: " + ", ".join(sorted(gaps))
+                projections.append(_not_quantified(ch.address, reason))
+                continue
+            if unit.tf_type in diff_collector.STORAGE_TYPES:
+                projections.append(_storage_projection(c, ch.address, b, h))
+                continue
+            obs = _observed(c, s.data_dir, unit) if b is not None else None
+            observed[ch.address] = obs
+            projections.append(
+                pj.project(
+                    ch.address,
+                    _state(b),
+                    _state(h),
+                    obs,
+                    c.factors,
+                    c.policy.gate,
+                    c.prices.get("instance_usd_per_hour_synthetic"),
                 )
+            )
+        event = c.ledger.append(
+            state=STATE,
+            kind="decision",
+            agent="quantifier",
+            payload=[p.model_dump(mode="json") for p in projections],
+            detail={
+                "projections": len(projections),
+                "tier": "annual",
+                "cost_unknown": sum(
+                    p.quantified and p.usd_synthetic_yr_delta is None for p in projections
+                ),
+            },
+        )
+        self._projection_event = event.seq
+        suggestions: list[GateSuggestion] = []
+        if suggest is not None:
+            try:
+                suggestions = suggest(projections, observed)
             except BudgetExceeded as exc:
                 c.notes.append(f"suggestions stopped at ceiling {exc.ceiling}")
-                suggestions = []
         return finish("pass", changes, projections, suggestions)
 
     # ---- suggestions -----------------------------------------------------------------------
@@ -553,7 +729,7 @@ class Gate:
         c: _Ctx,
         ws: tf.Workspace,
         head_dir: Path,
-        head: diff_collector.PlanView,
+        head: dict[str, Unit],
         projections: list[Projection],
         observed: dict[str, pj.Observed | None],
     ) -> list[GateSuggestion]:
@@ -565,8 +741,10 @@ class Gate:
         for p in sorted(projections, key=lambda x: x.kg_co2e_yr_before - x.kg_co2e_yr_after):
             if not p.quantified or p.kg_co2e_yr_after <= p.kg_co2e_yr_before:
                 continue
-            unit = head.units.get(p.address)
+            unit = head.get(p.address)
             if unit is None or unit.tf_type != "aws_autoscaling_group" or not unit.instance_type:
+                continue
+            if not unit.in_root:  # the file is found by name, in the root module only
                 continue
             file = _find_file(head_dir, unit.tf_type, unit.name)
             if file is None or unit.region is None:
@@ -774,6 +952,7 @@ class Gate:
             ledger_run_id=c.ledger.run_id,
             projection_event_id=getattr(self, "_projection_event", None),
             data_origin=self.s.data_origin,
+            plan_source=self.plans.source if self.plans else "sandbox",
         )
         measurement = tracker.stop()
         runtime_s = time.monotonic() - t0

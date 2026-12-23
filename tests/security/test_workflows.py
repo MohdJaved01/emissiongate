@@ -206,7 +206,7 @@ def test_the_example_workflows_use_the_action_as_it_expects() -> None:
     used = {}
     for path in sorted(EXAMPLES.glob("*.yml")):
         steps = _steps(_load(path))
-        (step,) = [s for s in steps if s["uses"].startswith("MohdJaved01/emissiongate@")]
+        (step,) = [s for s in steps if s.get("uses", "").startswith("MohdJaved01/emissiongate@")]
         assert required <= set(step["with"]) <= set(action["inputs"])
         assert step["uses"].endswith("@" + "0" * 40)  # a placeholder that cannot run unpinned
         used[step["with"]["command"]] = step["with"]
@@ -215,6 +215,26 @@ def test_the_example_workflows_use_the_action_as_it_expects() -> None:
         assert checkout["path"] == step["with"]["path"]
     assert set(used) == {"evaluate", "publish"}
     assert "github-token" in used["publish"] and "github-token" not in used["evaluate"]
+
+
+def test_the_plan_json_example_keeps_the_plan_on_the_runner() -> None:
+    """It replaces the sandbox example, so publish must recognise it. Its plan holds secrets, and
+    its planning runs the pull request's code with credentials: never for a fork."""
+    sandbox = _load(EXAMPLES / "emissiongate-gate.yml")
+    example = _load(EXAMPLES / "emissiongate-gate.plan-json.yml")
+    for key in ("name", "permissions", "concurrency"):
+        assert example[key] == sandbox[key]
+    assert _on(example) == _on(sandbox)
+    (job,) = example["jobs"].values()
+    assert job["if"] == "github.event.pull_request.head.repo.full_name == github.repository"
+    assert job["permissions"] == {"contents": "read", "id-token": "write"}
+    steps = job["steps"]
+    assert not [s for s in steps if "upload" in s.get("uses", "")]
+    (plan,) = [s["run"] for s in steps if "run" in s]
+    assert plan.count('"$RUNNER_TEMP/') == plan.count("plan.") == 3 and "secrets." not in str(
+        example
+    )
+    assert steps[-1]["with"]["plan-json"] == "${{ runner.temp }}/plan.json"
 
 
 def test_ci_lints_every_workflow_it_ships() -> None:

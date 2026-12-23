@@ -53,9 +53,10 @@ def _day(token: str) -> int:
     raise ValueError(f"unsupported cron day-of-week {token!r}")
 
 
-def _days(spec: str) -> int:
-    if spec in ("*", "?"):
-        return 7
+def _days(spec: str) -> set[int]:
+    """Days of the week in a cron field, Monday = 0."""
+    if spec in ("*", "?", "0-7"):  # 0 and 7 are both Sunday, so this one names every day
+        return set(range(7))
     days: set[int] = set()
     for part in spec.split(","):
         if "-" in part:
@@ -63,27 +64,42 @@ def _days(spec: str) -> int:
             days.update(range(a, b + 1) if a <= b else [*range(a, 7), *range(0, b + 1)])
         else:
             days.add(_day(part))
-    return len(days)
+    return days
+
+
+def _week(recurrence: str) -> list[int]:
+    """Minutes of the week, from Monday 00:00, at which a weekly recurrence fires."""
+    fields = recurrence.split()
+    if len(fields) != 5 or not (fields[0].isdigit() and fields[1].isdigit()):
+        raise ValueError(f"unsupported recurrence {recurrence!r}")
+    minute, hour = int(fields[0]), int(fields[1])
+    if minute > 59 or hour > 23 or any(f not in ("*", "?") for f in fields[2:4]):
+        raise ValueError(f"unsupported recurrence {recurrence!r}")
+    return [day * 1440 + hour * 60 + minute for day in _days(fields[4])]
 
 
 def hours_per_year(schedules: list[tuple[str, str, int]]) -> float:
-    """Instance hours per year from (recurrence, time_zone, desired_capacity) pairs; none = 24×7."""
+    """Instance hours per year from (recurrence, time_zone, desired_capacity) pairs; none = 24×7.
+
+    One recurrence switches on and one off, each weekly. Anything else raises ValueError.
+    """
+    if not schedules:
+        return HOURS_PER_YEAR
     ups = [s for s in schedules if s[2] > 0]
     downs = [s for s in schedules if s[2] == 0]
-    if not ups or not downs:
-        return HOURS_PER_YEAR
-    up_fields, dn_fields = ups[0][0].split(), downs[0][0].split()
-    if len(up_fields) != 5 or len(dn_fields) != 5:
-        raise ValueError(f"unsupported recurrence {ups[0][0]!r} / {downs[0][0]!r}")
-    up_m, up_h, *_, up_days = up_fields
-    dn_m, dn_h, *_, _ = dn_fields
-    if not all(x.isdigit() for x in (up_m, up_h, dn_m, dn_h)):
-        raise ValueError(f"unsupported recurrence {ups[0][0]!r} / {downs[0][0]!r}")
-    minutes = (int(dn_h) * 60 + int(dn_m)) - (int(up_h) * 60 + int(up_m))
-    if minutes <= 0:
-        minutes += 24 * 60
-    weekly = _days(up_days) * minutes / 60.0
-    return weekly * HOURS_PER_YEAR / HOURS_PER_WEEK
+    if len(ups) != 1 or len(downs) != 1:
+        raise ValueError("not one on time and one off time")
+    on, off = set(_week(ups[0][0])), set(_week(downs[0][0]))
+    if on & off:
+        raise ValueError("switched on and off at the same time")
+    times = sorted(on | off)
+    week = 7 * 1440
+    minutes = sum(
+        (following - start) % week
+        for start, following in zip(times, times[1:] + times[:1], strict=True)
+        if start in on
+    )
+    return minutes / 60.0 * HOURS_PER_YEAR / HOURS_PER_WEEK
 
 
 def energy_kg(

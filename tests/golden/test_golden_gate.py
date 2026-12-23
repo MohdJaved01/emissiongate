@@ -100,3 +100,39 @@ def test_missing_price_is_never_a_silent_zero(factors: Factors) -> None:
     p = pj.project("aws_autoscaling_group.gpu_fleet", None, after, None, factors, GATE, None)
     assert p.usd_synthetic_yr_delta is None  # unknown and said so (ADR-0029), never 0.0
     assert p.quantified and p.kg_co2e_yr_after == pytest.approx(683.517, abs=5e-4)
+
+
+@pytest.mark.parametrize(
+    ("on", "off", "weekly_hours"),
+    [
+        ("0 8 * * 1", "0 20 * * 5", 108),  # Monday 08:00 to Friday 20:00
+        ("0 20 * * 1-5", "0 6 * * 1-5", 98),  # 4 nights of 10 hours, and Friday to Monday: 58
+        ("0 20 * * *", "0 6 * * *", 70),
+        ("0 8 * * 1-5", "0 20 * * *", 60),  # switching off when already off changes nothing
+        ("30 8 * * SAT,SUN", "0 9 * * 0,6", 1),
+        ("0 22 * * 0", "0 2 * * 1", 4),  # across the end of the week
+        ("0 8 * * 0-7", "0 20 * * 0-7", 84),  # Sunday to Sunday is every day
+        ("0 8 * * 0-6", "0 20 * * 1-7", 84),
+    ],
+)
+def test_schedule_hours_follow_the_week(on: str, off: str, weekly_hours: float) -> None:
+    hours = pj.hours_per_year([(on, "x", 4), (off, "x", 0)])
+    assert hours == g(weekly_hours * 8760 / 168)
+
+
+@pytest.mark.parametrize(
+    "schedules",
+    [
+        [("0 8 1 * *", "x", 4), ("0 20 1 * *", "x", 0)],  # once a month
+        [("0 8 * 6 *", "x", 4), ("0 20 * 6 *", "x", 0)],
+        [("0 8 * * *", "x", 4)],  # on, and never off
+        [("0 20 * * *", "x", 0)],
+        [("0 8 * * *", "x", 4), ("0 8 * * *", "x", 0)],
+        [("0 8 * * *", "x", 4), ("0 12 * * *", "x", 2), ("0 20 * * *", "x", 0)],
+        [("0 25 * * *", "x", 4), ("0 20 * * *", "x", 0)],
+        [("60 8 * * *", "x", 4), ("0 20 * * *", "x", 0)],
+    ],
+)
+def test_a_schedule_without_a_known_week_has_no_hours(schedules: list) -> None:
+    with pytest.raises(ValueError):
+        pj.hours_per_year(schedules)

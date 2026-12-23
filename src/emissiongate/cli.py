@@ -276,7 +276,20 @@ def _print_untrusted(body: str) -> None:
 
 @app.command()
 def gate(
-    estate_dir: Path = typer.Option(..., help="Git checkout of the infrastructure repo."),
+    estate_dir: Path | None = typer.Option(
+        None,
+        help="Git checkout of the infrastructure repo. Needed except with a plan file locally.",
+    ),
+    plan_json: Path | None = typer.Option(
+        None,
+        "--plan-json",
+        help="Read this plan, made against real state, instead of planning: the output of "
+        "`tofu show -json` or `terraform show -json`. It holds secrets: do not upload it.",
+    ),
+    base_plan: Path | None = typer.Option(
+        None, "--base-plan", help="With --head-plan: compare two plans, one of each configuration."
+    ),
+    head_plan: Path | None = typer.Option(None, "--head-plan", help="See --base-plan."),
     base: str = typer.Option("main", help="Base ref (the PR's target)."),
     head: str = typer.Option("HEAD", help="Head ref (the PR's commit)."),
     pr: int = typer.Option(0, help="Pull request number (with --post)."),
@@ -296,9 +309,19 @@ def gate(
 ) -> None:
     """Check a pull request's carbon delta before merge (GATE.md). Informs; humans decide."""
     from emissiongate.config import UntrustedInput
-    from emissiongate.orchestrator.gate import Gate
+    from emissiongate.orchestrator.gate import Gate, PlanFiles
     from emissiongate.tools.github import GitHub
 
+    plans = None
+    if plan_json or base_plan or head_plan:
+        try:
+            plans = PlanFiles(plan_json, base_plan, head_plan)
+        except ValueError as exc:
+            console.print("give --plan-json, or both --base-plan and --head-plan")
+            raise typer.Exit(2) from exc
+    if estate_dir is None and (plans is None or ci or config_from_base):
+        console.print("--estate-dir is missing")
+        raise typer.Exit(2)
     settings = load_settings(ci=ci)
     if not ci and os.environ.get("GITHUB_ACTIONS") == "true":
         console.print(
@@ -310,7 +333,7 @@ def gate(
         if not pr or not repo:
             console.print("--post needs --pr and --repo")
             raise typer.Exit(2)
-        if ci:
+        if ci and plans is None:  # with a plan file, nothing from the pull request runs here
             console.print(
                 "[yellow]warning:[/yellow] --ci --post holds the token in the process that plans "
                 "the pull request. Use the two-step gate instead: `gate --ci` without a token, "
@@ -319,13 +342,14 @@ def gate(
         github = GitHub(os.environ.get("GITHUB_TOKEN", ""), repo)
     gate_run = Gate(
         settings,
-        estate_dir.resolve(),
+        estate_dir.resolve() if estate_dir else None,
         base,
         head,
         pr,
         repo,
         github,
         config_from_base=config_from_base,
+        plans=plans,
     )
     try:
         result = gate_run.run()

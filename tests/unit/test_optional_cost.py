@@ -125,6 +125,7 @@ def test_storage_carbon_does_not_need_a_price() -> None:
         "address": "aws_ebs_volume.v",
         "tf_type": "aws_ebs_volume",
         "name": "v",
+        "group": "aws_ebs_volume.v",
         "region": "eu-west-1",
         "count": 1,
         "storage_gb": 500.0,

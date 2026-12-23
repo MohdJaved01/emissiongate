@@ -265,11 +265,14 @@ passes `zizmor` and `actionlint` with no high findings; the review has no open P
     `report` (`comment`, `check-run` or both).
   - Outputs: `status`, `net_kg_co2e_yr`, `coverage`, `evidence-path`.
   *(23 Dec, ADR-0030: `action.yml` with `evaluate` and `publish`, the outputs, the job summary, and
-  publish limited to GitHub's API. Until an image is published it builds one from its own commit. Still
-  open: `plan-json` mode, `report`, release tags and the Marketplace listing.)*
+  publish limited to GitHub's API. Until an image is published it builds one from its own commit. Since
+  ADR-0031 it also takes plan files. Still open: `report`, release tags and the Marketplace listing.)*
 - [ ] **Check run.** A named check, `EmissionGate / carbon`, with a summary and annotations on changed
   lines, so branch protection can require it. Keep exit codes for other CIs.
-- [ ] **Plan-JSON mode.**
+- [x] **Plan-JSON mode.** *(23 Dec, ADR-0031, [PLAN_JSON.md](PLAN_JSON.md). CI tests it on plans
+  OpenTofu writes, one of them against a state, and on a Terraform 1.9.8 plan from a public repository. The
+  recipes other than GitHub Actions follow the platforms' documentation and have not been run there; for
+  Spacelift and env0 the documentation leaves gaps, which the recipe names.)*
   - `emissiongate gate --plan-json plan.json` reads one plan made against real state, with before and
     after from `resource_changes`.
   - `--base-plan` and `--head-plan` compare two configurations.
@@ -294,7 +297,9 @@ OpenTofu and Terraform plans.
 
 ## E3 — Real-world Terraform and OpenTofu coverage  `[ ]`
 
-- [ ] **Modules.** Read `resource_changes`, recurse into `child_modules`, and show module addresses.
+- [x] **Modules.** Read `resource_changes`, recurse into `child_modules`, and show module addresses.
+  *(23 Dec, with plan-JSON mode, ADR-0031. Resources in local modules used to be missing from the result.
+  Suggestions, and telemetry by name, are still for the root module only.)*
 - [ ] **Monorepos.** Find the root modules a PR changes: directories with `terraform`, backend or
   provider blocks, or a project list like Atlantis's. Evaluate each one. Post one comment with a section
   per project and a PR total.
@@ -305,7 +310,7 @@ OpenTofu and Terraform plans.
 - [ ] **Resource types.** Add them roughly in order of typical energy use:
   - compute: EC2 (launch templates in modules, mixed-instances policies), EKS managed node groups, ECS
     on EC2 and Fargate, Lambda;
-  - data and ML: RDS and Aurora, ElastiCache, OpenSearch, Redshift, SageMaker endpoints;
+  - data and ML: RDS (Multi-AZ is "not quantified" since ADR-0031, its standby has no model) and Aurora, ElastiCache, OpenSearch, Redshift, SageMaker endpoints;
   - storage: EBS, S3.
 
   Each type needs a contract, a METHODOLOGY section, a golden test and factor provenance. Use the

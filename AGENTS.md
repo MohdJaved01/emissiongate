@@ -106,7 +106,7 @@ rules for those packages. Codex loads nested files only when a session starts in
 | offline | `make demo-offline` | Python 3.12, OpenTofu, provider mirror | no — rule-based choices, templated prose | drafts in `runs/<id>/prs/` |
 | local | `make demo` | + Ollama with `gpt-oss:20b` (~14 GB) | yes, local | drafts in `runs/<id>/prs/` |
 | live | `make demo-live` | + `GITHUB_TOKEN` exported, `EG_ESTATE_REPO` | yes, local | real PRs on the estate repo |
-| gate | `make gate` locally · Actions on the estate repo | Python, OpenTofu, provider mirror | no | comment + check on a PR |
+| gate | `make gate` locally · Actions on the estate repo · `gate --plan-json` on a plan made elsewhere | Python; OpenTofu and provider mirror unless given a plan | no | comment + check on a PR |
 
 The LLM improves choices on ambiguous candidates, repairs plan failures and writes readable narrative.
 Offline mode is a complete baseline; offline-vs-local differences (precision, first-attempt plan success,
@@ -241,6 +241,7 @@ Single test: `.venv/bin/pytest tests/unit/test_energy.py -k gpu -q`
 | Intervention templates and their HCL | `docs/INTERVENTIONS.md` |
 | Synthetic estate, traps, ground truth | `docs/SYNTHETIC_ESTATE.md` |
 | PR gate behaviour, thresholds, security | `docs/GATE.md` |
+| Reading a customer's own plan, recipes | `docs/PLAN_JSON.md` |
 | What to build next | `docs/BUILD_PLAN.md`, then `docs/ENTERPRISE_READINESS.md` |
 | Gate threats and their controls | `docs/THREAT_MODEL.md` |
 | Tool setup: Codex, Claude Code, sandbox, cloud, reviews | `docs/DEVELOPING.md` |

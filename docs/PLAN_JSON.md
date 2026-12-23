@@ -1,0 +1,168 @@
+# Plan-JSON mode: use the plan your pipeline already makes
+
+If your pipeline plans pull requests with real state, EmissionGate can read that plan. It then runs no
+OpenTofu or Terraform and no code from the pull request, and it needs no cloud access. Use this mode when
+the [sandbox mode](USING_THE_GATE.md) reports "not evaluated" because your code uses remote modules, data
+sources or other providers.
+
+> [!WARNING]
+> Not for production use before 1.0; see [ENTERPRISE_READINESS.md](ENTERPRISE_READINESS.md). The factors
+> cover 18 AWS instance types today. Everything else is listed as "not quantified" or "not assessed".
+
+## Which plans to give it
+
+| You give | It compares | Use it when |
+|---|---|---|
+| `--plan-json plan.json` | the resources before and after applying this plan | you plan the pull request against real state |
+| `--base-plan a.json --head-plan b.json` | the states the two plans end in | the figure must be the pull request's alone |
+
+One plan against real state measures **what applying it would do**. That includes changes that were merged
+but not applied yet, and undoing changes made by hand. The comment says so.
+
+Make the file with either tool:
+
+```bash
+tofu plan -out=plan.bin && tofu show -json plan.bin > plan.json
+```
+
+- **The file holds secrets in plain text**: passwords, keys and variables, also those marked sensitive.
+  Read it in the job that made it. Do not upload it, commit it or print it.
+- Write it **outside any git checkout**, for example to a temporary directory. With `--ci` the gate
+  refuses one inside a checkout, because a pull request could have committed it.
+- **Plan everything, never with `-target`.** The gate refuses a plan that ended in an error, and a Terraform
+  1.8 or later plan that says it is incomplete. An OpenTofu plan made with `-target` does not say so, and the
+  gate cannot tell: what was left out is missing from the result.
+- With AWS provider 5 or older, a region set by a variable is often not in the plan. New resources are then
+  "not quantified". Provider 6 states the region of every resource.
+- It reads `format_version` 1.x, up to 64 MiB. CI tests it on plans from the OpenTofu version in
+  the [Dockerfile](../Dockerfile), and on one from Terraform 1.9.8.
+
+There are no suggestions in this mode: a suggestion is only made after a plan of it has passed.
+
+## Your plan job must be safe on its own
+
+Planning runs the pull request's code: a provider or an `external` data source can execute anything, with
+the job's credentials. EmissionGate cannot make that job safe, and it trusts the plan it gets. So do not plan
+pull requests from forks, and give the job a role that can read the state and the resources and nothing more.
+
+## GitHub Actions
+
+Copy [`emissiongate-gate.plan-json.yml`](../examples/workflows/emissiongate-gate.plan-json.yml) as
+`emissiongate-gate.yml`, and [`emissiongate-publish.yml`](../examples/workflows/emissiongate-publish.yml),
+to `.github/workflows/` on the default branch. In both, replace the zeros with the same full commit SHA.
+
+If you already have a plan job, add two steps to it: write the plan as JSON, and run the Action.
+
+```yaml
+      - run: tofu show -json plan.bin > "$RUNNER_TEMP/plan.json"
+      - uses: MohdJaved01/emissiongate@0000000000000000000000000000000000000000 # a full commit SHA
+        with:
+          command: evaluate
+          path: . # the checkout: fetch-depth 0, persist-credentials false
+          plan-json: ${{ runner.temp }}/plan.json
+          data-origin: customer
+```
+
+The publish workflow waits for a workflow named `emissiongate-gate` in the file `emissiongate-gate.yml`. For
+a job in another workflow, change both in `emissiongate-publish.yml`. A fork's pull request is
+skipped, so a required check stays pending there and a maintainer has to decide.
+
+## Other platforms
+
+These need the `emissiongate` command where the plan runs. There is no release yet, so install it from a
+pinned commit, or build the image. The commands below post the comment themselves (`--post`) with a GitHub
+token. They set no check run: the command's exit code is the result, and 1 means that an acknowledgement
+is needed or that nothing could be evaluated.
+
+**None of these has been run on its platform yet.** They follow each platform's documentation as of 23
+December 2026. Where it does not say something, neither does the recipe.
+
+### Atlantis
+
+Atlantis documents `$PLANFILE`, `$SHOWFILE`, `$HEAD_COMMIT`, `$PULL_NUM`, `$BASE_REPO_OWNER`, `$BASE_REPO_NAME` and
+`$BASE_BRANCH_NAME` for `run` steps. A step that exits with an error stops the workflow
+([custom workflows](https://www.runatlantis.io/docs/custom-workflows.html)). In the server's `repos.yaml`, not
+in the repository, so a pull request cannot change it:
+
+```yaml
+workflows:
+  carbon:
+    plan:
+      steps:
+        - init
+        - plan
+        - run: /usr/local/bin/emissiongate-atlantis
+```
+
+```bash
+#!/usr/bin/env bash
+# /usr/local/bin/emissiongate-atlantis, on the server. `tofu` or `terraform`, whichever made the plan.
+# GITHUB_TOKEN must hold a token that may comment on the pull request and read its reviews.
+set -euo pipefail
+checkout="$(git rev-parse --show-toplevel)"
+dir="$(mktemp -d)" # outside the checkout, and removed: the plan holds secrets
+trap 'rm -rf "$dir"' EXIT
+tofu show -json "$PLANFILE" > "$dir/plan.json"
+base="$(git ls-remote origin "refs/heads/$BASE_BRANCH_NAME" | cut -f1)" # the clone may not have it
+cd "$dir"
+export EG_RUNS_DIR="${EG_RUNS_DIR:?a directory for results, outside any checkout}" EG_DATA_ORIGIN=customer
+emissiongate gate --ci --plan-json "$dir/plan.json" --estate-dir "$checkout" \
+  --base "$base" --head "$HEAD_COMMIT" \
+  --pr "$PULL_NUM" --repo "$BASE_REPO_OWNER/$BASE_REPO_NAME" --post
+```
+
+When an acknowledgement is needed, the plan step fails. After the label and the review, comment
+`atlantis plan` to run it again. The thresholds are the shipped ones, or those in the file
+`EG_POLICY_PATH` names.
+
+Atlantis runs this once per project, and each run updates the same comment, so the last project's
+result is the one that stays. Use it where a pull request plans one project. One comment for several
+projects is an E3 item.
+
+### Terramate
+
+Terramate has no step after a plan. Run the gate as a second command over the same stacks, as its own
+[preview workflow](https://terramate.io/docs/cli/automation/github-actions/preview-workflow) does. In
+GitHub Actions, with one changed stack:
+
+```bash
+terramate run --changed -- tofu plan -input=false -out=out.otplan
+terramate run --changed -- bash -c 'tofu show -json out.otplan > "$RUNNER_TEMP/plan.json"'
+```
+
+Then run the Action's step as above. With several changed stacks the second command overwrites the file, so
+name it after the stack and run the Action once for each; again, one comment holds one result.
+
+### HCP Terraform and Terraform Enterprise
+
+The plan's JSON is available from the API, `GET /runs/:id/plan/json-output`. The token has to belong to a
+user, or to a team with admin access to the workspace; organisation tokens do not work
+([Plans API](https://developer.hashicorp.com/terraform/cloud-docs/api-docs/plans)). From a CI job that
+knows the run ID:
+
+```bash
+curl -sSf --location --header "Authorization: Bearer $TFC_TOKEN" -o "$RUNNER_TEMP/plan.json" \
+  "https://app.terraform.io/api/v2/runs/$RUN_ID/plan/json-output"
+```
+
+The API answers 204 with no content until the plan is finished. The gate then says that the file is
+not JSON. Use the full plan, not the redacted one. An agent's `terraform-post-plan`
+[hook](https://developer.hashicorp.com/terraform/cloud-docs/agents/hooks) could do the same without a token,
+but the documentation names no path for the plan, so there is no recipe for it here.
+
+### Spacelift and env0
+
+Both can run commands after a plan: `after_plan` in
+[Spacelift](https://docs.spacelift.io/concepts/configuration/runtime-configuration), and `terraformPlan: after`
+or `opentofuPlan: after` in [env0](https://docs.envzero.com/docs/custom-flows). The pages we read name no path
+for the plan file and no variable for the pull request's number, so check both in your
+own account first. The command is the last one of the Atlantis script. Without a pull request number, leave
+out `--pr`, `--repo` and `--post`, and read the result from the log.
+
+## Try it locally
+
+No checkout and no token needed:
+
+```bash
+emissiongate gate --plan-json plan.json
+```

@@ -54,3 +54,12 @@ def test_suppression_removes_intervention_until_expiry() -> None:
     assert "schedule" not in v.allowed
     v_later = p.evaluate(_res({"Environment": "dev", "Owner": "x"}), date(2027, 1, 1))
     assert "schedule" in v_later.allowed
+
+
+@pytest.mark.parametrize(
+    "schedule", [["0 8 1 * *", "0 20 1 * *"], ["0 8 * * *"], "daily", None, [1, 2]]
+)
+def test_an_assumed_schedule_without_known_hours_is_refused(schedule: object) -> None:
+    gate = SETTINGS.policy()["gate"] | {"assumed_schedule": schedule}
+    with pytest.raises(PolicyError, match="assumed_schedule"):
+        _policy(gate=gate)
