@@ -93,6 +93,25 @@ def _templates(tokens: tuple[hclparse.Token, ...]) -> set[str]:
     return out
 
 
+def _reference(tokens: tuple[hclparse.Token, ...]) -> bool:
+    """Whether an expression is one plain reference, `a.b[0].id` or `"${a.b.id}"`."""
+    toks = [t for t in tokens if t.kind != "newline" and t.value != ","]
+    if len(toks) == 1 and toks[0].kind == "template" and len(toks[0].parts) == 1:
+        return _reference(toks[0].parts[0].tokens)
+    return (
+        bool(toks)
+        and toks[0].kind == "ident"
+        and all(
+            t.kind in ("ident", "number", "template") or t.value in (".", "[", "]") for t in toks
+        )
+    )
+
+
+def _texts(tokens: tuple[hclparse.Token, ...]) -> set[str]:
+    parts = [p for t in tokens for p in t.parts]
+    return {p.text for p in parts if p.text} | {x for p in parts for x in _texts(p.tokens)}
+
+
 def _uses(item: hclparse.Item, inside: bool = False) -> set[str]:
     """Launch templates an item uses, "" for one that is named in a way that cannot be told."""
     label = item.labels[0] if item.name == "dynamic" and item.labels else item.name
@@ -101,7 +120,9 @@ def _uses(item: hclparse.Item, inside: bool = False) -> set[str]:
     if item.body is not None:
         for sub in item.body:
             out |= _uses(sub, inside or takes)
-    elif (takes or (inside and item.name in NAMING)) and not out:
+    elif item.name.startswith("launch_template_") or (inside and item.name in NAMING):
+        out |= set() if out and _reference(item.expr) else {""}
+    elif takes and not out:
         out = {""}
     return out
 
@@ -110,6 +131,7 @@ def template_users(files: Mapping[str, str | None], name: str) -> set[str] | Non
     """The root module's items that use the launch template `name` or may do so, for example
     `resource.aws_autoscaling_group.web`. None if a file cannot be read."""
     out: set[str] = set()
+    found: list[hclparse.Item] = []
     for path, text in files.items():
         if posixpath.dirname(path) or not path.endswith((*NATIVE, *JSON)):
             continue
@@ -120,12 +142,23 @@ def template_users(files: Mapping[str, str | None], name: str) -> set[str] | Non
             items = None
         if items is None:
             return None
-        for item in items:
-            used = _uses(item)
-            if item.name == "resource" and item.labels[:1] == (TEMPLATE,):
-                used -= {"", item.labels[-1]}  # its own arguments name no other template
-            if used & {name, ""}:
-                out.add(".".join((item.name, *item.labels)))
+        found += items
+    called = {  # its name in AWS, which a module may be given instead of a reference
+        text
+        for item in found
+        if (item.name, item.labels) == ("resource", (TEMPLATE, name))
+        for sub in item.body or ()
+        if sub.name == "name" and (text := hclparse.literal(sub.expr))
+    }
+    for item in found:
+        used = _uses(item)
+        if item.name == "resource" and item.labels[:1] == (TEMPLATE,):
+            used -= {"", item.labels[-1]}  # its own arguments name no other template
+        if item.name == "module":
+            texts = {x for sub in item.body or () for x in _texts(sub.expr)}
+            used |= {""} if texts & called or any(x.startswith("lt-") for x in texts) else set()
+        if used & {name, ""}:
+            out.add(".".join((item.name, *item.labels)))
     return out
 
 
