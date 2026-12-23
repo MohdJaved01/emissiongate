@@ -86,6 +86,14 @@ Hours come from `aws_autoscaling_schedule` recurrences (24×7 when none). Totals
 the sweep. Assumed figures are always published as central value plus range, never as a bare number.
 After merge, the sweep compares the prediction with observed values (GATE §7).
 
+Cost is shown beside the carbon and decides nothing. When a price is missing, the resource's cost is
+**unknown**: never zero, and never a reason to withhold its carbon figure (ADR-0029). A sum over resources
+with an unknown cost says how many are missing. A missing energy coefficient or grid intensity is
+different: without it there is no carbon figure, and the resource is "not quantified".
+
+Every comment and check states the data origin that the workflow declares with `EG_DATA_ORIGIN`
+(`synthetic` or `customer`), or "not declared". It has no default.
+
 ## 4. Reconciliation
 
 The run compares the bottom-up monthly total with a CCFT-shaped monthly total and reports the variance

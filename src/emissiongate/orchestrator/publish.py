@@ -50,6 +50,7 @@ CHECK_NAME = "EmissionGate / carbon"  # part of the compatibility contract (ADR-
 MAX_EVALUATION_BYTES = 2_000_000
 MAX_PR_FILES = 1000  # GitHub._paged reads at most 10 pages of 100
 TRUSTED_ONLY = (".github/",)  # a PR that touches these could have rewritten the evaluate job
+MAX_FIGURE = 1e15
 KG_FIELDS = (
     "kg_co2e_yr_before",
     "kg_co2e_yr_after",
@@ -142,6 +143,9 @@ def load_evaluation(path: Path) -> tuple[GateEvaluation, str, int]:
     for p in r.projections:
         if any((getattr(p, f) or 0.0) < 0 for f in KG_FIELDS):
             raise InvalidEvaluation("evaluation has a negative emissions figure")
+        # Finite numbers can still add up to infinity, and no real figure is near this.
+        if any(abs(v or 0.0) > MAX_FIGURE for v in (p.kwh_yr_delta, p.usd_synthetic_yr_delta)):
+            raise InvalidEvaluation("evaluation has an out-of-range figure")
     return ev, hashlib.sha256(data).hexdigest(), size
 
 
@@ -410,6 +414,7 @@ class Publisher:
                 "net_kg_co2e_yr": totals.net,
                 "net_kg_co2e_yr_low": totals.low,
                 "net_kg_co2e_yr_high": totals.high,
+                "data_origin": s.data_origin,  # this job's own setting, never the artefact's
             }
         )
         if status == "ack_required":

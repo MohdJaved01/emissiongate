@@ -36,6 +36,7 @@ jobs:
       contents: read              # nothing else: no token reaches the planning process
     env:
       EG_COUNTRY_ISO: USA
+      EG_DATA_ORIGIN: synthetic   # this estate is; use `customer` in a real repository, in both files
     steps:
       - name: Trusted paths, all outside the pull request's checkout
         run: |

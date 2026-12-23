@@ -122,7 +122,8 @@ def gate_comment(
     other = [c for c in result.changes if not c.carbon_relevant and c.change != "unchanged"]
     assumed = any(p.basis == "assumed" and p.quantified for p in result.projections)
     kwh = sum(p.kwh_yr_delta for p in result.projections if p.quantified)
-    usd = sum(p.usd_synthetic_yr_delta for p in result.projections if p.quantified)
+    costs = [p.usd_synthetic_yr_delta for p in result.projections]  # none if not quantified
+    known = [c for c in costs if c is not None]
     net = sum(r["delta"] for r in rows)
     seen = sum(1 for c in result.changes if c.change != "unchanged")
     return render_markdown(
@@ -134,7 +135,9 @@ def gate_comment(
         net=net,
         assumed=assumed,
         kwh=kwh,
-        usd=usd,
+        usd=None if costs and not known else sum(known),  # nothing changed costs nothing
+        cost_rows=len(costs),
+        cost_unknown=len(costs) - len(known),
         rows=rows,
         suggestions=result.suggestions,
         not_quantified=not_quantified,
@@ -188,6 +191,7 @@ def check_output(
         f"#{evidence_event_id}); evaluation run "
         f"{code(result.ledger_run_id)}{projections}."
     )
+    lines.append(f"Data origin: {result.data_origin or 'not declared'}.")
     lines.append("The pull request comment has the breakdown and suggestions.")
     return title, "\n\n".join(lines)
 
