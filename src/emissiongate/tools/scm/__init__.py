@@ -84,7 +84,7 @@ class Scm(Protocol):
 
 def connect(repo: str) -> Scm:
     """The platform this job runs on. The token and the API's address come from the job's own
-    environment: the runner sets `GITHUB_API_URL`. A `.env` file can set neither (`config._load`), so
+    environment: the runner sets `GITHUB_API_URL`. A `.env` file sets neither (`config._load`), so
     no file in a checkout can redirect the token."""
     from emissiongate.tools.scm.github import API, GitHub
 
