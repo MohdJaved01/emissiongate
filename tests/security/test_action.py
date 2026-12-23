@@ -1,0 +1,170 @@
+"""The GitHub Action keeps the token and the pull request's code apart (ADR-0030, THREAT_MODEL B5).
+
+Static checks. CI runs `evaluate` as a customer would, and probes the publish network on a runner.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+from typer.testing import CliRunner
+
+from emissiongate.cli import app
+from emissiongate.contracts import GateResult
+
+ROOT = Path(__file__).resolve().parents[2]
+ACTION = yaml.safe_load((ROOT / "action.yml").read_text(encoding="utf-8"))
+SCRIPT = (ROOT / "scripts" / "action.sh").read_text(encoding="utf-8")
+CODE = "\n".join(ln for ln in SCRIPT.splitlines() if not ln.lstrip().startswith("#"))
+SHA = "a" * 40
+
+
+def _function(name: str) -> str:
+    return re.search(rf"^{name}\(\) \{{.*?^\}}", CODE, re.M | re.S).group(0)  # type: ignore[union-attr]
+
+
+def _run(command: str, tmp: Path, **env: str) -> subprocess.CompletedProcess[str]:
+    """action.sh with a `docker` that records its arguments instead of running anything."""
+    bin_dir = tmp / "bin"
+    bin_dir.mkdir()
+    for tool in ("docker", "sudo"):
+        stub = bin_dir / tool
+        stub.write_text(f'#!/usr/bin/env bash\necho "{tool} $*" >> "$CALLS"\n', newline="\n")
+        stub.chmod(0o755)
+    base = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
+    base |= {
+        "RUNNER_TEMP": tmp.as_posix(),
+        "CALLS": (tmp / "calls").as_posix(),
+        "GITHUB_REPOSITORY": "o/r",
+        "IMAGE": f"ghcr.io/o/r@sha256:{'0' * 64}",
+        "BASE_SHA": SHA,
+        "HEAD_SHA": SHA,
+        "PR_NUMBER": "7",
+        "BASE_BRANCH": "main",
+        "EG_DATA_ORIGIN": "customer",
+        "RESTRICT_EGRESS": "false",
+        "TARGET": (tmp / "estate").as_posix(),
+    }
+    (tmp / "estate" / ".git").mkdir(parents=True)
+    path = f'export PATH="$(cd "{bin_dir.as_posix()}" && pwd):$PATH"; '
+    script = (ROOT / "scripts" / "action.sh").as_posix()
+    return subprocess.run(
+        ["bash", "-c", f'{path} bash "{script}" {command}'],
+        env=base | env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _calls(tmp: Path) -> list[str]:
+    path = tmp / "calls"
+    return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+
+
+def test_evaluate_gets_no_token_and_no_network(tmp_path: Path) -> None:
+    assert _run("evaluate", tmp_path).returncode == 0
+    (gate,) = [c for c in _calls(tmp_path) if " gate --ci " in c]
+    assert "--network none" in gate and "GITHUB_TOKEN" not in gate
+    for flag in ("--read-only", "--cap-drop ALL", "--security-opt no-new-privileges"):
+        assert flag in gate
+    mounts = re.findall(r"-v \S*?(:/\w+(?::ro)?)(?= )", gate)
+    assert mounts == [":/estate:ro", ":/work"] and "--config-from-base" in gate
+
+
+def test_evaluate_refuses_a_token(tmp_path: Path) -> None:
+    proc = _run("evaluate", tmp_path, GITHUB_TOKEN="x")
+    assert proc.returncode == 1 and "must not be given a token" in proc.stderr
+    assert _calls(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("BASE_SHA", "main"),
+        ("HEAD_SHA", ""),
+        ("PR_NUMBER", "7; id"),
+        ("PR_NUMBER", ""),
+        ("EG_DATA_ORIGIN", ""),
+        ("EG_DATA_ORIGIN", "real"),
+        ("IMAGE", "ghcr.io/o/r:latest"),
+    ],
+)
+def test_evaluate_refuses_bad_settings(tmp_path: Path, name: str, value: str) -> None:
+    assert _run("evaluate", tmp_path, **{name: value}).returncode == 1
+    assert not [c for c in _calls(tmp_path) if "docker run" in c]
+
+
+def test_telemetry_is_mounted_read_only(tmp_path: Path) -> None:
+    (tmp_path / "data").mkdir()
+    ok = _run("evaluate", tmp_path, TELEMETRY=(tmp_path / "data").as_posix())
+    assert ok.returncode == 0, ok.stderr
+    assert "/data:ro -e EG_DATA_DIR=/data" in " ".join(_calls(tmp_path))
+
+
+def test_telemetry_inside_the_checkout_is_refused(tmp_path: Path) -> None:
+    proc = _run("evaluate", tmp_path, TELEMETRY=(tmp_path / "estate" / ".git").as_posix())
+    assert proc.returncode == 1 and "outside the pull request" in proc.stderr
+
+
+def test_publish_never_puts_the_token_on_a_command_line(tmp_path: Path) -> None:
+    proc = _run("publish", tmp_path, GITHUB_TOKEN="sentinel-token")
+    calls = _calls(tmp_path)
+    (run,) = [c for c in calls if " gate-publish " in c]
+    assert "-e GITHUB_TOKEN " in run and "gate --ci" not in " ".join(calls)
+    assert "sentinel-token" not in " ".join(calls) + proc.stdout + proc.stderr
+
+
+def test_publish_proves_the_restricted_network_before_it_uses_the_token() -> None:
+    body = _function("publish")
+    assert (
+        body.index("restricted_network")
+        < body.index('probe "$img"')
+        < body.index("GITHUB_TOKEN -e")
+    )
+    assert ACTION["inputs"]["restrict-egress"]["default"] == "true"
+    network = _function("restricted_network")
+    refused = re.findall(r'^\s*rule (\S+) -i "\$BRIDGE" -j REJECT', network, re.M)
+    assert refused == ["DOCKER-USER", "INPUT"]  # the world, and the runner itself
+    assert "--dns 127.0.0.1" in network
+    accepts = re.findall(r"^\s*rule (.*-j ACCEPT)", network, re.M)
+    assert accepts == ['DOCKER-USER -i "$BRIDGE" -d "$ip" -p tcp --dport 443 -j ACCEPT']
+    assert "GITHUB_TOKEN" not in _function("probe") and "trap closed EXIT" in network
+
+
+def test_the_action_passes_inputs_only_through_the_environment() -> None:
+    """An expression inside a `run:` script is code injection waiting for a hostile value."""
+    for step in ACTION["runs"]["steps"]:
+        assert "${{" not in step.get("run", "")
+        if "uses" in step:
+            assert re.fullmatch(r"actions/[\w-]+@[0-9a-f]{40}", step["uses"])
+
+
+def test_outputs_are_only_what_matches(tmp_path: Path) -> None:
+    result = GateResult(
+        pr_number=7,
+        base_sha=SHA,
+        head_sha=SHA,
+        status="ack_required",
+        net_kg_co2e_yr=683.517,
+        net_kg_co2e_yr_low=1,
+        net_kg_co2e_yr_high=2,
+        changes=[],
+        projections=[],
+        suggestions=[],
+        ledger_run_id="x\nstatus=pass",
+    )
+    path = tmp_path / "gate_result.json"
+    path.write_text(result.model_dump_json(), encoding="utf-8")
+    out = CliRunner().invoke(app, ["gate-outputs", "--result", str(path)])
+    assert out.stdout.split() == ["status=ack_required", "net_kg_co2e_yr=683.5", "coverage=0/0"]
+    pattern = re.search(r"grep -xE '([^']+)'", _function("report")).group(1)  # type: ignore[union-attr]
+    for line in out.stdout.split():
+        assert re.fullmatch(pattern, line)
+    for bad in ("status=pass\nx=y", "evidence-path=/", "status=PASS", "net_kg_co2e_yr=nan"):
+        assert not re.fullmatch(pattern, bad)

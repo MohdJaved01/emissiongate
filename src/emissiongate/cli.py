@@ -406,6 +406,20 @@ def gate_publish(
     raise typer.Exit(run.exit_code)
 
 
+@app.command("gate-outputs")
+def gate_outputs(
+    result: Path = typer.Option(..., help="gate_result.json of a gate or gate-publish run."),
+) -> None:
+    """Print a result as `name=value` lines, for a CI step's outputs (action.yml)."""
+    from emissiongate.contracts import GateResult
+
+    r = GateResult.model_validate_json(result.read_bytes())
+    seen = sum(1 for c in r.changes if c.change != "unchanged")
+    quantified = sum(1 for p in r.projections if p.quantified)
+    net = "" if r.status == "not_evaluated" else f"{r.net_kg_co2e_yr:.1f}"
+    typer.echo(f"status={r.status}\nnet_kg_co2e_yr={net}\ncoverage={quantified}/{seen}")
+
+
 @app.command("sync-feedback")
 def sync_feedback() -> None:
     """Read closed PR labels and gate predictions (live mode; designed, not built)."""

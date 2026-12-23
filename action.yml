@@ -1,0 +1,115 @@
+# The EmissionGate GitHub Action (ADR-0030): the pull-request gate in two steps, each in the container
+# image with every restriction on. Use it from two workflows (docs/USING_THE_GATE.md):
+#
+#   evaluate  on pull_request: plans the pull request's code. No token, no network.
+#   publish   on workflow_run: comments and sets the check. Holds the token, never sees that code, and
+#             can reach nothing but GitHub's API.
+#
+# Pin it by full commit SHA. That also pins the engine, its factors, OpenTofu and the provider: until
+# an image is published, the Action builds it from this commit.
+name: EmissionGate
+description: Carbon at merge time. Checks the kgCO2e change of an infrastructure pull request before merge.
+author: Mohd Javed
+branding:
+  icon: activity
+  color: green
+
+inputs:
+  command:
+    description: "`evaluate` (unprivileged) or `publish` (privileged)."
+    required: true
+  data-origin:
+    description: "Whose data the figures describe: `customer` or `synthetic`. The comment states it."
+    required: true
+  path:
+    description: >-
+      evaluate: the pull request's checkout, with full history. publish: a checkout of the default
+      branch, for `.emissiongate/policy.yaml`. Never the pull request's.
+    required: true
+  telemetry:
+    description: "evaluate: optional directory with metrics/ and prices, outside `path`. Read-only."
+    default: ""
+  runner-country:
+    description: ISO 3166-1 alpha-3 country of the runner, for the gate's own footprint.
+    default: USA
+  image:
+    description: "Image to run, by digest (`name@sha256:…`). Empty: build it from this Action's commit."
+    default: ""
+  github-token:
+    description: "publish only: `github.token` with checks and pull-requests write. Refused by evaluate."
+    default: ""
+  restrict-egress:
+    description: >-
+      publish: allow only GitHub's API, with iptables (needs sudo and Docker on Linux). `false` only when
+      the runner's own network already does this.
+    default: "true"
+  base-sha:
+    description: "evaluate: the pull request's base commit."
+    default: ${{ github.event.pull_request.base.sha }}
+  head-sha:
+    description: The commit to evaluate, or that was evaluated.
+    default: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+  pr-number:
+    description: "evaluate: the pull request's number."
+    default: ${{ github.event.pull_request.number }}
+  base-branch:
+    description: "publish: the default branch, which the pull request must target."
+    default: ${{ github.event.repository.default_branch }}
+  run-id:
+    description: "publish: the evaluate run whose artefact to read."
+    default: ${{ github.event.workflow_run.id }}
+
+outputs:
+  status:
+    description: "pass, pass_with_warning, ack_required, accepted, not_evaluated, or refused."
+    value: ${{ steps.run.outputs.status }}
+  net_kg_co2e_yr:
+    description: Net change in kgCO2e per year, or empty when not evaluated.
+    value: ${{ steps.run.outputs.net_kg_co2e_yr }}
+  coverage:
+    description: "Resources quantified out of those changed, such as `2/3`."
+    value: ${{ steps.run.outputs.coverage }}
+  evidence-path:
+    description: Directory with the result and the ledger.
+    value: ${{ steps.run.outputs.evidence-path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Download the evaluation (untrusted data)
+      if: inputs.command == 'publish'
+      continue-on-error: true # a missing artefact fails the check closed in the next step
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        run-id: ${{ inputs.run-id }}
+        github-token: ${{ inputs.github-token }}
+        pattern: emissiongate-gate-*
+        merge-multiple: true
+        path: ${{ runner.temp }}/emissiongate/evaluation
+
+    - name: EmissionGate
+      id: run
+      shell: bash
+      env:
+        COMMAND: ${{ inputs.command }}
+        TARGET: ${{ inputs.path }}
+        TELEMETRY: ${{ inputs.telemetry }}
+        IMAGE: ${{ inputs.image }}
+        RESTRICT_EGRESS: ${{ inputs.restrict-egress }}
+        BASE_SHA: ${{ inputs.base-sha }}
+        HEAD_SHA: ${{ inputs.head-sha }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+        BASE_BRANCH: ${{ inputs.base-branch }}
+        EG_DATA_ORIGIN: ${{ inputs.data-origin }}
+        EG_COUNTRY_ISO: ${{ inputs.runner-country }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: '"$GITHUB_ACTION_PATH/scripts/action.sh" "$COMMAND"'
+
+    - name: Keep the result and the ledger
+      if: always() && steps.run.outputs.evidence-path != ''
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: emissiongate-${{ inputs.command == 'publish' && format('publish-{0}', inputs.run-id) || format('gate-{0}', inputs.pr-number) }}
+        path: ${{ steps.run.outputs.evidence-path }}
+        retention-days: 90
+        if-no-files-found: ignore

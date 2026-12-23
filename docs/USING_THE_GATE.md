@@ -196,6 +196,44 @@ published number.
 
 **Steps**
 
+The [GitHub Action](../action.yml) does all of this in one step per workflow (ADR-0030). Pin it by full
+commit SHA:
+
+```yaml
+# .github/workflows/emissiongate-gate.yml
+on: { pull_request: { paths: ["**/*.tf"] }, pull_request_review: { types: [submitted, dismissed] } }
+permissions: {}
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@<sha>
+        with: { path: estate, fetch-depth: 0, persist-credentials: false }
+      - uses: MohdJaved01/emissiongate@<sha>
+        with: { command: evaluate, path: estate, data-origin: customer }
+
+# .github/workflows/emissiongate-publish.yml
+on: { workflow_run: { workflows: [emissiongate-gate], types: [completed] } }
+permissions: {}
+jobs:
+  publish:
+    if: github.event.workflow_run.path == '.github/workflows/emissiongate-gate.yml'
+    runs-on: ubuntu-latest
+    permissions: { actions: read, checks: write, contents: read, issues: read, pull-requests: write }
+    steps:
+      - uses: actions/checkout@<sha>
+        with: { ref: "${{ github.event.repository.default_branch }}", path: trusted, persist-credentials: false }
+      - uses: MohdJaved01/emissiongate@<sha>
+        with:
+          command: publish
+          path: trusted
+          data-origin: customer
+          github-token: ${{ github.token }}
+```
+
+Without the Action, copy the workflows:
+
 1. Copy both [`emissiongate-gate.yml`](../estate-repo/.github/workflows/emissiongate-gate.yml) and
    [`emissiongate-publish.yml`](../estate-repo/.github/workflows/emissiongate-publish.yml) from
    `estate-repo/.github/workflows/` into the repository's `.github/workflows/` on the default branch

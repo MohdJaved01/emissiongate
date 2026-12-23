@@ -264,6 +264,9 @@ passes `zizmor` and `actionlint` with no high findings; the review has no open P
   - Inputs: `mode` (`plan-json` | `sandbox-plan`), plan paths, `policy-source`, `telemetry-source`,
     `report` (`comment`, `check-run` or both).
   - Outputs: `status`, `net_kg_co2e_yr`, `coverage`, `evidence-path`.
+  *(23 Dec, ADR-0030, proposed: `action.yml` with `evaluate` and `publish`, the outputs, the job summary, and
+  publish limited to GitHub's API. Until an image is published it builds one from its own commit. Still
+  open: `plan-json` mode, `report`, release tags and the Marketplace listing.)*
 - [ ] **Check run.** A named check, `EmissionGate / carbon`, with a summary and annotations on changed
   lines, so branch protection can require it. Keep exit codes for other CIs.
 - [ ] **Plan-JSON mode.**

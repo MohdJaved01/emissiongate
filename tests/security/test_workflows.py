@@ -35,6 +35,8 @@ def _steps(wf: dict) -> list[dict]:
 @pytest.mark.parametrize("path", ALL, ids=lambda p: p.name)
 def test_every_action_is_pinned_by_full_sha(path: Path) -> None:
     for step in _steps(_load(path)):
+        if step.get("uses") == "./" and path.name == "ci.yml":
+            continue  # CI tests this repository's own Action, at the commit it checked out
         if "uses" in step:
             assert PINNED.match(step["uses"]), f"{path.name}: {step['uses']} is not pinned by SHA"
 
@@ -158,7 +160,10 @@ def test_zizmor_suppressions_are_the_reviewed_ones() -> None:
         for path in ALL
         for rule in re.findall(r"zizmor: ignore\[([a-z-]+)\]", path.read_text(encoding="utf-8"))
     }
-    assert found == {("emissiongate-publish.yml", "dangerous-triggers")}, found
+    assert found == {
+        ("emissiongate-publish.yml", "dangerous-triggers"),
+        ("ci.yml", "self-repository"),
+    }, found
 
 
 def test_both_steps_declare_the_same_data_origin() -> None:
