@@ -159,17 +159,19 @@ def test_nothing_in_the_repository_is_run(repo: Path) -> None:
     assert out.returncode == 0 and "No infrastructure code changed" in out.stdout, out.stderr
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="only Windows looks there")
 def test_programs_are_not_looked_up_in_the_current_directory(repo: Path, monkeypatch) -> None:
     commit(repo, **{"a.tf": ""})
-    shutil.copy(Path(os.environ["SYSTEMROOT"]) / "System32" / "hostname.exe", repo / "git.exe")
     monkeypatch.chdir(repo)
-    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
-    with pytest.raises(
-        GitError
-    ):  # the control: hostname.exe is run, and knows none of git's options
-        gitrefs.rev_parse(repo, "HEAD")
+    monkeypatch.delenv("NODEFAULTCURRENTDIRECTORYINEXEPATH", raising=False)
+    if sys.platform == "win32":  # hostname.exe knows none of git's options
+        shutil.copy(Path(os.environ["SYSTEMROOT"]) / "System32" / "hostname.exe", "git.exe")
+        with pytest.raises(GitError):  # the control: it is run
+            gitrefs.rev_parse(repo, "HEAD")
+    else:
+        Path("git").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        Path("git").chmod(0o755)
     assert run(repo)[0] == 0
+    assert os.environ["NODEFAULTCURRENTDIRECTORYINEXEPATH"] == "1"
 
 
 def _raise(error: Exception):
