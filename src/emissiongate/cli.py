@@ -27,6 +27,14 @@ app = typer.Typer(
     add_completion=False,
 )
 
+
+@app.callback()
+def _start() -> None:
+    # Windows looks for a program in the current directory before PATH, and that may be someone
+    # else's branch with a git.exe in it (THREAT_MODEL B2.8).
+    os.environ["NODEFAULTCURRENTDIRECTORYINEXEPATH"] = "1"  # case does not matter there
+
+
 config_app = typer.Typer(help="A repository's or an organisation's configuration.")
 app.add_typer(config_app, name="config", no_args_is_help=True)
 
@@ -443,8 +451,13 @@ def gate(
 
 
 def _gate_local(start: Path, base: str, head: str, strict: bool) -> None:
-    """`gate --local`. Trusted inputs only, as in CI: the commit may be someone else's work."""
+    """`gate --local`. Trusted inputs only, as in CI: the commit may be someone else's work. Exit
+    code 1 is for `--strict` alone, so whatever stops the run is 2."""
+    import sqlite3
+    import subprocess
+
     from emissiongate.config import UntrustedInput
+    from emissiongate.core.ledger import LedgerWriteError
     from emissiongate.core.policy import PolicyError
     from emissiongate.orchestrator import local
     from emissiongate.orchestrator.gate import Gate
@@ -454,8 +467,8 @@ def _gate_local(start: Path, base: str, head: str, strict: bool) -> None:
 
     try:
         found = local.find(start, base, head)
-    except GitError as exc:
-        console.print(f"nothing to compare: {exc}", markup=False)
+    except (GitError, OSError, subprocess.TimeoutExpired) as exc:
+        console.print(f"cannot compare: {exc}", markup=False)
         raise typer.Exit(2) from exc
     if found.uncommitted:
         console.print(
@@ -468,20 +481,31 @@ def _gate_local(start: Path, base: str, head: str, strict: bool) -> None:
         console.print(f"No infrastructure code changed since {since}.", markup=False)
         return
     home = local.folder()
-    home.mkdir(parents=True, exist_ok=True)
-    settings = load_settings(home, ci=True)
     try:
+        home.mkdir(parents=True, exist_ok=True)
+        settings = load_settings(home, ci=True)
         tf.check_ready(tf.TofuConfig(bin=settings.tofu_bin, plugin_dir=settings.tofu_plugin_dir))
         gate_run = Gate(
             settings, found.repo, found.base, found.head, config_from_base=True, local=found
         )
-        result = gate_run.run()
+        with local.alone(home, lambda: console.print("Waiting for another local run to end.")):
+            result = gate_run.run()
     except (tf.TofuNotFound, tf.ProviderMirrorMissing) as exc:
         console.print(f"cannot plan here: {exc}", markup=False)
         console.print("See docs/LOCAL.md for the setup, or use the hook that runs in Docker.")
         raise typer.Exit(2) from exc
     except (UntrustedInput, PolicyError) as exc:
         console.print(f"refused (configuration): {exc}", markup=False)
+        raise typer.Exit(2) from exc
+    except (
+        GitError,
+        tf.TofuError,
+        LedgerWriteError,
+        OSError,
+        sqlite3.Error,
+        subprocess.TimeoutExpired,
+    ) as exc:
+        console.print(f"the check could not run: {exc}", markup=False)
         raise typer.Exit(2) from exc
     r = result.result
     if result.comment is None:

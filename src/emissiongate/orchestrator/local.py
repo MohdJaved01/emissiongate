@@ -7,7 +7,10 @@ Everything the run reads or writes is outside the repository, in one folder per 
 from __future__ import annotations
 
 import os
+import sqlite3
 import sys
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,6 +36,20 @@ def folder() -> Path:
     else:
         parent = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
     return Path(parent) / "emissiongate"
+
+
+@contextmanager
+def alone(home: Path, waiting: Callable[[], None], seconds: float = 900) -> Iterator[None]:
+    """One local run at a time: they share OpenTofu's data directory, which says where the modules
+    of the last `init` are. SQLite's lock ends with the process, however it ends."""
+    with closing(sqlite3.connect(home / "lock.sqlite", timeout=0, isolation_level=None)) as lock:
+        try:
+            lock.execute("BEGIN EXCLUSIVE")
+        except sqlite3.OperationalError:
+            waiting()
+            lock.execute(f"PRAGMA busy_timeout = {int(seconds * 1000)}")
+            lock.execute("BEGIN EXCLUSIVE")
+        yield
 
 
 def find(start: Path, base: str = "", head: str = "") -> Local:

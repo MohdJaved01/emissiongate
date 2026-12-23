@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
 import subprocess
+import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -12,7 +16,7 @@ from typer.testing import CliRunner
 
 from emissiongate.cli import app
 from emissiongate.orchestrator import local
-from emissiongate.tools import tf
+from emissiongate.tools import gitrefs, tf
 from emissiongate.tools.gitrefs import GitError
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -144,6 +148,77 @@ def test_a_path_inside_the_repository_is_refused(screened: Path, monkeypatch) ->
     assert code == 2 and "data_dir" in out
 
 
+def test_nothing_in_the_repository_is_run(repo: Path) -> None:
+    """As the hook starts it, in the root of a repository with modules of its own (B2.8)."""
+    planted = "raise SystemExit('planted code ran')\n"
+    (repo / "emissiongate").mkdir()
+    commit(repo, **{"a.tf": "", "typer.py": planted, "emissiongate/__main__.py": planted})
+    hook = yaml.safe_load((ROOT / ".pre-commit-hooks.yaml").read_text(encoding="utf-8"))[1]
+    cmd = [sys.executable, *hook["entry"].split()[1:]]
+    out = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, timeout=60, check=False)
+    assert out.returncode == 0 and "No infrastructure code changed" in out.stdout, out.stderr
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows looks there")
+def test_programs_are_not_looked_up_in_the_current_directory(repo: Path, monkeypatch) -> None:
+    commit(repo, **{"a.tf": ""})
+    shutil.copy(Path(os.environ["SYSTEMROOT"]) / "System32" / "hostname.exe", repo / "git.exe")
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+    with pytest.raises(
+        GitError
+    ):  # the control: hostname.exe is run, and knows none of git's options
+        gitrefs.rev_parse(repo, "HEAD")
+    assert run(repo)[0] == 0
+
+
+def _raise(error: Exception):
+    def fail(*args, **kwargs):
+        raise error
+
+    return fail
+
+
+@pytest.mark.parametrize(
+    "error", [FileNotFoundError("git"), subprocess.TimeoutExpired("git", 60), GitError("no blob")]
+)
+@pytest.mark.parametrize("where", ["uncommitted", "export_tree"])
+def test_whatever_stops_the_run_is_exit_2(
+    screened: Path, monkeypatch, where: str, error: Exception
+) -> None:
+    monkeypatch.setattr(tf, "check_ready", lambda cfg: "tofu")
+    monkeypatch.setattr(gitrefs, where, _raise(error))
+    code, out = run(screened)
+    assert code == 2 and ("could not run" in out or "cannot compare" in out)
+
+
+def test_git_leaves_the_index_alone(screened: Path) -> None:
+    index = screened / ".git" / "index"
+    os.utime(screened / "a.tf", (1, 1))  # so that `git status` has something to refresh
+    before = index.read_bytes()
+    assert local.find(screened).uncommitted == ()
+    assert index.read_bytes() == before
+
+
+def test_two_runs_wait_for_each_other(tmp_path: Path) -> None:
+    order: list[str] = []
+    waits, inside = threading.Event(), threading.Event()
+
+    def first() -> None:
+        with local.alone(tmp_path, lambda: None):
+            inside.set()
+            waits.wait(20)
+            order.append("first")
+
+    thread = threading.Thread(target=first)
+    thread.start()
+    assert inside.wait(20)
+    with local.alone(tmp_path, waits.set, seconds=20):
+        order.append("second")
+    thread.join()
+    assert order == ["first", "second"]
+
+
 @pytest.mark.parametrize("extra", ["--ci", "--post", "--plan-json=x"])
 def test_other_modes_cannot_be_mixed_in(repo: Path, extra: str) -> None:
     assert run(repo, extra)[0] == 2
@@ -152,9 +227,11 @@ def test_other_modes_cannot_be_mixed_in(repo: Path, extra: str) -> None:
 
 def test_the_hooks_run_before_a_push_and_show_the_result() -> None:
     hooks = yaml.safe_load((ROOT / ".pre-commit-hooks.yaml").read_text(encoding="utf-8"))
-    assert [h["language"] for h in hooks] == ["docker", "python"]
+    assert [(h["language"], h["entry"]) for h in hooks] == [
+        ("docker", "emissiongate gate --local"),
+        ("python", "python -I -m emissiongate gate --local"),
+    ]
     for hook in hooks:
-        assert hook["entry"].endswith("emissiongate gate --local")
         assert hook["pass_filenames"] is False
         assert hook["stages"] == ["pre-push"] and hook["verbose"] is True
         for name in ("a.tf", "m/a.tf.json", "a.tofu", "a.tofu.json", "x.tfvars", "x.tfvars.json"):

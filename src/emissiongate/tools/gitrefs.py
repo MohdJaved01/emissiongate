@@ -50,7 +50,8 @@ def _git(repo: Path, *args: str, stdin: bytes | None = None) -> bytes:
         capture_output=True,
         timeout=60,
         check=False,
-        env=os.environ | {"GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"},
+        env=os.environ
+        | {"GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"},
     )
     if proc.returncode != 0:
         raise GitError(proc.stderr.decode("utf-8", errors="replace").strip()[:500])
