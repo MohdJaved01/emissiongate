@@ -1,0 +1,11 @@
+# Only what the image is built from, so nothing else (.env, runs, .git) can reach a layer.
+*
+!src/
+!requirements/
+!pyproject.toml
+!README.md
+!LICENSE
+!NOTICE
+!THIRD_PARTY.md
+**/__pycache__
+**/*.egg-info

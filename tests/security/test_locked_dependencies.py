@@ -18,6 +18,7 @@ LOCKS = ("runtime", "dev", "build")
 INSTALLERS = [
     ROOT / "Makefile",
     ROOT / "README.md",
+    ROOT / "Dockerfile",
     *sorted((ROOT / "scripts").glob("*.sh")),
     *sorted((ROOT / ".github" / "workflows").glob("*.y*ml")),
     *sorted((ROOT / "estate-repo" / ".github" / "workflows").glob("*.y*ml")),
@@ -28,14 +29,14 @@ ALLOWED = {
     "from the lock": VENV + r"--require-hashes --only-binary :all:"
     r"( -r (engine/)?requirements/(runtime|dev|build)\.txt)+",
     "our own code": VENV + r"--no-deps --no-build-isolation -e (\.|engine)",
-    "our own wheel": r'--no-deps "\$RUNNER_TEMP"/dist/\*\.whl',
+    "our own wheel": r'--no-deps ("\$RUNNER_TEMP"|)/dist/\*\.whl',
     "zizmor, from its own lock": r"--require-hashes --only-binary :all: --no-deps "
     r"-r \.github/workflow-lint-requirements\.txt",
 }
 ALLOWED_COMMANDS = re.compile(
     "|".join(f"install {shape}" for shape in ALLOWED.values())
-    + r'|wheel --no-deps --no-build-isolation -w "\$RUNNER_TEMP/dist" \.'
-    + r"|check|venv --python [\d.]+ \.venv"
+    + r'|wheel --no-deps --no-build-isolation -w ("\$RUNNER_TEMP/dist"|/dist) \.'
+    + r"|check|uninstall -y -q pip|venv --python [\d.]+ \.venv"
 )
 TOOL = re.compile(r"""(?:^|[\s/"'$(])(?:pip3?|pipx|uvx?)["']?\s+(\S.*)$""")
 
@@ -158,6 +159,7 @@ def test_the_installers_are_found() -> None:
     assert from_lock == {
         "Makefile",
         "README.md",
+        "Dockerfile",
         "codex-cloud-install.sh",
         "ci.yml",
         "emissiongate-gate.yml",

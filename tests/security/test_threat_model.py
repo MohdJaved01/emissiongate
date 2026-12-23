@@ -60,6 +60,7 @@ def test_the_tables_were_read() -> None:
     expected = {"B1": 7, "B2": 3, "B3": 6, "B4": 3, "B5": 11}
     built = {f"{b}.{n}" for b, last in expected.items() for n in range(1, last + 1)} | {
         "B2.5",
+        "B2.6",
         "B4.5",
     }
     assert set(BUILT) == built

@@ -78,6 +78,7 @@ proves nothing listed here. CI runs them all inside the sandbox, and a skipped t
 | B2.3 | PR plants telemetry, prices, a provider mirror or a tofu data directory inside its tree | T, E | CI mode refuses any configured path inside the untrusted checkout | built | `test_trusted_config.py::test_every_trusted_path_is_refused_inside_the_tree`<br>`test_trusted_config.py::test_a_tofu_binary_inside_the_tree_is_refused`<br>`test_trusted_config.py::test_every_path_setting_is_a_trusted_path`<br>`test_trusted_config.py::test_ci_refusal_is_ledgered` |
 | B2.4 | PR edits the workflow file itself (with `pull_request`, the workflow comes from the PR) | T | Branch ruleset with a required workflow from a protected location, or the org-level required workflow; documented in the reference setup | later (E2 recipe, E7 rulesets) | — |
 | B2.5 | A newly published, malicious or broken release of a Python dependency is installed into the evaluate job, the publish job that holds the token, or CI, and its code runs | E, T | Every install uses the lock in `requirements/`: exact versions, `--require-hashes`, wheels only (no `setup.py` runs), the build backend included and builds not isolated, so nothing else is downloaded. A new version arrives only through a reviewed change to the lock. Not covered: `pip` itself, which comes with the runner's Python, and OpenTofu and the apt packages (residual risks) | built | `test_locked_dependencies.py::test_every_install_uses_the_lock`<br>`test_locked_dependencies.py::test_other_ways_to_install_are_refused`<br>`test_locked_dependencies.py::test_every_locked_file_has_a_hash`<br>`test_locked_dependencies.py::test_the_lock_satisfies_pyproject` |
+| B2.6 | The container image is built from a replaced base image, OpenTofu binary or provider, or carries files from the build machine (`.env`, runs) | T, I | Base image pinned by digest; OpenTofu and the provider by SHA-256 per architecture; Python packages from the lock; the build context is an allowlist. The image has no `pip` and runs as a non-root user (ADR-0028) | built | `test_image.py::test_the_base_image_is_pinned_by_digest`<br>`test_image.py::test_every_download_is_checked_by_sha256`<br>`test_image.py::test_the_build_context_is_an_allowlist`<br>`test_image.py::test_the_image_runs_as_a_non_root_user_without_pip` |
 
 ### B3 — engine → OpenTofu (sandbox mode)
 
@@ -140,7 +141,8 @@ proves nothing listed here. CI runs them all inside the sandbox, and a skipped t
   they push (B5.12). Until the check has a source of its own, or `.github/**` is protected by a
   ruleset, the gate informs people who can write; it does not constrain them.
 - **OpenTofu and apt packages are not pinned yet.** The evaluate job installs the newest OpenTofu
-  release, `bubblewrap` and `acl`. The E2 image pins OpenTofu by checksum.
+  release, `bubblewrap` and `acl`. The E2 image pins OpenTofu by checksum;
+  the workflows still have to move to it.
 - **The publish job's egress is not restricted.** It holds the token and runs no PR code
   (ADR-0025). Decided 23 Dec 2026: wait for the E2 container rather than add a third-party
   egress-filtering action, which would run as root in that job.
