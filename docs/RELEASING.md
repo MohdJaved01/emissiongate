@@ -32,8 +32,8 @@ tag cannot be changed. If only a draft was left behind, delete the draft.
 
 These need the owner, in a browser or with their own login:
 
-- **Make the package public** after the first run of `image`: the package's page → *Package settings* →
-  *Change visibility*. A new package is private, and the `release` workflow then stops at its second check.
+- **The package must be public.** It was after the first run of `image`, on 23 Dec 2026. If it ever is not, the
+  `release` workflow stops at its second check: the package's page → *Package settings* → *Change visibility*.
 - **Immutable releases:** *Settings → General → Releases*. A release's tag and files can then not be changed,
   and GitHub signs a statement about them.
 - **PyPI (optional).** On pypi.org, add a trusted publisher for the project `emissiongate`: this repository,
