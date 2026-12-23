@@ -351,8 +351,8 @@ def test_the_template_is_found_by_id_not_by_the_configuration() -> None:
     assert sides["after"][WEB].instance_type == "m5.2xlarge"
 
 
-def _keyed(reference: dict, *types: tuple[str, str]) -> object:
-    """A new group `web["web"]` that takes one of several templates by `reference`."""
+def _keyed(reference: dict, *types: tuple[str, str], groups: tuple[str, ...] = ("web",)) -> object:
+    """A new group `web["web"]`, one of `groups`, that takes one of several templates."""
     new = {"name": "web", "arn": None}
     v = d.asg(10, launch_template=[{"version": "$Latest"}], **new)
     templates = [
@@ -360,10 +360,10 @@ def _keyed(reference: dict, *types: tuple[str, str]) -> object:
         for k, t in types
     ]
     cfg = d.config(WEB, {"launch_template": [{"id": reference}]})
-    sides, _ = one(
-        d.plan([d.change(f'{WEB}["web"]', "create", None, v), *templates], configs=[cfg])
-    )
-    return sides["after"][WEB]
+    made = [d.change(f'{WEB}["{k}"]', "create", None, v) for k in groups]
+    sides, _ = one(d.plan([*made, *templates], configs=[cfg]))
+    after = sides["after"]
+    return after.get(WEB) or after[f'{WEB}["web"]']
 
 
 TWO = (("web", "m5.large"), ("large", "m5.2xlarge"))
@@ -374,7 +374,8 @@ def test_a_template_chosen_by_key() -> None:
     assert (
         _keyed(d.refs(f'{t}["large"].id', f'{t}["large"]', t), *TWO).instance_type == "m5.2xlarge"
     )
-    assert _keyed(d.refs(t, "each.key"), *TWO).instance_type == "m5.large"
+    both = _keyed(d.refs(t, "each.key"), *TWO, groups=("web", "large"))
+    assert both.instance_type == "m5.large"
     same = (("web", "m5.large"), ("large", "m5.large"))
     assert _keyed(d.refs(t, "each.value.size", "each.value"), *same).instance_type == "m5.large"
 
@@ -384,7 +385,15 @@ def test_a_template_chosen_by_key() -> None:
 )
 def test_a_template_chosen_by_something_else_is_missing(index: tuple) -> None:
     """The group's own key happens to be a template's key too. It is not the one it uses."""
-    assert _keyed(d.refs("aws_launch_template.t", *index), *TWO).missing == ("instance_type",)
+    unit = _keyed(d.refs("aws_launch_template.t", *index), *TWO, groups=("web", "large"))
+    assert unit.missing == ("instance_type",)
+
+
+def test_a_template_chosen_by_text_made_from_the_key_is_missing() -> None:
+    """`t["${each.key}-gpu"]` has the same references as `t[each.key]`. The keys tell them apart."""
+    types = (("web", "m5.large"), ("web-gpu", "m5.24xlarge"))
+    unit = _keyed(d.refs("aws_launch_template.t", "each.key"), *types)
+    assert unit.missing == ("instance_type",)
 
 
 def test_only_the_template_a_group_uses_is_left_out_of_the_list() -> None:
@@ -591,6 +600,25 @@ def test_a_known_standby_does_not_hide_a_change_but_an_unknown_one_may() -> None
     _, changes = one(d.plan([d.change("aws_db_instance.a", "update", v, v | {"port": 2})]))
     assert [(c.change, c.carbon_relevant) for c in changes] == [("changed", False)]
     _, changes = one(d.plan([d.change("aws_db_instance.a", "update", v, v | {"multi_az": None})]))
+    assert [(c.change, c.carbon_relevant) for c in changes] == [("changed", True)]
+
+
+def test_a_schedule_whose_group_is_not_known_may_be_for_any_group() -> None:
+    """`module.asg.id` or `local.name`: the group's own name is known, the schedule's is not."""
+    doc = _schedules(ON, OFF, name=None)
+    for r in doc["configuration"]["root_module"]["resources"]:
+        if r["type"] == "aws_autoscaling_schedule":
+            r["expressions"]["autoscaling_group_name"] = d.refs("module.asg.id", "module.asg")
+    sides, _ = one(doc)
+    assert sides["after"][WEB].missing == ("schedule",)
+
+
+def test_a_new_tag_on_a_group_with_a_gap_is_no_reason_to_fail() -> None:
+    v = d.asg(2, mixed_instances_policy=[{"x": 1}])
+    tagged = v | {"tag": [{"key": "Owner", "value": "web", "propagate_at_launch": True}]}
+    _, changes = one(d.plan([d.change(WEB, "update", v, tagged)]))
+    assert [(c.change, c.carbon_relevant) for c in changes] == [("changed", False)]
+    _, changes = one(d.plan([d.change(WEB, "update", v, tagged | {"max_size": 9})]))
     assert [(c.change, c.carbon_relevant) for c in changes] == [("changed", True)]
 
 

@@ -245,6 +245,15 @@ def _rows(base: PlanView, head: PlanView) -> tuple[dict[str, Unit], dict[str, Un
     return out
 
 
+def _untagged(raw: Any) -> Any:
+    """`Unit.raw` without the resource's tags, which never change a figure."""
+    if isinstance(raw, tuple):
+        return tuple(_untagged(r) for r in raw)
+    if isinstance(raw, dict):
+        return {k: v for k, v in raw.items() if k not in ("tag", "tags", "tags_all")}
+    return raw
+
+
 def compare(base: PlanView, head: PlanView) -> Comparison:
     before, after = _rows(base, head)
     changes: list[ResourceChange] = []
@@ -264,7 +273,9 @@ def compare(base: PlanView, head: PlanView) -> Comparison:
             )
         else:
             # Something not known on both sides may still have changed: list it, never drop it.
-            unread = bool({*b.missing, *h.missing} - {STANDBY}) and b.raw != h.raw
+            unread = bool({*b.missing, *h.missing} - {STANDBY}) and (
+                _untagged(b.raw) != _untagged(h.raw)
+            )
             relevant = b.attrs() != h.attrs() or b.missing != h.missing or unread
             changes.append(
                 ResourceChange(

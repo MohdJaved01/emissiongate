@@ -400,8 +400,8 @@ def _referenced(i: Instance, expression: Any, tf_type: str, side: Side) -> list[
     """The instances of `tf_type` that `expression`, written in the module of `i`, can mean.
 
     One of several is picked by a literal key, or by `i`'s own key if the expression says `each.key`
-    and nothing else. Any other index could be any of them, `count.index` too: a plan does not show
-    arithmetic.
+    and nothing else, and both resources have the same keys. Any other index could be any of them:
+    a plan shows neither arithmetic on `count.index` nor text built from `each.key`.
     """
     pattern = re.compile(re.escape(tf_type) + r'\.([^.\[\]"]+)(?:\[([0-9]+|"[^"\\]*")\])?(?:\.|\Z)')
     names = _references(expression)
@@ -413,7 +413,8 @@ def _referenced(i: Instance, expression: Any, tf_type: str, side: Side) -> list[
     group = [t for t in side.of(tf_type) if (t.module, t.name) == (i.module, name)]
     if len(group) == 1:
         return group
-    if not keys and {n for n in names if not pattern.match(n)} == {"each.key"}:
+    alike = {t.key for t in group} == {s.key for s in side.of(i.type) if s.group == i.group}
+    if not keys and alike and {n for n in names if not pattern.match(n)} == {"each.key"}:
         keys = {i.key}
     exact = [t for t in group if t.key in keys]
     return exact if len(exact) == 1 else group
@@ -488,8 +489,8 @@ def schedules(side: Side) -> tuple[dict[str, list[Instance]], set[str]]:
         if not found and side.config:
             written = side.config.expression(s, "autoscaling_group_name")
             found = _referenced(s, written, "aws_autoscaling_group", side)
-        if not found:  # it can only be for a group whose own name is not known either
-            found = [g for g in groups if not isinstance(g.values.get("name"), str)]
+        if not found:  # any group, or with a name, one whose own name is not known
+            found = [g for g in groups if not (named and isinstance(g.values.get("name"), str))]
             unclear.update(g.address for g in found)
         elif len(found) == 1:
             known.setdefault(found[0].address, []).append(s)
