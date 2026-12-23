@@ -733,6 +733,26 @@ def test_a_template_that_two_groups_share_is_not_edited() -> None:
     alone, both = fleet("web", WEB), fleet("web", WEB, f"{WEB}_dr")
     other = fleet("shared", WEB)
     assert all(u.instance_type for units in (alone, both, other) for u in units.values())
-    assert _own_template(alone[WEB], alone)
-    assert not _own_template(both[WEB], both)
-    assert not _own_template(other[WEB], other)
+    template = 'resource "aws_launch_template" "web" {}\n'
+    group = (
+        'resource "aws_autoscaling_group" "web" {\n'
+        "  launch_template {\n    id = aws_launch_template.web.id\n"
+        "    version = aws_launch_template.web.latest_version\n  }\n}\n"
+    )
+    code = {"main.tf": template + group, "modules/m/main.tf": "x = aws_launch_template.web.id\n"}
+    assert _own_template(alone[WEB], alone, code)
+    assert not _own_template(both[WEB], both, code)
+    assert not _own_template(other[WEB], other, code)
+    # uses that the plan does not resolve
+    mixed = group.replace('"web" {', '"web_dr" {')
+    for extra in (
+        {"dr.tf": mixed},
+        {"dr.tf": 'module "dr" {\n  template = aws_launch_template.web.id\n}\n'},
+        {"dr.tf": 'locals {\n  t = "${aws_launch_template.web.id}"\n}\n'},
+        {"dr.tf.json": '{"locals": {"t": "${aws_launch_template.web.id}"}}'},
+        {"dr.tf": "x = aws_launch_template.web.id\ny = (\n"},
+        {"dr.tf": None},
+    ):
+        assert not _own_template(alone[WEB], alone, code | extra), extra
+    others = {"b.tf": group.replace("web", "web_b"), "c.tf": "# my.aws_launch_template.web\n"}
+    assert _own_template(alone[WEB], alone, code | others)
