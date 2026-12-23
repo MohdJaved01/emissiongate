@@ -251,14 +251,15 @@ passes `zizmor` and `actionlint` with no high findings; the review has no open P
 - [x] **Locked dependencies.** Use `uv lock`, or pip-tools with hashes. CI and the image install from the
   lock. Test on Python 3.12 and 3.13. *(23 Dec, ADR-0027: `requirements/`, compiled by uv and installed by
   pip with hashes, in CI on both versions and in the reference workflows. The image will use it too.)*
-- [ ] **Container image.**
+- [x] **Container image.**
   - Multi-stage build; OpenTofu pinned and checksum-verified.
   - Provider mirror baked in, with lock hashes for amd64 and arm64.
   - Runs as non-root and works with a read-only root filesystem; minimal base image (check its licence).
   - SBOM and provenance attached; signed with cosign.
   *(23 Dec, ADR-0028: the image builds from pinned inputs and CI tests it on both
-  architectures with no network, a read-only root and no privileges. Pushing, SBOM, provenance and
-  signing come with the release pipeline, and so do source offers for the MPL-2.0 and GPL-2.0 parts.)*
+  architectures with no network, a read-only root and no privileges. ADR-0035: published at
+  `ghcr.io/mohdjaved01/emissiongate` with SBOM, provenance, a cosign signature and the source code of its
+  copyleft parts; the digest is in `image.lock`.)*
 - [ ] **GitHub Action.** `action.yml` runs the image by digest, writes a job summary, has its own release
   tags and a Marketplace listing.
   - Inputs: `mode` (`plan-json` | `sandbox-plan`), plan paths, `policy-source`, `telemetry-source`,
