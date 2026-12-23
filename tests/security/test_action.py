@@ -41,7 +41,10 @@ def _run(command: str, tmp: Path, **env: str) -> subprocess.CompletedProcess[str
     for tool, body in {
         "getent": 'echo "getent $*" >> "$CALLS"\n'
         'n=$(cat "$COUNT" 2>/dev/null || echo 0); echo $((n + 1)) > "$COUNT"\n'
+        '[ -z "${PROXY:-}" ] || { echo "127.0.0.2 STREAM"; exit 0; }\n'
         '[ "$n" = 0 ] && echo "192.0.2.1 STREAM" || echo "192.0.2.2 STREAM"',
+        "resolvectl": 'echo "resolvectl $*" >> "$CALLS"\n'
+        'echo "api.github.com: 192.0.2.2    -- link: eth0"',
         "timeout": '[[ "$*" == *"/192.0.2.2/443"* || "$*" == *"/127.0.0.1/"* ]]',
         "sleep": ":",
     }.items():
@@ -256,6 +259,15 @@ def test_publish_reaches_only_the_github_the_runner_is_on(tmp_path: Path, url, h
     (probe,) = [c for c in _calls(tmp_path) if "--entrypoint python" in c and "PORT=" in c]
     assert {c for c in _calls(tmp_path) if c.startswith("getent")} == {f"getent ahostsv4 {host}"}
     assert f"--add-host {host}:192.0.2.2" in probe and f"-e API_HOST={host}" in probe
+
+
+def test_publish_does_not_go_through_a_proxy_on_the_runner(tmp_path: Path) -> None:
+    """Some hosted runs resolve the API to 127.0.0.2, which no container reaches."""
+    _run("publish", tmp_path, GITHUB_TOKEN="x", RESTRICT_EGRESS="true", PROXY="1")
+    calls = _calls(tmp_path)
+    (probe,) = [c for c in calls if "--entrypoint python" in c and "PORT=" in c]
+    assert "--add-host api.github.com:192.0.2.2" in probe and "127.0.0.2" not in " ".join(calls)
+    assert "resolvectl query -4 --legend=no api.github.com" in calls
 
 
 @pytest.mark.parametrize(

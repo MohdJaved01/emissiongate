@@ -140,13 +140,24 @@ closed() {
   docker network rm "$NET" > /dev/null 2>&1 || true
 }
 reaches() { timeout 5 bash -c "exec 3<> /dev/tcp/$1/${2:-443}" 2> /dev/null; }  # address, port
+lookup() {  # the API's IPv4 addresses
+  # Some GitHub-hosted runs send the API through a proxy on the runner itself (127.0.0.2, seen Dec 2026).
+  # A container cannot reach that address, and through a proxy "GitHub's API only" would be the proxy's
+  # promise and not ours. So then ask the network's own DNS server for the real address.
+  local found
+  found="$(getent ahostsv4 "$API_HOST" | awk '{print $1}')" || true
+  if grep -q '^127\.' <<< "$found"; then
+    found="$(resolvectl query -4 --legend=no "$API_HOST" | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}')" || true
+  fi
+  grep -v '^127\.' <<< "$found" | sort -u || true
+}
 api_addresses() {
   # GitHub answers with one of many addresses, and one can be refusing connections. The network below
   # allows only what is found here, so take addresses this runner reaches, and ask again if there is none.
   local ip found
   for _ in 1 2 3 4 5 6 7 8 9 10; do
     found=""
-    for ip in $(getent ahostsv4 "$API_HOST" | awk '{print $1}' | sort -u); do
+    for ip in $(lookup); do
       [[ "$ip" =~ ^[0-9.]+$ ]] || fail "unexpected address $ip"
       if reaches "$ip"; then found="$found $ip"; fi
     done
