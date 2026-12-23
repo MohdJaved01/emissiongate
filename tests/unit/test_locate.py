@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import pytest
+
 from emissiongate.contracts import SourceBlock
-from emissiongate.core.locate import added_lines, first_added, resource_blocks
+from emissiongate.core.locate import Sources, added_lines, first_added
+from emissiongate.core.planjson import Config
 
 WEB = """\
 # web
@@ -19,22 +22,90 @@ resource "aws_ebs_volume" "one" { size = 1 }
 """
 
 
+WEB_NAME, ASG = "aws_instance.web", "aws_autoscaling_group.this"
+
+
+def config(resources: list[str], modules: dict | None = None) -> Config:
+    """A plan's configuration: root resources, and {module: (source, resources, modules)}."""
+
+    def module(names: list[str], calls: dict) -> dict:
+        made = [
+            {"address": n, "mode": "managed", "type": n.split(".")[0], "name": n.split(".")[1]}
+            for n in names
+        ]
+        return {
+            "resources": made,
+            "module_calls": {
+                k: {"source": v[0], "module": module(*v[1:])} for k, v in calls.items()
+            },
+        }
+
+    return Config.of({"configuration": {"root_module": module(resources, modules or {})}})
+
+
 def test_a_block_runs_to_its_closing_brace() -> None:
-    blocks = resource_blocks({"app/web.tf": WEB})
-    assert blocks["aws_instance.web"] == SourceBlock(path="app/web.tf", start=2, end=8)
-    assert blocks["aws_ebs_volume.one"] == SourceBlock(path="app/web.tf", start=10, end=10)
+    names = [WEB_NAME, "aws_ebs_volume.one"]
+    src = Sources({"app/web.tf": WEB}, config(names))
+    assert src.block(("", WEB_NAME)) == SourceBlock(path="app/web.tf", start=2, end=8)
+    assert src.block(("", names[1])) == SourceBlock(path="app/web.tf", start=10, end=10)
 
 
-def test_a_name_written_twice_or_a_file_that_does_not_parse_has_no_block() -> None:
+def res(name: str) -> str:
+    return 'resource "{}" "{}" {{}}\n'.format(*name.split("."))
+
+
+def path_of(src: Sources, module: str, name: str) -> str | None:
+    block = src.block((module, name))
+    return block.path if block else None
+
+
+def test_the_same_name_in_another_directory_is_never_taken() -> None:
+    """`this` is what registry modules call their group, and so does some other stack."""
     files = {
-        "a/main.tf": 'resource "aws_instance" "web" {}\n',
-        "b/main.tf": 'resource "aws_instance" "web" {}\n',
-        "c/main.tf": 'resource "aws_instance" "broken" {\n',
-        "d/main.tf": None,
-        "e/readme.md": 'resource "aws_instance" "doc" {}\n',
-        "f/main.tf": 'data "aws_instance" "read" {}\nresource "aws_instance" "ok" {}\n',
+        "app/main.tf": 'module "asg" {\n  source = "terraform-aws-modules/autoscaling/aws"\n}\n',
+        "other/main.tf": res(ASG),
     }
-    assert set(resource_blocks(files)) == {"aws_instance.ok"}
+    app = config([], {"asg": ("terraform-aws-modules/autoscaling/aws", [ASG], {})})
+    assert path_of(Sources(files, app), "module.asg", ASG) is None
+    assert path_of(Sources(files, config([ASG])), "", ASG) == "other/main.tf"
+
+
+def test_a_local_module_is_found_by_the_path_it_is_called_with() -> None:
+    files = {
+        "stacks/app/main.tf": 'module "web" {}\n' + res("aws_instance.x"),
+        "modules/web/main.tf": 'module "deep" {}\n',
+        "modules/web/deep/main.tf": res(ASG),
+        "modules/other/main.tf": res(ASG),
+    }
+    deep = {"deep": ("./deep", [ASG], {})}
+    cfg = config(["aws_instance.x"], {"web": ("../../modules/web", [], deep)})
+    src = Sources(files, cfg)
+    assert src.root == "stacks/app"
+    assert path_of(src, 'module.web["eu"].module.deep[0]', ASG) == "modules/web/deep/main.tf"
+    outside = config([], {"web": ("../../../web", [ASG], {})})
+    assert path_of(Sources(files, outside, "stacks/app"), "module.web", ASG) is None
+
+
+def test_two_directories_that_fit_the_plan_are_no_answer() -> None:
+    files = {"dev/main.tf": res(WEB_NAME), "prod/main.tf": res(WEB_NAME)}
+    assert path_of(Sources(files, config([WEB_NAME])), "", WEB_NAME) is None
+    assert path_of(Sources(files, config([WEB_NAME]), "prod"), "", WEB_NAME) == "prod/main.tf"
+    assert Sources(files, config([])).root is None and Sources(files, None).root is None
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        {"b.tf": res(WEB_NAME)},  # an override file, or a mistake
+        {"b.tf.json": "{}"},
+        {"b.tf": 'resource "x" "broken" {'},
+        {"b.tf": None},
+    ],
+)
+def test_a_directory_that_may_declare_it_twice_has_no_block(more: dict) -> None:
+    files = {"a.tf": res(WEB_NAME)}
+    assert path_of(Sources(files, config([WEB_NAME]), ""), "", WEB_NAME) == "a.tf"
+    assert path_of(Sources(files | more, config([WEB_NAME]), ""), "", WEB_NAME) is None
 
 
 PATCH = """\

@@ -37,7 +37,7 @@ class Unit:
     storage_type: str | None = None
     missing: tuple[str, ...] = ()  # attributes the plan did not resolve: never defaulted
     raw: tuple = field(default=(), repr=False)  # all the plan says about it, only ever compared
-    parts: tuple[str, ...] = ()  # the `type.name` of the resources its figure is read from
+    parts: tuple[tuple[str, str], ...] = ()  # (module, `type.name`) its figure is read from
     first_version: bool = False  # its type is right only if the group is new (planjson.FIRST)
 
     @property
@@ -66,6 +66,7 @@ class Unit:
 class PlanView:
     units: dict[str, Unit]  # by address, one per resource instance
     other: dict[str, dict[str, dict]] = field(repr=False)  # group -> address -> values
+    config: planjson.Config | None = field(default=None, repr=False)
     used: set[str] = field(default_factory=set)  # addresses of templates and schedules in a unit
 
 
@@ -74,6 +75,7 @@ class Comparison:
     before: dict[str, Unit]
     after: dict[str, Unit]
     changes: list[ResourceChange]
+    config: planjson.Config | None = field(default=None, repr=False)  # the pull request's
 
 
 def _tags(values: dict) -> dict[str, str]:
@@ -174,7 +176,7 @@ def view(side: planjson.Side) -> PlanView:
             i.module,
             tags=_tags(v),
             raw=(i.raw,),
-            parts=(i.short,),
+            parts=((i.module, i.short),),
         )
         if i.type == "aws_autoscaling_group":
             template, unknown = planjson.launch_template(i, side)
@@ -200,7 +202,7 @@ def view(side: planjson.Side) -> PlanView:
                 hours_per_year=hours,
                 schedules=schedules,
                 raw=(i.raw, template.raw if template else None, *(s.raw for s in applied)),
-                parts=tuple(x.short for x in (i, template, *applied) if x is not None),
+                parts=tuple((x.module, x.short) for x in (i, template, *applied) if x is not None),
                 first_version=unknown == planjson.FIRST,
             )
         elif i.type in ("aws_instance", "aws_db_instance"):
@@ -220,7 +222,7 @@ def view(side: planjson.Side) -> PlanView:
             other.setdefault(i.group, {})[i.address] = i.raw
             continue
         units[i.address] = replace(unit, missing=tuple(gaps))
-    return PlanView(units, other, used)
+    return PlanView(units, other, side.config, used)
 
 
 def _alike(units: list[Unit]) -> bool:
@@ -299,4 +301,4 @@ def compare(base: PlanView, head: PlanView) -> Comparison:
         if old != new:
             kind = "added" if not old else ("removed" if not new else "changed")
             changes.append(ResourceChange(address=group, change=kind, carbon_relevant=False))
-    return Comparison(before, after, changes)
+    return Comparison(before, after, changes, head.config)

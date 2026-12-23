@@ -239,7 +239,11 @@ publish() {
   [ -n "${BASE_BRANCH:-}" ] || fail "base-branch is missing"
   local trusted img code=0 evaluation="$work/evaluation" ca=()
   trusted="$(realpath -e "${TARGET:?}")"
-  if [ -n "${EVALUATION:-}" ]; then evaluation="$(realpath -e "$EVALUATION")"; fi
+  if [ -n "${EVALUATION:-}" ]; then
+    # A download that failed leaves nothing. Go on without it, so the check says "unusable" and an
+    # older result does not stay in place.
+    if [ -d "$EVALUATION" ]; then evaluation="$(realpath -e "$EVALUATION")"; else fresh "$evaluation"; fi
+  fi
   if [ -n "${CA_BUNDLE:-}" ]; then
     ca=(-v "$(realpath -e "$CA_BUNDLE"):/ca.pem:ro" -e SSL_CERT_FILE=/ca.pem)
   fi

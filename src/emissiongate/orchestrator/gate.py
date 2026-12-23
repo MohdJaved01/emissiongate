@@ -704,12 +704,13 @@ class Gate:
             # could have changed unseen.
             seen = nowhere or any(ch.change != "unchanged" for ch in changes)
             return finish("pass", changes, [], [], no_comment=not seen)
-        blocks = locate.resource_blocks(c.head_files)
+        # The sandbox plans the checkout's root. A plan made elsewhere does not say what it planned.
+        written = locate.Sources(c.head_files, found.config, None if self.plans else "")
         for ch in relevant:
             parts = found.after[ch.address].parts if ch.address in found.after else ()
-            written = [blocks[name] for name in parts if name in blocks]
-            if written:
-                c.sources[ch.address] = written
+            blocks = [b for b in map(written.block, dict.fromkeys(parts)) if b is not None]
+            if blocks:
+                c.sources[ch.address] = blocks
         projections: list[Projection] = []
         observed: dict[str, pj.Observed | None] = {}
         for ch in relevant:

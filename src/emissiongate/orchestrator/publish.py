@@ -45,7 +45,7 @@ from emissiongate.core.ledger import Ledger
 from emissiongate.core.policy import Policy
 from emissiongate.core.verdict import conclusion, verdict
 from emissiongate.orchestrator.gate import accept, trusted_settings, upsert
-from emissiongate.tools.scm import Annotation, ChangedFile, PullRequest, Scm, ScmError
+from emissiongate.tools.scm import MARKER, Annotation, ChangedFile, PullRequest, Scm, ScmError
 
 STATE = "PUBLISHING"
 Report = Literal["both", "comment", "check-run"]
@@ -196,7 +196,9 @@ class Publisher:
         state: str,
         annotations: Sequence[Annotation] = (),
     ) -> str | None:
-        if self.report == "comment":  # the workflow's choice; the job's own result still says it
+        if self.report == "comment":  # the workflow's choice
+            if state == "REFUSED":
+                self._say_refused(ledger, title, summary)
             return None
         try:
             url = self.scm.set_check(
@@ -225,6 +227,29 @@ class Publisher:
         )
         return url
 
+    def _say_refused(self, ledger: Ledger, title: str, summary: str) -> None:
+        """Without a check, a refusal replaces the comment: the one an earlier commit left may say
+        "pass". The pull requests are the ones the platform names for this commit, because an
+        evaluation that was refused names none."""
+        try:
+            pulls = [
+                p
+                for p in self.scm.commit_pulls(self.head_sha)
+                if p.open and p.head_sha == self.head_sha
+            ]
+        except ScmError as exc:
+            ledger.append(
+                state="REFUSED",
+                kind="fallback",
+                agent="reporter",
+                tool=f"{self.scm.kind}.commit_pulls",
+                detail={"reason": str(exc)[:300]},
+            )
+            return
+        for p in pulls:
+            body = f"{MARKER}\n## ❌ EmissionGate: {title}\n\n{summary}\n"
+            upsert(ledger, self.scm, p.number, body, "REFUSED")
+
     def _pull(self, ledger: Ledger, pr: int) -> PullRequest | None:
         """The pull request, or None when the API call fails (ledgered either way)."""
         try:
@@ -251,8 +276,9 @@ class Publisher:
         )
         return pull
 
-    def _files_problem(self, ledger: Ledger, pr: int) -> str | None:
-        """Why PR `pr` could have rewritten its evaluate job (it changes `.github/`), or None."""
+    def _files_problem(self, ledger: Ledger, pull: PullRequest) -> str | None:
+        """Why this PR could have rewritten its evaluate job (it changes `.github/`), or None."""
+        pr = pull.number
         try:
             files = self.scm.pull_files(pr)
         except ScmError as exc:
@@ -273,6 +299,8 @@ class Publisher:
             tool=f"{self.scm.kind}.pull_files",
             detail={"pr": pr, "files": len(files), "trusted_paths_changed": len(hits)},
         )
+        if pull.changed_files is not None and len(files) < pull.changed_files:
+            return f"#{pr} changes {pull.changed_files} files and only {len(files)} are listed"
         self._files[pr] = files
         if hits:
             return f"#{pr} changes " + ", ".join(hits[:5])
@@ -313,7 +341,7 @@ class Publisher:
                 return f"could not read #{number}"
             if pull.base_ref != self.base_branch:
                 return f"#{number} targets {pull.base_ref[:100]!r}, not the default branch"
-            problem = self._files_problem(ledger, number)
+            problem = self._files_problem(ledger, pull)
             if problem:
                 return problem
         return None
@@ -456,7 +484,13 @@ class Publisher:
             url = upsert(ledger, self.scm, pr, comment, status.upper())
         outcome = conclusion(status, gate_cfg)
         title, summary = reporter.check_output(
-            result, gate_cfg, reason, factors.source, run_id, evidence.seq
+            result,
+            gate_cfg,
+            reason,
+            factors.source,
+            run_id,
+            evidence.seq,
+            self.report != "check-run",
         )
         added = {f.path: locate.added_lines(f.patch) for f in self._files.get(pr, [])}
         annotations = reporter.annotations(

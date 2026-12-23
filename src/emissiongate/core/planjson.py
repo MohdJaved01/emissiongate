@@ -13,6 +13,7 @@ shows an attribute.
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
@@ -302,12 +303,14 @@ def _references(expression: Any) -> list[str]:
 class Config:
     resources: dict[tuple[tuple[str, ...], str], dict] = field(repr=False)
     providers: dict = field(repr=False)
+    modules: dict[tuple[str, ...], Any] = field(default_factory=dict, repr=False)  # path -> source
 
     @classmethod
     def of(cls, plan: dict) -> Config:
         doc = _object(plan.get("configuration") or {}, "the configuration")
         root = _object(doc.get("root_module") or {}, "the configuration's root module")
         resources: dict[tuple[tuple[str, ...], str], dict] = {}
+        sources: dict[tuple[str, ...], Any] = {}
         stack: list[tuple[tuple[str, ...], dict]] = [((), root)]
         while stack:
             path, module = stack.pop()
@@ -315,20 +318,49 @@ class Config:
                 resources[path, f"{r.get('type')}.{r.get('name')}"] = r
             calls = _object(module.get("module_calls") or {}, "module_calls")
             for name, call in calls.items():
-                inner = _object(call, "a module call").get("module") or {}
+                sources[(*path, name)] = _object(call, "a module call").get("source")
+                inner = call.get("module") or {}
                 stack.append(((*path, name), _object(inner, "a module")))
         providers = _object(doc.get("provider_config") or {}, "provider_config")
-        return cls(resources, providers)
+        return cls(resources, providers, sources)
 
-    def resource(self, i: Instance) -> dict:
+    @staticmethod
+    def _path(module: str) -> tuple[str, ...] | None:
+        """The names in a module's address, without its keys."""
         path, pos = [], 0
-        while pos < len(i.module):
-            step = MODULE_STEP.match(i.module, pos)
+        while pos < len(module):
+            step = MODULE_STEP.match(module, pos)
             if step is None:
-                return {}
+                return None
             path.append(step.group(1))
             pos = step.end()
-        return self.resources.get((tuple(path), f"{i.type}.{i.name}"), {})
+        return tuple(path)
+
+    def resource(self, i: Instance) -> dict:
+        path = self._path(i.module)
+        return {} if path is None else self.resources.get((path, i.short), {})
+
+    def declares(self, path: tuple[str, ...]) -> set[str]:
+        """The managed resources and the module calls written in one module."""
+        own = {
+            n for (p, n), r in self.resources.items() if p == path and r.get("mode") == "managed"
+        }
+        return own | {f"module.{p[-1]}" for p in self.modules if p[:-1] == path}
+
+    def directory(self, module: str, root: str) -> str | None:
+        """Where a module's files are, from the local paths it is called with; None for a module
+        that comes from elsewhere, or lies outside the repository."""
+        path = self._path(module)
+        folder = root
+        for n in range(1, len(path or ()) + 1):
+            source = self.modules.get(path[:n]) if path else None
+            if not isinstance(source, str) or not source.startswith(("./", "../")):
+                return None
+            folder = posixpath.normpath(posixpath.join(folder, source)).removeprefix("./")
+            folder = "" if folder == "." else folder
+            if folder.startswith(".."):
+                return None
+        return None if path is None else folder
 
     def omits(self, i: Instance, name: str) -> bool:
         """Whether the configuration of `i` is here and does not set `name`."""

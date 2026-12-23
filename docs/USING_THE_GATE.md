@@ -205,12 +205,14 @@ utilisation data and thresholds.
 
 **On GitHub Enterprise.** With data residency (`NAME.ghe.com`) nothing is different. On GitHub Enterprise
 Server the Action finds the server by itself, but this is **not tested on one yet**, and GitHub's current
-artefact actions do not run there. So the workflow moves the evaluation itself, with the versions GitHub names
-for servers:
+artefact actions do not run there. So the workflow moves the evaluation itself:
 
-- after `evaluate`, upload the output `evidence-path` with `actions/upload-artifact` v3.2.2, also when the
-  step fails (`if: always()`);
-- before `publish`, download it with `actions/download-artifact` v3, and give the directory as `evaluation`;
+- after `evaluate`, and again after `publish`, upload the output `evidence-path` with
+  `actions/upload-artifact` v3.2.2, the version GitHub names for servers, also when the step fails
+  (`if: always()`);
+- before `publish`, download the first one with `gh run download RUN_ID --dir evaluation`, where `RUN_ID` is
+  `github.event.workflow_run.id` (version 3 of `actions/download-artifact` reads only its own run), and give
+  that directory as `evaluation`;
 - if the server's certificate is not from a public authority, give a PEM file as `ca-bundle`.
 
 Without the Action, copy the workflows:

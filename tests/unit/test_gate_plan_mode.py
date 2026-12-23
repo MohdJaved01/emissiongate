@@ -285,6 +285,7 @@ def test_the_evaluation_says_where_a_resource_is_written(settings, tmp_path: Pat
         'resource "aws_launch_template" "t" {}\n',
         encoding="utf-8",
     )
+    (repo / "other.tf").write_text('resource "aws_autoscaling_group" "web" {}\n', encoding="utf-8")
     git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
     for args in (["init", "-q", "-b", "main"], ["add", "."], ["commit", "-q", "-m", "x"]):
         subprocess.run([*git, *args], check=True)

@@ -619,7 +619,7 @@ PATCH = '@@ -0,0 +1,4 @@\n+resource "aws_autoscaling_group" "gpu_fleet" {\n+  ma
 
 def _annotated(tmp: Path, sources: object, files: list[dict], **doc) -> list[dict]:
     api = Api(files=files)
-    ev = _evaluation(after=doc.pop("after", 150.0)) | {"sources": sources}
+    ev = _evaluation(after=doc.pop("after", 150.0), projection_event_id=12) | {"sources": sources}
     for p in ev["result"]["projections"]:
         p |= doc
     _publish(tmp, _artefact(tmp, ev))
@@ -637,7 +637,7 @@ def test_an_annotation_is_on_the_line_the_pull_request_adds(tmp_path: Path) -> N
     assert (
         a["title"] == "+150.0 kgCO2e/yr (assumed utilisation, range +100.0 to +200.0)"
     )  # an assumed figure is never without its range (invariant 14)
-    for part in (ADDR, "Cloud Carbon Footprint", "annual grid tier", "data origin", "ledger run"):
+    for part in (ADDR, "Cloud Carbon Footprint", "annual grid tier", "data origin", "event 12"):
         assert part in a["message"]
 
 
@@ -681,6 +681,42 @@ def test_only_what_the_workflow_asks_for_is_written(
     run = _publish(tmp_path, _artefact(tmp_path, _evaluation()), report=report)
     assert (len(api.comments), len(api.checks)) == (comments, checks)
     assert run.exit_code == 1  # the job itself still says that an acknowledgement is needed
+
+
+@pytest.mark.parametrize("why", ["workflow", "artefact"])
+@respx.mock
+def test_a_refusal_replaces_the_comment_when_there_is_no_check(tmp_path: Path, why: str) -> None:
+    """The comment of an earlier commit may say "pass", and a failed publish job does not show on
+    the pull request."""
+    api = Api(files=[{"filename": ".github/workflows/x.yml"}] if why == "workflow" else None)
+    doc = _evaluation() if why == "workflow" else "{}"
+    run = _publish(tmp_path, _artefact(tmp_path, doc), report="comment")
+    assert run.exit_code == 1 and api.checks == []
+    (comment,) = api.comments
+    assert comment.startswith(f"{MARKER}\n## \u274c EmissionGate: ")
+    assert ("workflow files changed" if why == "workflow" else "evaluation unusable") in comment
+
+
+@respx.mock
+def test_a_file_list_shorter_than_the_pull_request_says_is_not_trusted(tmp_path: Path) -> None:
+    api = Api()
+    pull = {"number": 7, "state": "open", "head": {"sha": HEAD}, "base": {"ref": "main"}}
+    respx.get(f"{BASE}/pulls/7").mock(
+        return_value=httpx.Response(200, json=pull | {"changed_files": 2})
+    )
+    run = _publish(tmp_path, _artefact(tmp_path, _evaluation(after=0.0, status="pass")))
+    assert run.conclusion == "failure" and "only 1 are listed" in (run.problem or "")
+    assert api.comments == []
+
+
+@respx.mock
+def test_the_check_says_where_the_breakdown_is(tmp_path: Path) -> None:
+    api = Api()
+    _publish(tmp_path / "a", _artefact(tmp_path / "a", _evaluation()))
+    _publish(tmp_path / "b", _artefact(tmp_path / "b", _evaluation()), report="check-run")
+    both, alone = (c["output"]["summary"] for c in api.checks)
+    assert "The pull request comment has" in both
+    assert "comment" not in alone and "evidence artefact" in alone
 
 
 @pytest.mark.parametrize(

@@ -97,6 +97,7 @@ class GitHub:
             open=item.get("state") == "open",
             head_sha=str((item.get("head") or {}).get("sha") or ""),
             base_ref=str((item.get("base") or {}).get("ref") or ""),
+            changed_files=item.get("changed_files"),  # absent in a list of pull requests
         )
 
     # ---- reads ---------------------------------------------------------------------------------

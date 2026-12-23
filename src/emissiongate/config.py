@@ -15,7 +15,7 @@ from importlib.resources import files
 from pathlib import Path
 
 import yaml
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 
 from emissiongate.contracts import DataOrigin
 
@@ -35,6 +35,15 @@ def _first_existing(*candidates: Path) -> Path:
 def _env(name: str, default: str = "") -> str:
     value = os.environ.get(name, "")
     return value if value.strip() else default
+
+
+def _load(env_file: Path) -> None:
+    """Settings from a `.env` file, without overriding the environment. Only EmissionGate's own:
+    the file may come with a checkout, and `GITHUB_API_URL`, a proxy or a certificate path in it
+    could send the token somewhere else (THREAT_MODEL B5.15)."""
+    for name, value in dotenv_values(env_file).items():
+        if name.startswith("EG_") and value is not None:
+            os.environ.setdefault(name, value)
 
 
 def _data_origin() -> DataOrigin | None:
@@ -124,7 +133,7 @@ def load_settings(
     if not ci:
         for env_file in (cwd / ".env", cwd / ".env.example", PACKAGE_DATA / "defaults.env"):
             if env_file.exists():
-                load_dotenv(env_file, override=False)
+                _load(env_file)
     embodied = _env("EG_DEVICE_EMBODIED_KG_CO2E")
     runs_dir = cwd / _env("EG_RUNS_DIR", "runs")
     predictions = runs_dir / "predictions" if ci else cwd / "fixtures" / "predictions"

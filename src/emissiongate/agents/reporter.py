@@ -173,6 +173,7 @@ def check_output(
     factors_source: str,
     publish_run_id: str,
     evidence_event_id: int,
+    commented: bool = True,
 ) -> tuple[str, str]:
     """(title, summary) for the check run: fixed wording, core numbers, escaped text, provenance."""
     _, label = STATUS[result.status]
@@ -203,7 +204,11 @@ def check_output(
         f"{code(result.ledger_run_id)}{projections}."
     )
     lines.append(f"Data origin: {result.data_origin or 'not declared'}.")
-    lines.append("The pull request comment has the breakdown and suggestions.")
+    lines.append(
+        "The pull request comment has the breakdown and suggestions."
+        if commented
+        else "The breakdown and suggestions are in the publish job's evidence artefact."
+    )
     return title, "\n\n".join(lines)
 
 
@@ -222,6 +227,7 @@ def annotations(
     A resource without such a line (a removal, or a value set elsewhere) is in the comment only.
     """
     changed = {c.address: c for c in result.changes}
+    event = f" event {result.projection_event_id}" if result.projection_event_id else ""
     found = []
     for p in result.projections:
         where = locate.first_added(sources.get(p.address, ()), added)
@@ -240,7 +246,8 @@ def annotations(
         message = (
             f"{body} Estimated with Cloud Carbon Footprint coefficients ({factors.source}), "
             f"annual grid tier; data origin {result.data_origin or 'not declared'}; "
-            f"ledger run {plain(publish_run_id)}."
+            f"ledger: publish run {plain(publish_run_id)}, evaluation run "
+            f"{plain(result.ledger_run_id)}{event}."
         )
         level = "notice" if outcome == "success" else "warning"
         found.append((-abs(delta), p.address, Annotation(*where, level, title, message)))

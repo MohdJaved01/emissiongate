@@ -21,19 +21,23 @@ but not where in the change it comes from.
   of a pull request without saying that it stopped, so 3,000 is an error, and the check fails closed.
 - **The API's address comes from `GITHUB_API_URL`**, which the runner sets: github.com, `api.NAME.ghe.com`
   or a server's `/api/v3`. There is no setting of our own, because the token goes to this address and a
-  file in a checkout must not be able to change it. It must be https, with nothing else in it.
+  file in a checkout must not be able to change it. For the same reason a `.env` file now sets only
+  `EG_*` names. The address must be https, with nothing else in it.
 - **Annotations.** Each resource is shown on the first line the pull request adds to its block, or to its
-  launch template's or schedule's block. `evaluate` reads where blocks are; `publish` uses such a location
+  launch template's or schedule's block. `evaluate` finds the block from the plan's own
+  configuration: the directory that was planned, and the local path of each module. `publish` uses such a location
   only if the platform's own diff says that line is added, so a forged evaluation cannot point elsewhere.
   At most 50, the largest changes first. The text carries the range of an assumed figure and its
   provenance, like the comment.
-- **`report: both | comment | check-run`** chooses what is written. Only the check can be required.
+- **`report: both | comment | check-run`** chooses what is written. Only the check can be required. With
+  `comment`, a refusal replaces the comment, so an older "pass" does not stay.
 
 ## Consequences
 
 - A resource has no annotation when it is removed, when its value is set in another place (a variable, a
-  module's input), when its file is written in JSON, or when two directories declare the same name. The
-  comment always has every resource.
+  module's input), when its module is not in the repository, when a file in its directory is in JSON or
+  does not parse, or when a plan made elsewhere fits more than one directory. It is in the comment, which
+  lists up to 40 rows, and in the evidence, which has them all.
 - **GitHub Enterprise Server is not tested.** The address, the certificate authority and the restricted
   network are covered by tests against mocks, and no server was available. GitHub's artefact actions do not
   support a server from version 4 on, so there the Action leaves artefacts to the workflow

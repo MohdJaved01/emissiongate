@@ -283,6 +283,16 @@ def test_publish_on_a_server_reads_a_given_evaluation_and_ca(tmp_path: Path) -> 
     assert "-e GITHUB_API_URL=https://ghe.example.com/api/v3" in run
 
 
+def test_a_download_that_failed_still_ends_in_a_check(tmp_path: Path) -> None:
+    """An older, green check would stay if publish stopped before it could replace it."""
+    old = tmp_path / "emissiongate" / "evaluation"
+    old.mkdir(parents=True)
+    (old / "evaluation.json").write_text("{}", encoding="utf-8")
+    _run("publish", tmp_path, GITHUB_TOKEN="x", EVALUATION=(tmp_path / "none").as_posix())
+    (run,) = [c for c in _calls(tmp_path) if " gate-publish " in c]
+    assert "/emissiongate/evaluation:/evaluation:ro " in run and list(old.iterdir()) == []
+
+
 def test_an_unknown_report_is_refused(tmp_path: Path) -> None:
     proc = _run("publish", tmp_path, GITHUB_TOKEN="x", REPORT="none")
     assert proc.returncode == 1 and "report must be" in proc.stderr

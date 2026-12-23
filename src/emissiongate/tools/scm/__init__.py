@@ -29,6 +29,7 @@ class PullRequest:
     open: bool
     head_sha: str
     base_ref: str
+    changed_files: int | None = None  # how many it says it changes
 
 
 @dataclass(frozen=True)
@@ -83,8 +84,8 @@ class Scm(Protocol):
 
 def connect(repo: str) -> Scm:
     """The platform this job runs on. The token and the API's address come from the job's own
-    environment: `GITHUB_API_URL` is set by the runner, so no file in a checkout can redirect the
-    token (`.env` files never override what is already set)."""
+    environment: the runner sets `GITHUB_API_URL`. A `.env` file can set neither (`config._load`), so
+    no file in a checkout can redirect the token."""
     from emissiongate.tools.scm.github import API, GitHub
 
     return GitHub(os.environ.get("GITHUB_TOKEN", ""), repo, os.environ.get("GITHUB_API_URL") or API)
