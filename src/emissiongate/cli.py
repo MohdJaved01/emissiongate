@@ -502,6 +502,7 @@ def _gate_local(start: Path, base: str, head: str, strict: bool) -> None:
         tf.TofuError,
         LedgerWriteError,
         OSError,
+        ValueError,  # a setting or a file in the data folder that is not what it should be
         sqlite3.Error,
         subprocess.TimeoutExpired,
     ) as exc:
