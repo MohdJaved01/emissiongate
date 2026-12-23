@@ -1,6 +1,6 @@
 # ADR-0030: The GitHub Action: one Action, two commands, each in the locked-down image
 
-- Status: proposed (2026-12-23)
+- Status: accepted (2026-12-23, by the maintainer)
 - Date: 2026-12-23
 - Settles: the publish job's egress, which ADR-0025 left open and which was to wait for the container
 - Changes no invariant. It meets invariant 10 for both halves of the gate.
