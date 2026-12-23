@@ -1,7 +1,7 @@
 # Methodology
 
 How EmissionGate turns usage into kWh and kgCO2e, how it values each intervention, and how it
-measures its own footprint. Every coefficient here comes from `factors/ccf_aws_f584c54.json`, which is
+measures its own footprint. Every coefficient here comes from `src/emissiongate/data/factors/ccf_aws_f584c54.json`, which is
 extracted by script from Cloud Carbon Footprint (Apache-2.0) at commit
 `f584c549ee358d5980d36513267d007ecd3ee716`. Do not type coefficients into code — load them.
 
@@ -41,7 +41,7 @@ Grid intensity has three tiers. The tier used is stamped on every figure.
 | Tier | Source | Resolution | Coverage | Used for |
 |---|---|---|---|---|
 | `live` | UK Carbon Intensity API (regional, London) | half-hourly, 48h forecast | `eu-west-2` only | choosing tonight's time-shift window |
-| `snapshot` | `fixtures/grid/uk_london_*.json` (7 days history + 48h forecast) | half-hourly | `eu-west-2` only | time-shift savings; offline fallback for `live` |
+| `snapshot` | `src/emissiongate/data/grid/uk_london_*.json` (7 days history + 48h forecast) | half-hourly | `eu-west-2` only | time-shift savings; offline fallback for `live` |
 | `annual` | CCF region factor in the vendored factors file | annual | all AWS regions | **all annual resource totals** |
 
 Decision (ADR-0007): annual resource totals use the `annual` tier everywhere, so regions are compared on
@@ -116,7 +116,7 @@ energy not measured" and SCI is incomplete.
 
 ## 6. Golden values (tests must match to 3 decimal places)
 
-Computed from `factors/ccf_aws_f584c54.json` with the formulas above.
+Computed from `src/emissiongate/data/factors/ccf_aws_f584c54.json` with the formulas above.
 
 Savings and deltas are differences of the published before/after values, each rounded to 3
 decimals. The unrounded difference can differ by up to 0.001 (G2 36.4384, G3 96.6246, G6 +59.1945 and

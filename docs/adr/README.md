@@ -29,3 +29,4 @@ Short, immutable records. To change a decision, add a new ADR that supersedes th
 | [0023](0023-screen-reads-hcl-with-its-own-fail-closed-reader.md) | The safety screen reads HCL with its own fail-closed reader and an allowlist | accepted |
 | [0024](0024-sandboxed-planning-environment-and-offline-provider.md) | Sandboxed planning: an allowlisted environment and a gate-generated offline provider | accepted; amends 0023 |
 | [0025](0025-untrusted-planning-runs-with-no-network-as-a-sandbox-user.md) | Untrusted planning runs with no network, as a dedicated user with no privileges | accepted |
+| [0026](0026-data-ships-inside-the-package.md) | Factors, default policy and other inputs ship inside the package | accepted; amends 0014 |

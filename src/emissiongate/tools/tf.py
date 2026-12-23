@@ -84,7 +84,8 @@ def check_ready(cfg: TofuConfig) -> str:
     if not mirror.is_dir():
         raise ProviderMirrorMissing(
             f"provider mirror missing at {cfg.plugin_dir}. A human runs `make providers` once "
-            "(the only networked step, ADR-0014)."
+            "in a checkout, or saves `emissiongate versions-tf` as versions.tf and runs "
+            "`tofu providers mirror` there (the only networked step, ADR-0014)."
         )
     return path
 

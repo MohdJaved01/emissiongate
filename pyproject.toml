@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=75", "wheel"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -9,6 +9,8 @@ description = "Carbon at merge time: finds cloud waste, quantifies kgCO2e per re
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
+# THIRD_PARTY.md attributes the packaged factors (Apache-2.0) and grid snapshot (CC BY 4.0).
+license-files = ["LICENSE", "NOTICE", "THIRD_PARTY.md"]
 dependencies = [
   "duckdb>=1.5,<2",
   "pandas>=3.0,<4",
@@ -38,7 +40,7 @@ emissiongate = "emissiongate.cli:app"
 where = ["src"]
 
 [tool.setuptools.package-data]
-emissiongate = ["llm/prompts/*.j2", "report/templates/*.j2"]
+emissiongate = ["llm/prompts/*.j2", "report/templates/*.j2", "data/**/*"]
 
 [tool.ruff]
 line-length = 100

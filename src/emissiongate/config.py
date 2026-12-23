@@ -11,12 +11,16 @@ from __future__ import annotations
 import os
 import shutil
 from dataclasses import dataclass
+from importlib.resources import files
 from pathlib import Path
 
 import yaml
 from dotenv import load_dotenv
 
-PACKAGE_ROOT = Path(__file__).resolve().parents[2]  # repo root for an editable install
+# Factors, the default policy, the provider constraint, the grid snapshot and default settings ship
+# inside the package (ADR-0026), so an installed wheel needs no checkout. Read-only: a run never
+# writes here.
+PACKAGE_DATA = Path(str(files("emissiongate"))) / "data"
 
 
 def _first_existing(*candidates: Path) -> Path:
@@ -80,17 +84,17 @@ def _policy_path(cwd: Path, ci: bool, trusted_root: Path | None) -> Path:
     if ci:
         candidates = [trusted_root / "policy.yaml"] if trusted_root else []
         return Path(
-            _env("EG_POLICY", str(_first_existing(*candidates, PACKAGE_ROOT / "policy.yaml")))
+            _env("EG_POLICY", str(_first_existing(*candidates, PACKAGE_DATA / "policy.yaml")))
         )
     return Path(
-        _env("EG_POLICY", str(_first_existing(cwd / "policy.yaml", PACKAGE_ROOT / "policy.yaml")))
+        _env("EG_POLICY", str(_first_existing(cwd / "policy.yaml", PACKAGE_DATA / "policy.yaml")))
     )
 
 
 def _suppressions_path(cwd: Path, ci: bool, trusted_root: Path | None) -> Path:
     first = trusted_root if ci else cwd
     candidates = [first / "suppressions.yaml"] if first else []
-    return _first_existing(*candidates, PACKAGE_ROOT / "suppressions.yaml")
+    return _first_existing(*candidates, PACKAGE_DATA / "suppressions.yaml")
 
 
 def load_settings(
@@ -98,22 +102,25 @@ def load_settings(
 ) -> Settings:
     """`ci=True`: trusted inputs only; `trusted_root` holds policy.yaml/suppressions.yaml to use."""
     cwd = (cwd or Path.cwd()).resolve()
-    # .env.example carries the committed defaults; .env (if any) overrides. Neither holds secrets.
+    # defaults.env carries the committed defaults (.env.example is its copy to edit); .env, if any,
+    # overrides them. None holds secrets.
     # In CI the working directory may be the pull request's tree, so no .env file is read at all.
     if not ci:
-        for env_file in (cwd / ".env", cwd / ".env.example", PACKAGE_ROOT / ".env.example"):
+        for env_file in (cwd / ".env", cwd / ".env.example", PACKAGE_DATA / "defaults.env"):
             if env_file.exists():
                 load_dotenv(env_file, override=False)
     embodied = _env("EG_DEVICE_EMBODIED_KG_CO2E")
+    runs_dir = cwd / _env("EG_RUNS_DIR", "runs")
+    predictions = runs_dir / "predictions" if ci else cwd / "fixtures" / "predictions"
     return Settings(
         cwd=cwd,
         data_dir=cwd / _env("EG_DATA_DIR", "data"),
         estate_dir=(cwd / _env("EG_ESTATE_DIR", ".estate")).resolve(),
-        runs_dir=cwd / _env("EG_RUNS_DIR", "runs"),
-        factors_dir=Path(_env("EG_FACTORS_DIR", str(PACKAGE_ROOT / "factors"))),
+        runs_dir=runs_dir,
+        factors_dir=Path(_env("EG_FACTORS_DIR", str(PACKAGE_DATA / "factors"))),
         policy_path=_policy_path(cwd, ci, trusted_root),
         suppressions_path=_suppressions_path(cwd, ci, trusted_root),
-        versions_tf=PACKAGE_ROOT / "tofu" / "versions.tf",
+        versions_tf=PACKAGE_DATA / "tofu" / "versions.tf",
         tofu_bin=_env("EG_TOFU_BIN", "tofu"),
         tofu_plugin_dir=(cwd / _env("EG_TOFU_PLUGIN_DIR", ".tofu-providers")).resolve(),
         llm_provider=_env("EG_LLM_PROVIDER", "ollama"),
@@ -126,12 +133,9 @@ def load_settings(
         country_iso=_env("EG_COUNTRY_ISO", "IND"),
         device_embodied_kg_co2e=float(embodied) if embodied else None,
         device_lifespan_years=float(_env("EG_DEVICE_LIFESPAN_YEARS", "4")),
-        grid_snapshot_dir=Path(
-            _env("EG_GRID_SNAPSHOT_DIR", str(PACKAGE_ROOT / "fixtures" / "grid"))
-        ),
-        predictions_dir=Path(
-            _env("EG_PREDICTIONS_DIR", str(PACKAGE_ROOT / "fixtures" / "predictions"))
-        ),
+        grid_snapshot_dir=Path(_env("EG_GRID_SNAPSHOT_DIR", str(PACKAGE_DATA / "grid"))),
+        # In CI the working directory may be the PR's tree, so the default follows runs_dir.
+        predictions_dir=Path(_env("EG_PREDICTIONS_DIR", str(predictions))),
         ci=ci,
     )
 

@@ -1,5 +1,5 @@
 name = "invariant_reviewer"
-description = "Cold, read-only review of the current changes against EmissionGate's invariants in AGENTS.md. Spawn it before finishing any change to src/, scripts/, policy.yaml or factors/."
+description = "Cold, read-only review of the current changes against EmissionGate's invariants in AGENTS.md. Spawn it before finishing any change to src/ (factors and policy included) or scripts/."
 sandbox_mode = "read-only"
 model_reasoning_effort = "high"
 developer_instructions = """

@@ -19,7 +19,7 @@ Pay particular attention to:
 - imports in `src/emissiongate/core/` of `llm`, `tools`, `httpx`, `subprocess`, `socket`, `urllib` (2)
 - any path to `apply`, `destroy`, state commands, boto3 or AWS CLI (3)
 - figures emitted without provenance or tier (4)
-- literal coefficients, intensities or prices outside `factors/` or the estate generator (5)
+- literal coefficients, intensities or prices outside `src/emissiongate/data/factors/` or the estate generator (5)
 - guardrail checks that default to "allow" on unknown input (6)
 - PR drafts without a successful plan, or repair loops without a ceiling (7)
 - LLM or tool calls not written to the ledger, or LLM calls missing tokens/reasoning level (8)

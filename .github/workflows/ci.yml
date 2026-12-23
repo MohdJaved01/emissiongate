@@ -58,6 +58,21 @@ jobs:
           scripts/sandbox.sh --read .
           --write data --write .estate --write runs --write .eg-cache --write .pytest_cache --
           make test demo-offline score
+      - name: Build the wheel and install it in a clean environment
+        run: |
+          .venv/bin/pip wheel --no-deps -w "$RUNNER_TEMP/dist" .
+          python -m venv "$RUNNER_TEMP/wheel-venv"
+          "$RUNNER_TEMP/wheel-venv/bin/pip" install "$RUNNER_TEMP"/dist/*.whl
+          mkdir "$RUNNER_TEMP/wheel-run"
+      - name: The installed wheel runs the demo and the gate with no checkout (in the sandbox)
+        run: |
+          cd "$RUNNER_TEMP/wheel-run"
+          export PATH="$RUNNER_TEMP/wheel-venv/bin:$PATH"
+          export EG_TOFU_PLUGIN_DIR="$GITHUB_WORKSPACE/.tofu-providers"
+          # only scripts/ and the provider mirror are visible, not the rest of the repository
+          "$GITHUB_WORKSPACE/scripts/sandbox.sh" --read "$GITHUB_WORKSPACE/scripts" \
+            --read "$EG_TOFU_PLUGIN_DIR" --read "$RUNNER_TEMP/wheel-venv" --write "$PWD" -- \
+            "$GITHUB_WORKSPACE/scripts/check_wheel.sh"
       - name: Collect run artefacts (plain files only; the sandbox user wrote them)
         if: always()
         run: scripts/collect.sh runs "$RUNNER_TEMP/offline-run"

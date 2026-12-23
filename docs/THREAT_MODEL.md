@@ -138,7 +138,9 @@ proves nothing listed here. CI runs them all inside the sandbox, and a skipped t
   edit history shows it), and can create a check run with the gate's name from a workflow on a branch
   they push (B5.12). Until the check has a source of its own, or `.github/**` is protected by a
   ruleset, the gate informs people who can write; it does not constrain them.
-- **The publish job's egress is not restricted.** It holds the token and runs no PR code (ADR-0025).
+- **The publish job's egress is not restricted.** It holds the token and runs no PR code
+  (ADR-0025). Decided 23 Dec 2026: wait for the E2 container rather than add a third-party
+  egress-filtering action, which would run as root in that job.
 - In plan-JSON mode the customer's plan job is trusted. If it plans untrusted PR code with real
   credentials, that risk is theirs and outside EmissionGate's control; the recipes say so.
 - Hosted runners report no hardware counters; the gate's own energy is labelled "estimated".

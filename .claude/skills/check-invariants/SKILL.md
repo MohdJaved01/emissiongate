@@ -1,6 +1,6 @@
 ---
 name: check-invariants
-description: Review the current changes against the non-negotiable invariants in AGENTS.md. Use before finishing any task that touched src/, scripts/, policy.yaml or factors/.
+description: Review the current changes against the non-negotiable invariants in AGENTS.md. Use before finishing any task that touched src/ (factors and policy included) or scripts/.
 ---
 
 Follow `.agents/skills/check-invariants/SKILL.md` exactly. It is the canonical version, shared with Codex; this file only points to it.

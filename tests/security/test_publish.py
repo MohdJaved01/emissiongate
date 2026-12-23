@@ -16,7 +16,7 @@ import httpx
 import pytest
 import respx
 
-from emissiongate.config import load_settings
+from emissiongate.config import PACKAGE_DATA, load_settings
 from emissiongate.contracts import GateEvaluation, GateResult, Projection, ResourceChange
 from emissiongate.core.ledger import Ledger
 from emissiongate.orchestrator.publish import CHECK_NAME, MAX_EVALUATION_BYTES, Publisher
@@ -505,7 +505,7 @@ def _policy_repo(tmp: Path, old: str, new: str) -> Path:
     """A default-branch checkout whose .emissiongate/policy.yaml has `old` replaced by `new`."""
     repo = tmp / "trusted"
     (repo / ".emissiongate").mkdir(parents=True)
-    policy = (ROOT / "policy.yaml").read_text(encoding="utf-8")
+    policy = (PACKAGE_DATA / "policy.yaml").read_text(encoding="utf-8")
     assert old in policy
     (repo / ".emissiongate" / "policy.yaml").write_text(policy.replace(old, new), "utf-8")
     _git(repo, "init", "-b", "main", "-q")

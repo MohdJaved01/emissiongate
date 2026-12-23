@@ -23,7 +23,7 @@ setup:
 	@test -f .env || cp .env.example .env
 
 providers:
-	cd tofu && $(TOFU) providers mirror $(abspath $(PROVIDER_DIR))
+	cd src/emissiongate/data/tofu && $(TOFU) providers mirror $(abspath $(PROVIDER_DIR))
 	@echo "Provider mirror ready in $(PROVIDER_DIR) - runs now need no network (ADR-0014)."
 
 models:
@@ -60,7 +60,7 @@ bakeoff:
 	$(EG) bakeoff --models "$(EG_BAKEOFF_MODELS)" --cases fixtures/llm_cases --out runs/bakeoff
 
 grid-snapshot:
-	$(EG) grid-snapshot --region eu-west-2 --out fixtures/grid/
+	$(EG) grid-snapshot --region eu-west-2 --out src/emissiongate/data/grid/
 
 # ---- quality ------------------------------------------------------------------------------------
 test:
