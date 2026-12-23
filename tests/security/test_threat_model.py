@@ -63,6 +63,7 @@ def test_the_tables_were_read() -> None:
         "B2.6",
         "B2.7",
         "B2.8",
+        "B2.9",
         "B4.5",
         "B5.13",
         "B5.14",

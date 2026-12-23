@@ -116,7 +116,7 @@ def test_the_scripts_and_the_scripts_inside_them_parse(name: str) -> None:
     """`bash -n` does not look inside a quoted script that a container will run."""
     text = (ROOT / "scripts" / name).read_text(encoding="utf-8")
     quoted = re.findall(r"(?:-euc |=)'\n(.*?)\n'\n", text, re.S)
-    assert len(quoted) == (2 if name == "check_image.sh" else 0)
+    assert len(quoted) == {"check_image.sh": 2, "image_sources.sh": 1}.get(name, 0)
     for script in (text, *quoted):
         proc = subprocess.run(["bash", "-n"], input=script.encode(), capture_output=True)
         assert proc.returncode == 0, proc.stderr.decode()

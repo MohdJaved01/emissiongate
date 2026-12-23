@@ -162,6 +162,7 @@ def test_the_installers_are_found() -> None:
         "Dockerfile",
         "codex-cloud-install.sh",
         "ci.yml",
+        "release.yml",
         "emissiongate-gate.yml",
         "emissiongate-publish.yml",
     }

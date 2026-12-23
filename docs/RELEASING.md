@@ -1,0 +1,47 @@
+# Making a release
+
+For maintainers. Why it works this way: [ADR-0035](adr/0035-release-pipeline.md). How a user checks a release:
+[SECURITY.md](../SECURITY.md#verifying-a-release).
+
+1. **Version.** In a pull request, set the version in `pyproject.toml` and `src/emissiongate/__init__.py`, and
+   write its section in `CHANGELOG.md`. Merge it.
+2. **Image.** Run the `image` workflow on `main`:
+
+   ```bash
+   gh workflow run image.yml --ref main
+   ```
+
+   It builds and tests the image for both architectures, pushes it by digest with its source code, SBOM and
+   provenance, and signs it. Its summary shows two lines.
+3. **Lock.** In a second pull request, put those two lines at the end of `image.lock`. Merge it. From this
+   commit on, the Action uses the published image instead of building one, as long as nothing the image is
+   built from changes.
+4. **Tag.** When CI has passed on that commit of `main`:
+
+   ```bash
+   git fetch && git tag v0.2.0 origin/main && git push origin v0.2.0
+   ```
+
+   The `release` workflow refuses the tag if the version, changelog, image and commit do not agree, if CI has
+   not passed, or if the image is not public or not from the `image` workflow. Otherwise it publishes the release.
+
+If a step fails, fix it on `main` and start again from step 1 with the next version. A published release and its
+tag cannot be changed. If only a draft was left behind, delete the draft.
+
+## Once per repository
+
+These need the owner, in a browser or with their own login:
+
+- **Make the package public** after the first run of `image`: the package's page → *Package settings* →
+  *Change visibility*. A new package is private, and the `release` workflow then stops at its second check.
+- **Immutable releases:** *Settings → General → Releases*. A release's tag and files can then not be changed,
+  and GitHub signs a statement about them.
+- **PyPI (optional).** On pypi.org, add a trusted publisher for the project `emissiongate`: this repository,
+  workflow `release.yml`, environment `pypi`. Create that environment in the repository, then set the
+  repository variable `PYPI` to `true`. No token is stored. Check first that the name is free.
+- **Marketplace (optional).** Edit the release and tick *Publish this Action to the GitHub Marketplace*.
+
+## A security fix
+
+Rebuild the image also when only Debian's packages have changed: `git` and the base get their fixes that way. The
+base image's digest is updated by a pull request; `image` then gives a new digest for step 3.
