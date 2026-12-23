@@ -14,7 +14,7 @@
   name: carbon of this change (EmissionGate)
   description: The same with your own OpenTofu and provider mirror. Faster, and needs the setup in docs/LOCAL.md.
   language: python
-  entry: emissiongate gate --local
+  entry: python -m emissiongate gate --local # some machines block generated launchers
   files: *infrastructure
   pass_filenames: false
   require_serial: true

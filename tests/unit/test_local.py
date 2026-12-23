@@ -154,7 +154,7 @@ def test_the_hooks_run_before_a_push_and_show_the_result() -> None:
     hooks = yaml.safe_load((ROOT / ".pre-commit-hooks.yaml").read_text(encoding="utf-8"))
     assert [h["language"] for h in hooks] == ["docker", "python"]
     for hook in hooks:
-        assert hook["entry"] == "emissiongate gate --local" and hook["pass_filenames"] is False
+        assert hook["entry"].endswith("emissiongate gate --local") and hook["pass_filenames"] is False
         assert hook["stages"] == ["pre-push"] and hook["verbose"] is True
         for name in ("a.tf", "m/a.tf.json", "a.tofu", "a.tofu.json", "x.tfvars", "x.tfvars.json"):
             assert re.search(hook["files"], name) and name.endswith(local.INFRASTRUCTURE)

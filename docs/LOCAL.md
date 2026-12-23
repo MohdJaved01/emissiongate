@@ -37,7 +37,8 @@ normal clone, not in a linked git worktree, because the container sees only the 
 
 `emissiongate` runs with your own OpenTofu, and pre-commit installs the package from this repository. That is
 faster after the setup below. pre-commit resolves the dependencies itself, so they are not the locked
-versions that CI and the image use.
+versions that CI and the image use. If your machine blocks the `emissiongate` command, run
+`python -m emissiongate` instead; the hook already does.
 
 ## Setup without Docker
 
