@@ -287,7 +287,7 @@ passes `zizmor` and `actionlint` with no high findings; the review has no open P
   available.)* A `tools/scm/` protocol (comment upsert, check result, labels, reviews,
   permissions), with GitHub as the first implementation. The API base URL is configurable for GHES, and
   pagination has no 10-page cap.
-- [ ] **Local use.** A pre-commit hook, and `emissiongate gate --local` before push.
+- [x] **Local use.** *(23 Dec, ADR-0034, [LOCAL.md](LOCAL.md).)* A pre-commit hook, and `emissiongate gate --local` before push.
 - [ ] **Release pipeline.**
   - Semantic versioning, a changelog (release-please or similar) and signed tags.
   - Each release ships: wheel, sdist, image, action tag, SBOM and provenance.

@@ -44,6 +44,7 @@ from emissiongate.core.utilisation import summarise
 from emissiongate.core.verdict import conclusion, verdict
 from emissiongate.orchestrator.budget import Budget, BudgetExceeded
 from emissiongate.orchestrator.configuration import present, trusted_settings
+from emissiongate.orchestrator.local import Local
 from emissiongate.orchestrator.measure import Tracker
 from emissiongate.tools import gitrefs, metrics, tf
 from emissiongate.tools.scm import Scm, ScmError
@@ -94,6 +95,7 @@ class GateRun:
     exit_code: int
     url: str | None = None
     notes: list[str] = field(default_factory=list)
+    failing: bool = False  # whether the check on a pull request would fail
 
 
 @dataclass
@@ -328,6 +330,7 @@ class Gate:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         config_from_base: bool = False,
         plans: PlanFiles | None = None,
+        local: Local | None = None,
     ) -> None:
         if estate_dir is None and (plans is None or config_from_base or settings.ci):
             raise ValueError("a checkout is needed, except to read a plan file outside CI")
@@ -337,6 +340,7 @@ class Gate:
         self.pr, self.repo, self.scm, self.clock = pr, repo, scm, clock
         self.config_from_base = config_from_base
         self.plans = plans
+        self.local = local
 
     def _trusted_settings(
         self, tmp: Path, ledger: Ledger
@@ -421,7 +425,9 @@ class Gate:
                     "--config-from-base reads it"
                 )
         # In CI the tofu data directory is per run and outside the checkout (THREAT_MODEL B2, B3).
-        tofu_data = tmp / "tofu-data" if s.ci else s.cwd / ".eg-cache" / "tofu-data"
+        # A local run keeps it, in the user's own folder: installing the provider is slow.
+        per_run = s.ci and self.local is None
+        tofu_data = tmp / "tofu-data" if per_run else s.cwd / ".eg-cache" / "tofu-data"
         cfg = tf.TofuConfig(
             bin=s.tofu_bin, plugin_dir=s.tofu_plugin_dir, data_dir=tofu_data, sandbox=True
         )
@@ -440,6 +446,18 @@ class Gate:
                 "plan_source": self.plans.source if self.plans else "sandbox",
             },
         )
+        if self.local is not None:
+            c.ledger.append(
+                state=STATE,
+                kind="tool_call",
+                agent="diff_collector",
+                tool="git.compare_local",
+                detail={
+                    "branch": self.local.branch,
+                    "changed": len(self.local.changed),
+                    "uncommitted": len(self.local.uncommitted),
+                },
+            )
         if self.plans is not None:
             shas = [self._commit(c, side, r) for side, r in self._refs()]
             finish = self._finisher(c, run_dir, tracker, t0, started, *shas)
@@ -1096,7 +1114,7 @@ class Gate:
         c.ledger.close()
         failing = conclusion(status, gate_cfg) == "failure"
         exit_code = 1 if failing and self.scm is not None else 0
-        return GateRun(result, comment, run_dir, exit_code, url, c.notes)
+        return GateRun(result, comment, run_dir, exit_code, url, c.notes, failing)
 
 
 def _diff(path: str, old: str, new: str) -> str:
