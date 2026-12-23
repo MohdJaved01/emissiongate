@@ -25,6 +25,12 @@ Verify licences at build time — licences change.
 | git | reads commits; in the container image, from Debian | GPL-2.0 |
 | Debian and `python:3.13-slim-trixie` | base of the container image; each package's licence is in `/usr/share/doc` | various free licences; Python: PSF |
 
+## Test data
+
+| Component | Use | Licence |
+|---|---|---|
+| trivy-checks (Aqua Security), `examples/terraform-plan/tfplan.json` at commit `ebd9a0071b037376575e81198c9ee99a9ee403fb` | a plan written by Terraform 1.9.8, unchanged, in `tests/fixtures/plans/`; not in the wheel or the image | MIT, notice in `tests/fixtures/plans/LICENSE-trivy-checks` |
+
 ## Python libraries
 
 | Library | Licence |

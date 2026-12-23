@@ -1,0 +1,56 @@
+# EmissionGate, step 1 of 2: evaluate, for a repository that plans with real state (docs/PLAN_JSON.md).
+# Save it as .github/workflows/emissiongate-gate.yml on the default branch, next to
+# emissiongate-publish.yml. If you already have a plan job, add its last two steps to that job instead.
+name: emissiongate-gate # emissiongate-publish.yml is triggered by this name
+
+on:
+  pull_request:
+    # Labels too: adding or removing the acceptance label must run the gate again.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths: ["**/*.tf", "**/*.tf.json", "**/*.tofu", "**/*.tofu.json", "**/*.tfvars"]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions: {}
+
+concurrency:
+  group: emissiongate-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  evaluate:
+    # Planning runs the pull request's code with these credentials. So: no forks, and a role that can
+    # read the state and the resources, and nothing else.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # a short-lived AWS session, by OIDC
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: estate
+          fetch-depth: 0
+          persist-credentials: false # the Action refuses a checkout that holds a token
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - uses: opentofu/setup-opentofu@9d84900f3238fab8cd84ce47d658d25dd008be2f # v1.0.8
+        with:
+          tofu_wrapper: false # the wrapper adds text to what `show -json` prints
+      # Terraform works the same way: `terraform` for `tofu`, and hashicorp/setup-terraform.
+      - name: Plan
+        working-directory: estate
+        run: |
+          tofu init -input=false
+          tofu plan -input=false -lock=false -out="$RUNNER_TEMP/plan.bin"
+          tofu show -json "$RUNNER_TEMP/plan.bin" > "$RUNNER_TEMP/plan.json"
+      # The plan holds secrets in plain text. It stays on this runner: never upload it.
+      - uses: MohdJaved01/emissiongate@0000000000000000000000000000000000000000 # replace with a full commit SHA
+        with:
+          command: evaluate
+          path: estate
+          plan-json: ${{ runner.temp }}/plan.json
+          data-origin: customer

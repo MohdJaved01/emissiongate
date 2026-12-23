@@ -183,6 +183,40 @@ def test_telemetry_inside_the_checkout_is_refused(tmp_path: Path) -> None:
     assert proc.returncode == 1 and "outside the pull request" in proc.stderr
 
 
+@pytest.mark.parametrize(
+    "names", [["plan-json"], ["base-plan", "head-plan"]], ids=["one plan", "two plans"]
+)
+def test_plans_are_mounted_read_only_and_never_copied(tmp_path: Path, names: list[str]) -> None:
+    env = {}
+    for name in names:
+        (tmp_path / f"my {name}").write_text("{}", encoding="utf-8")
+        env[name.upper().replace("-", "_")] = (tmp_path / f"my {name}").as_posix()
+    proc = _run("evaluate", tmp_path, **env)
+    assert proc.returncode == 0, proc.stderr
+    (gate,) = [c for c in _calls(tmp_path) if " gate --ci " in c]
+    for name in names:
+        assert f"/my {name},dst=/plans/{name}.json,readonly " in gate
+        assert f"--{name} /plans/{name}.json" in gate.split(" gate --ci ")[1]
+    assert "--network none" in gate
+    assert not list((tmp_path / "emissiongate").rglob("*plan*"))  # it holds secrets
+
+
+@pytest.mark.parametrize("where", ["estate", "other/deep"])
+def test_a_plan_inside_a_checkout_is_refused(tmp_path: Path, where: str) -> None:
+    (tmp_path / "other" / ".git").mkdir(parents=True)
+    (tmp_path / where).mkdir(parents=True, exist_ok=True)
+    plan = tmp_path / where / "plan.json"
+    plan.write_text("{}", encoding="utf-8")
+    proc = _run("evaluate", tmp_path, PLAN_JSON=plan.as_posix())
+    assert proc.returncode == 1 and "outside any checkout" in proc.stderr
+    assert not [c for c in _calls(tmp_path) if "docker run" in c]
+
+
+def test_a_missing_plan_stops_the_step(tmp_path: Path) -> None:
+    proc = _run("evaluate", tmp_path, PLAN_JSON=(tmp_path / "none.json").as_posix())
+    assert proc.returncode == 1 and "plan-json is missing" in proc.stderr
+
+
 def test_publish_never_puts_the_token_on_a_command_line(tmp_path: Path) -> None:
     proc = _run("publish", tmp_path, GITHUB_TOKEN="sentinel-token")
     calls = _calls(tmp_path)

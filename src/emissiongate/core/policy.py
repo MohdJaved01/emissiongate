@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from emissiongate.contracts import Intervention, Resource
+from emissiongate.core.projection import hours_per_year
 
 ALL_INTERVENTIONS: tuple[Intervention, ...] = (
     "rightsize",
@@ -64,6 +65,15 @@ class Policy:
         for rule in policy["protected_tags"]:
             if rule.get("action") not in ("refuse", "restrict"):
                 raise PolicyError(f"unknown protected_tags action: {rule.get('action')!r}")
+        gate = policy.get("gate")
+        if isinstance(gate, dict) and "assumed_schedule" in gate:
+            try:
+                on, off = gate["assumed_schedule"]
+                hours_per_year([(on, "", 1), (off, "", 0)])
+            except (TypeError, ValueError, AttributeError):
+                raise PolicyError(
+                    "gate.assumed_schedule must be a weekly on time and a weekly off time"
+                ) from None
         if suppressions is None or "suppressions" not in suppressions:
             raise PolicyError("suppressions.yaml must contain a 'suppressions' list")
         entries = suppressions["suppressions"] or []

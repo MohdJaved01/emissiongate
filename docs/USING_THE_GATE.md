@@ -116,7 +116,7 @@ emissiongate gate --estate-dir . --base <main commit> --head <PR commit> \
 10. **Find what changed.** Resources are paired by address and marked added, removed or changed. Only
     energy-relevant settings count: instance type, count and region of Auto Scaling groups (with their
     launch templates and schedules), EC2 instances, RDS instances and EBS volumes. Everything else is
-    listed as not carbon-relevant; a tags-only change is no change.
+    listed as not assessed; so is a tags-only change.
 11. **Work out energy and carbon before and after** with the same engine as the sweep: Cloud Carbon
     Footprint watts per vCPU and GPU, memory, data-centre overhead (PUE), then the region's grid
     intensity. Existing resources use their observed utilisation. New resources have no history, so
@@ -238,12 +238,13 @@ Without the Action, copy the workflows:
 - **Credentials.** Plans run with no credentials. The demo estate's provider block uses dummy keys and
   `skip_*` settings; a provider block that expects real credentials will not plan, so the PR is "not
   evaluated".
-- **Real-world HCL.** The safety screen (step 8) refuses data sources, registry or git modules and remote
+- **Real-world HCL.** If your own pipeline plans pull requests, the gate can read that plan instead
+  ([PLAN_JSON.md](PLAN_JSON.md)), and this point and the two around it do not apply. The safety screen (step 8) refuses data sources, registry or git modules and remote
   backends. Most production repositories use at least one, so they would be "not evaluated" until the
   screen has a safe way to plan them.
 - **Provider version.** Only the AWS provider `~> 6.0` from [`versions.tf`](../src/emissiongate/data/tofu/versions.tf) is
   mirrored; other pins fail to initialise.
-- **Coverage.** S3, Lambda, EKS and other resource types are listed as not carbon-relevant.
+- **Coverage.** S3, Lambda, EKS and other resource types are listed as not assessed.
   Only AWS factors are vendored; Azure and Google Cloud need their own factor files.
 - **Real utilisation data** (step 3) and a **pinned version** (step 2).
 - **Cost figures** are synthetic list prices, labelled as such. Without a price the cost is reported as

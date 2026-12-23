@@ -2,7 +2,7 @@
 ## EmissionGate — carbon at merge time: {{ icon }} {{ label }}
 
 {% if seen %}
-**Coverage:** {{ seen }} changed resource{{ "s" if seen != 1 }} seen · {{ rows | length }} quantified · {{ not_quantified | length }} not quantified · {{ other | length }} not carbon-relevant
+**Coverage:** {{ seen }} changed resource{{ "s" if seen != 1 }} seen · {{ quantified }} quantified · {{ not_quantified | length }} not quantified · {{ other | length }} not assessed
 {% else %}
 **Coverage:** no changed resources were read{% if r.status == "not_evaluated" %} (see below){% endif %}
 {% endif %}
@@ -17,13 +17,17 @@ This pull request was **not evaluated**: {{ reason | text(400) }}.{% if unevalua
 {% for row in rows %}
 | {{ row.address | code }} | {{ row.what | text }} | {{ row.basis }} | {{ row.p.kg_co2e_yr_before | kg }} | {{ row.p.kg_co2e_yr_after | kg }}{% if row.p.kg_co2e_yr_after_low is not none %} ({{ row.p.kg_co2e_yr_after_low | kg }}–{{ row.p.kg_co2e_yr_after_high | kg }}){% endif %} | **{{ row.delta | signed }}** |
 {% endfor %}
+{% if quantified > rows | length %}
+
+The {{ rows | length }} largest of {{ quantified }} changes are shown. The net change covers all of them.
+{% endif %}
 
 {% if r.status == "ack_required" %}
-**What to do.** The net increase is at or above {{ gate.ack_kg_co2e_yr | kg }} kgCO2e/yr, so this check fails until a human either commits one of the suggestions below **or** adds the label `{{ gate.ack_label }}` and, as the same person, submits a pull-request review (Comment or Approve) on the latest commit giving the reason. Only someone with write access can accept, and a new push needs a new review. Merging is still your decision.
+**What to do.** The net increase is at or above {{ gate.ack_kg_co2e_yr | kg }} kgCO2e/yr, so this check fails until a human {% if suggestions %}either commits one of the suggestions below **or** {% endif %}adds the label `{{ gate.ack_label }}` and, as the same person, submits a pull-request review (Comment or Approve) on the latest commit giving the reason. Only someone with write access can accept, and a new push needs a new review. Merging is still your decision.
 {% elif r.status == "accepted" %}
 **Accepted** by @{{ r.accepted_by | checked_login }} for {{ r.head_sha[:7] | code }}: “{{ r.accepted_reason | text(500) }}” — recorded in the ledger ({{ (publish_run_id or r.ledger_run_id) | code }}).
 {% elif r.status == "pass_with_warning" %}
-**Warning.** The net increase is above {{ gate.warn_kg_co2e_yr | kg }} kgCO2e/yr. No action is required; please read the suggestions.
+**Warning.** The net increase is above {{ gate.warn_kg_co2e_yr | kg }} kgCO2e/yr. No action is required{% if suggestions %}; please read the suggestions{% endif %}.
 {% endif %}
 {% if suggestions %}
 
@@ -42,9 +46,19 @@ This pull request was **not evaluated**: {{ reason | text(400) }}.{% if unevalua
 {% if not_quantified %}
 
 **Not quantified** (listed, never guessed):
-{% for p in not_quantified %}
+{% for p in not_quantified[:listed] %}
 - {{ p.address | code }}: {{ p.reason | text }}
 {% endfor %}
+{% if not_quantified | length > listed %}
+- and {{ not_quantified | length - listed }} more, in the run's `gate_result.json`
+{% endif %}
+{% endif %}
+{% if r.plan_source == "plan-json" %}
+
+**Source:** the plan your pipeline made against real state. The change is what applying it would do, so it includes changes already merged but not applied, and drift. There are no suggestions in this mode.
+{% elif r.plan_source == "plan-pair" %}
+
+**Source:** the base and head plans your pipeline made. There are no suggestions in this mode.
 {% endif %}
 {% if notes %}
 
@@ -52,7 +66,8 @@ This pull request was **not evaluated**: {{ reason | text(400) }}.{% if unevalua
 {% endif %}
 {% if other %}
 
-**Not carbon-relevant:** {% for c in other %}{{ c.address | code }} ({{ c.change }}){% if not loop.last %}, {% endif %}{% endfor %}
+**Not assessed** (types this check has no figures for, and changes such as tags): {% for c in other[:listed] %}{{ c.address | code }} ({{ c.change }}){% if not loop.last %}, {% endif %}{% endfor %}{% if other | length > listed %}, and {{ other | length - listed }} more in the run's `gate_result.json`{% endif %}
+
 {% endif %}
 
-<sub>Deterministic check, no LLM in CI. Annual, location-based estimates from Cloud Carbon Footprint coefficients (`{{ factors_source }}`), grid tier `annual`. Assumed figures are always shown with their range. Data origin: {{ r.data_origin or "not declared" }}.{% if usd is not none %} Prices are synthetic.{% endif %} This check ran in {{ "%.1f" | format(runtime_s) }} s{% if energy_wh is not none %}; its own energy ≈ {{ "%.3f" | format(energy_wh) }} Wh ({{ energy_label | text(20) }}, CodeCarbon; hosted runners expose no hardware counters){% endif %}. EmissionGate never pushes, approves or merges. Ledger run {{ r.ledger_run_id | code }}{% if r.projection_event_id %}, projections #{{ r.projection_event_id }}{% endif %}{% if publish_run_id %}; published by run {{ publish_run_id | code }}{% endif %}; base {{ r.base_sha[:7] | code }}, head {{ r.head_sha[:7] | code }}.</sub>
+<sub>Deterministic check, no LLM in CI. Annual, location-based estimates from Cloud Carbon Footprint coefficients (`{{ factors_source }}`), grid tier `annual`. Assumed figures are always shown with their range. Data origin: {{ r.data_origin or "not declared" }}.{% if usd is not none %} Prices are synthetic.{% endif %} This check ran in {{ "%.1f" | format(runtime_s) }} s{% if energy_wh is not none %}; its own energy ≈ {{ "%.3f" | format(energy_wh) }} Wh ({{ energy_label | text(20) }}, CodeCarbon; hosted runners expose no hardware counters){% endif %}. EmissionGate never pushes, approves or merges. Ledger run {{ r.ledger_run_id | code }}{% if r.projection_event_id %}, projections #{{ r.projection_event_id }}{% endif %}{% if publish_run_id %}; published by run {{ publish_run_id | code }}{% endif %}{% if r.base_sha and r.plan_source != "plan-json" %}; base {{ r.base_sha[:7] | code }}{% endif %}{% if r.head_sha %}; head {{ r.head_sha[:7] | code }}{% endif %}.</sub>

@@ -296,6 +296,7 @@ class GateResult(Frozen):
     ledger_run_id: str
     projection_event_id: int | None = None  # ledger event holding every projection
     data_origin: DataOrigin | None = None  # EG_DATA_ORIGIN; None: not declared (invariant 12)
+    plan_source: PlanSource = "sandbox"  # "sandbox" | "plan-json" | "plan-pair" (ADR-0031)
 
 
 class GateEvaluation(Frozen):

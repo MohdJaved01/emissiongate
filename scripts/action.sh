@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # What the GitHub Action runs (action.yml, ADR-0030). Linux, with Docker.
 #
-#   action.sh evaluate       plan the pull request and write the evaluation: no token, no network
+#   action.sh evaluate       plan the pull request, or read the plans given, and write the evaluation:
+#                            no token, no network
 #   action.sh publish        comment and set the check: the token, and GitHub's API only
 #   action.sh check-egress   prove the publish network's restriction; no token needed (CI)
 #
@@ -57,13 +58,26 @@ report() {  # $1: image, $2: status when the run left no result
     | tee -a "${GITHUB_OUTPUT:-/dev/null}"
 }
 
+plan_file() {  # $1: name, $2: path. Checked here: inside the container every path looks right.
+  local file dir
+  file="$(realpath -e "$2")" || fail "$1 is missing: did the step that writes it run?"
+  [[ -f "$file" && "$file" != *,* ]] || fail "$1 must be a plain file, without a comma in its path"
+  dir="$file"
+  while [ "$dir" != "$(dirname "$dir")" ]; do
+    dir="$(dirname "$dir")"
+    [ ! -e "$dir/.git" ] || fail "$1 must be outside any checkout, for example in \$RUNNER_TEMP"
+  done
+  plans+=(--mount "type=bind,src=$file,dst=/plans/$1.json,readonly")
+  options+=("--$1" "/plans/$1.json")
+}
+
 evaluate() {
   [ -z "${GITHUB_TOKEN:-}" ] || fail "evaluate plans untrusted code and must not be given a token"
   need BASE_SHA '[0-9a-f]{40}' "base-sha must be a full commit SHA"
   need HEAD_SHA '[0-9a-f]{40}' "head-sha must be a full commit SHA"
   need PR_NUMBER '[1-9][0-9]*' "pr-number is missing: run evaluate on pull_request"
   need EG_DATA_ORIGIN 'synthetic|customer' "data-origin must be synthetic or customer"
-  local estate telemetry=() img code=0
+  local estate telemetry=() plans=() options=() img code=0
   estate="$(realpath -e "${TARGET:?}")"
   [ -d "$estate/.git" ] || fail "path must be the root of the pull request's checkout"
   ! grep -qsiE 'extraheader|://[^/[:space:]]+@' "$estate/.git/config" \
@@ -74,13 +88,17 @@ evaluate() {
     [[ "$data/" != "$estate/"* ]] || fail "telemetry must be outside the pull request's checkout"
     telemetry=(-v "$data:/data:ro" -e EG_DATA_DIR=/data)
   fi
+  if [ -n "${PLAN_JSON:-}" ]; then plan_file plan-json "$PLAN_JSON"; fi
+  if [ -n "${BASE_PLAN:-}" ]; then plan_file base-plan "$BASE_PLAN"; fi
+  if [ -n "${HEAD_PLAN:-}" ]; then plan_file head-plan "$HEAD_PLAN"; fi
   img="$(image)"
   fresh "$work/out"
   fresh "$evidence"
   said docker run "${locked[@]}" --network none -v "$estate:/estate:ro" -v "$work/out:/work" \
-    ${telemetry[@]+"${telemetry[@]}"} -e EG_DATA_ORIGIN -e EG_COUNTRY_ISO "$img" \
+    ${telemetry[@]+"${telemetry[@]}"} ${plans[@]+"${plans[@]}"} \
+    -e EG_DATA_ORIGIN -e EG_COUNTRY_ISO "$img" \
     gate --ci --config-from-base --estate-dir /estate --base "$BASE_SHA" --head "$HEAD_SHA" \
-    --pr "$PR_NUMBER" --repo "${GITHUB_REPOSITORY:?}" || code=$?
+    --pr "$PR_NUMBER" --repo "${GITHUB_REPOSITORY:?}" ${options[@]+"${options[@]}"} || code=$?
   report "$img" refused  # the ledger is kept also when the run failed
   return "$code"
 }

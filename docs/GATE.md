@@ -62,20 +62,34 @@ PR event (*.tf changed)
   → Reporter     one sticky comment, the check result, ledger artifact, prediction record
 ```
 
+### 3b. Plans made elsewhere (plan-JSON mode, ADR-0031)
+
+`gate --plan-json` reads one plan made against real state, and `--base-plan` with `--head-plan` compares
+two. They replace the first two steps of the Diff Collector: the gate then runs no OpenTofu and no code from
+the pull request. The rest is the same, except that there are no suggestions, because the gate cannot plan
+them. How to use it, with recipes: [PLAN_JSON.md](PLAN_JSON.md).
+
 ### Carbon-relevant attributes
+
+Resources are read in every module. Instances of one resource (`count`, `for_each`) are one row with their
+number when they are alike, and separate rows when they are not.
 
 | Resource | Attributes read | Delta comes from |
 |---|---|---|
-| `aws_launch_template` + `aws_autoscaling_group` | `instance_type`, `desired_capacity`, `region` (provider) | type, count, region |
-| `aws_autoscaling_schedule` | `recurrence`, `time_zone`, `desired_capacity` | hours on |
+| `aws_launch_template` + `aws_autoscaling_group` | `instance_type`, `desired_capacity` within `min_size` and `max_size`, `region` | type, count, region |
+| `aws_autoscaling_schedule` | `recurrence`, `time_zone`, `desired_capacity` within its `min_size` and `max_size`, `end_time` | hours on, and the size while on |
 | `aws_instance` | `instance_type`, `region` | type, region |
-| `aws_db_instance` | `instance_class`, `multi_az`, `allocated_storage` | class, storage |
+| `aws_db_instance` | `instance_class`; with `multi_az` it is "not quantified", because the standby is not modelled yet | class |
 | `aws_ebs_volume` | `size`, `type` | storage |
 | `aws_s3_bucket_lifecycle_configuration` | transitions, expiration | storage class (≈ 0 under CCF) |
-| anything else | — | listed as "not carbon-relevant" or "not quantified" |
+| anything else | — | listed as "not assessed" |
 
-Region comes from the resource's provider configuration in the plan JSON. Tags-only changes produce
-"no carbon-relevant change" and no comment.
+Region comes from the resource itself when the plan has it (its `region` attribute or ARN), then from its
+provider: a constant region, or the one region the provider's other resources are in. The availability zone
+comes last. If none settles it, the resource is "not quantified", and the comment says that a move to
+another region would not show. A value the plan does not
+give is never replaced by a default: a group pinned to an older launch template version, or one with a mixed
+instances policy, is "not quantified" too. A change that moves no figure, to a tag or a disk size, is listed as "not assessed".
 
 ## 4. Projection rules (METHODOLOGY §3b)
 
@@ -92,6 +106,7 @@ Region comes from the resource's provider configuration in the plan JSON. Tags-o
 
 | Failure | Response | Check |
 |---|---|---|
+| a given plan file is missing, refused or incomplete | comment "not evaluated" with the reason; nothing from the plan is quoted | ❌ fail (`gate.not_evaluated_conclusion`) |
 | plan fails on base or head | comment "not evaluated: plan failed", stderr tail in the ledger | pass (neutral) |
 | instance type or region not in the factors file | resource listed as "not quantified"; coverage shown | follows thresholds on what was quantified |
 | no telemetry for a changed resource | treated as new: assumption band | as computed |

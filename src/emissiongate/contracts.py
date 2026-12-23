@@ -273,6 +273,11 @@ class GateSuggestion(Frozen):
     ledger_event_id: int | None = None
 
 
+# Where the gate's plans came from: made by the gate offline, or by the customer's plan job, either
+# one against real state or one for each side (ADR-0031).
+PlanSource = Literal["sandbox", "plan-json", "plan-pair"]
+
+
 class GateResult(Frozen):
     pr_number: int
     base_sha: str
@@ -289,6 +294,7 @@ class GateResult(Frozen):
     ledger_run_id: str
     projection_event_id: int | None = None  # ledger event holding every projection
     data_origin: DataOrigin | None = None  # EG_DATA_ORIGIN; None: not declared (invariant 12)
+    plan_source: PlanSource = "sandbox"
 
 
 class GateEvaluation(Frozen):
