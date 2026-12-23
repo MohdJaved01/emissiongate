@@ -44,6 +44,8 @@ repositories had fifty copies.
 - The ledger and the evidence name every source: the commit, or the SHA-256 of the organisation's file.
 - A resource without an `Environment` or `Owner` tag no longer gets a suggestion in the gate. The comment
   names the reason. One protected instance of a `for_each` protects the block they share.
+- `rightsize` and `graviton` edit the launch template. When another group uses the same template, they are no
+  longer suggested: the other group may be protected, and its carbon was not counted.
 - A broken file on the default branch fails every pull request until it is fixed. The pull request that breaks it is itself
   checked with the old file, so run `emissiongate config validate` in it.
 - **A repository can raise a threshold its organisation set.** Bounds, "only stricter" and per-path settings are

@@ -43,8 +43,12 @@ from emissiongate.core.regions import region_time_zone
 from emissiongate.core.utilisation import summarise
 from emissiongate.core.verdict import conclusion, verdict
 from emissiongate.orchestrator.budget import Budget, BudgetExceeded
+<<<<<<< HEAD
 from emissiongate.orchestrator.configuration import present, trusted_settings
 from emissiongate.orchestrator.local import Local
+=======
+from emissiongate.orchestrator.configuration import trusted_settings, unread
+>>>>>>> enterprise/e2-config
 from emissiongate.orchestrator.measure import Tracker
 from emissiongate.tools import gitrefs, metrics, tf
 from emissiongate.tools.scm import Scm, ScmError
@@ -306,14 +310,22 @@ def upsert(ledger: Ledger, scm: Scm, pr: int, comment: str, state: str) -> str |
     return url
 
 
+def _own_template(unit: Unit, head: dict[str, Unit]) -> bool:
+    """Whether the launch template with the group's name, which `rightsize` and `graviton` edit, is
+    the one it uses, and nothing else does. Otherwise the edit changes another group too, whose
+    tags may protect it and whose carbon the suggestion does not count."""
+    template = ("", f"aws_launch_template.{unit.name}")
+    return [u.group for u in head.values() if template in u.parts] == [unit.group]
+
+
 def _limited_note(limited: list[tuple[str, list[str]]]) -> str:
     """One line however many resources there are: GitHub refuses a comment that is too long."""
     why = sorted({b for _, blocked in limited for b in blocked})
     where = [address[:200] for address, _ in limited[:3]]
     return (
         f"policy limits the suggestions for {len(limited)} resource{'s' * (len(limited) > 1)} "
-        f"({', '.join(where)}{', ...' if len(limited) > 3 else ''}): "
-        f"{', '.join(b[:100] for b in why[:5])}{', ...' if len(why) > 5 else ''}"
+        f"({', '.join(b[:40] for b in why[:4])}{', ...' if len(why) > 4 else ''}): "
+        f"{', '.join(where)}{', ...' if len(limited) > 3 else ''}"
     )
 
 
@@ -418,12 +430,8 @@ class Gate:
             prices=prices,
         )
         if self.estate_dir is not None and not self.config_from_base:
-            unread = present(self.estate_dir, self.base_ref)
-            if unread:
-                c.notes.append(
-                    f"the repository's configuration ({', '.join(unread)}) was not read; "
-                    "--config-from-base reads it"
-                )
+            note = unread(self.estate_dir, self.base_ref, ledger, STATE)
+            c.notes += [note] if note else []
         # In CI the tofu data directory is per run and outside the checkout (THREAT_MODEL B2, B3).
         # A local run keeps it, in the user's own folder: installing the provider is slow.
         per_run = s.ci and self.local is None
@@ -835,6 +843,7 @@ class Gate:
                 limited.append((p.address, blocked))
             if not allowed:
                 continue
+            own_template = _own_template(unit, head)
             spec = factors.instance(unit.instance_type).value
             options: list[tuple[str, dict[str, str], pj.UnitState, float]] = []
             if spec.arch == "x86_64" and not spec.gpu_count:
@@ -876,7 +885,7 @@ class Gate:
                     options.append(("rightsize", {"target_instance_type": t}, state, u_new))
                     break
             for template, params, state, u in options:
-                if template not in allowed:
+                if template not in allowed or (template != "schedule" and not own_template):
                     continue
                 c.budget.check()
                 try:

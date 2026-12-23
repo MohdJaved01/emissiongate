@@ -711,5 +711,28 @@ def test_a_sensitive_tag_refuses(tmp_path: Path) -> None:
 def test_many_limited_resources_make_one_short_note() -> None:
     from emissiongate.orchestrator.gate import _limited_note
 
-    note = _limited_note([(f"module.m.{WEB}_{n}", ["missing-tag:Owner"]) for n in range(500)])
-    assert "for 500 resources" in note and "missing-tag:Owner" in note and len(note) < 400
+    note = _limited_note([(f"module.m{'x' * 90}.{n}", ["missing-tag:Owner"]) for n in range(500)])
+    assert note.startswith("policy limits the suggestions for 500 resources (missing-tag:Owner)")
+    assert len(note) < 700
+
+
+def test_a_template_that_two_groups_share_is_not_edited() -> None:
+    """`rightsize` and `graviton` change the launch template, so they would change both groups."""
+    from emissiongate.orchestrator.gate import _own_template
+
+    def fleet(template: str, *groups: str) -> dict:
+        def block(g: str) -> dict:
+            ref = d.refs(f"aws_launch_template.{template}.id", f"aws_launch_template.{template}")
+            return d.config(g, {"launch_template": [{"id": ref}]})
+
+        made = [d.change(g, "create", None, d.asg(3, version=None, arn=None)) for g in groups]
+        lt = f"aws_launch_template.{template}"
+        made.append(d.change(lt, "create", None, d.template()))
+        return one(d.plan(made, configs=[*map(block, groups), d.config(lt)]))[0]["after"]
+
+    alone, both = fleet("web", WEB), fleet("web", WEB, f"{WEB}_dr")
+    other = fleet("shared", WEB)
+    assert all(u.instance_type for units in (alone, both, other) for u in units.values())
+    assert _own_template(alone[WEB], alone)
+    assert not _own_template(both[WEB], both)
+    assert not _own_template(other[WEB], other)

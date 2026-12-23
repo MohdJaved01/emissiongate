@@ -48,6 +48,8 @@ def config_validate(
 
     try:
         configs = [organisation(org_config)[0]] if org_config else []
+        if path.is_symlink() or path.parent.is_symlink():
+            raise ConfigError("the gate does not follow a symlink")
         if not path.is_file():
             raise ConfigError("there is no such file")
         if path.name != "config.yml":
