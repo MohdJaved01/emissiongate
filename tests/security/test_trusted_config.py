@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -278,6 +279,20 @@ def test_config_yml_comes_from_the_base_commit_after_the_organisations(tmp_path:
     assert "organisation:sha256:" in source and source.endswith(
         f" + commit:{base}:.emissiongate/config.yml"
     )
+    from emissiongate.core.ledger import Ledger
+    from emissiongate.orchestrator.configuration import trusted_settings
+
+    clock = lambda: datetime(2026, 12, 23, tzinfo=UTC)  # noqa: E731
+    s = dataclasses.replace(
+        load_settings(tmp_path / "elsewhere", ci=True), org_config=tmp_path / "org"
+    )
+    (tmp_path / "t").mkdir()
+    ledger = Ledger(tmp_path / "ledger.sqlite", "t", clock)
+    used, _ = trusted_settings(s, repo, "main", tmp_path / "t", ledger, "TEST")
+    ledger.close()
+    gate_cfg = used.policy()["gate"]
+    assert gate_cfg["not_evaluated_conclusion"] == "neutral"  # the repository's, over the other
+    assert (gate_cfg["warn_kg_co2e_yr"], gate_cfg["ack_kg_co2e_yr"]) == (3, 100)
 
 
 @pytest.mark.parametrize(
