@@ -4,6 +4,7 @@ launch template. No tofu needed: the documents have the shape `tofu show -json` 
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import plandocs as d
@@ -743,6 +744,12 @@ def test_a_template_that_two_groups_share_is_not_edited() -> None:
     assert _own_template(alone[WEB], alone, code)
     assert not _own_template(both[WEB], both, code)
     assert not _own_template(other[WEB], other, code)
+    fleet = (
+        'resource "aws_ec2_fleet" "dr" {\n  launch_template_config {\n'
+        "    launch_template_specification {\n      launch_template_name = REF\n"
+        '      version = "1"\n    }\n  }\n}\n'
+    )
+    node = 'resource "aws_eks_node_group" "dr" {\n  launch_template {\n    id = REF\n  }\n}\n'
     # uses that the plan does not resolve
     mixed = group.replace('"web" {', '"web_dr" {')
     for extra in (
@@ -752,7 +759,28 @@ def test_a_template_that_two_groups_share_is_not_edited() -> None:
         {"dr.tf.json": '{"locals": {"t": "${aws_launch_template.web.id}"}}'},
         {"dr.tf": "x = aws_launch_template.web.id\ny = (\n"},
         {"dr.tf": None},
+        {"dr.tf": "locals {\n  t = resource.aws_launch_template.web.id\n}\n"},
+        {"dr.tf": "locals {\n  t = (aws_launch_template\n  .web.id)\n}\n"},
+        {"dr.tf": "locals {\n  t = aws_launch_template\n}\n"},
+        # named without a reference, or through something that hides which one it is
+        {"dr.tf": fleet.replace("REF", '"web"')},
+        {"dr.tf": fleet.replace("REF", "var.template")},
+        {"dr.tf": fleet.replace("REF", "data.aws_launch_template.b.name")},
+        {"dr.tf": node.replace("REF", '"lt-0a1b2c3d"')},
+        {
+            "dr.tf": node.replace(
+                "launch_template {", 'dynamic "launch_template" {\n  content {'
+            ).replace("REF", '"lt-0a1b2c3d"')
+            + "}\n"
+        },
+        {"dr.tf.json": '{"resource": {"aws_x": {"i": {"launch_template": {"id": "lt-1"}}}}}'},
     ):
         assert not _own_template(alone[WEB], alone, code | extra), extra
     others = {"b.tf": group.replace("web", "web_b"), "c.tf": "# my.aws_launch_template.web\n"}
     assert _own_template(alone[WEB], alone, code | others)
+    others["d.tf"] = fleet.replace("REF", "aws_launch_template.b.name")
+    others["e.tf"] = node.replace("REF", "aws_launch_template.b[0].id")
+    assert _own_template(alone[WEB], alone, code | others)
+    # a group in another module, whose template the plan does not show
+    unknown = replace(alone[WEB], group="x", module="module.m", parts=())
+    assert not _own_template(alone[WEB], alone | {"dr": unknown}, code)
