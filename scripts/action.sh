@@ -26,7 +26,7 @@ api_url="${GITHUB_API_URL:-https://api.github.com}"
 API_HOST="${BASH_REMATCH[1]}"
 
 image() {  # the image to run: the one asked for, the published one, or one built from this commit
-  local lock="$here/../image.lock" published=""
+  local lock="$here/../image.lock" label=io.github.mohdjaved01.emissiongate.inputs published inputs
   if [ -n "${IMAGE:-}" ] && [ "$IMAGE" != build ]; then
     [[ "$IMAGE" =~ @sha256:[0-9a-f]{64}$ || "$IMAGE" == emissiongate:ci ]] \
       || fail "image must be pinned by digest (name@sha256:…)"
@@ -34,14 +34,17 @@ image() {  # the image to run: the one asked for, the published one, or one buil
     return
   fi
   # The published image, only if it was built from the same files as this commit (ADR-0035).
-  if [ -z "${IMAGE:-}" ] && [ "$(sed -n 's/^inputs //p' "$lock")" = "$("$here/image_inputs.sh")" ]; then
+  inputs="$("$here/image_inputs.sh")" || fail "the files of this Action cannot be hashed"
+  if [ -z "${IMAGE:-}" ] && [ "$(sed -n 's/^inputs //p' "$lock")" = "$inputs" ]; then
     published="$(sed -n 's/^image //p' "$lock")"
     [[ "$published" =~ ^[a-z0-9./_-]+@sha256:[0-9a-f]{64}$ ]] || fail "image.lock does not name an image by digest"
-    if docker pull --quiet "$published" > /dev/null; then
+    # The image says itself what it was built from: the two lines of image.lock are written by hand.
+    if docker pull --quiet "$published" > /dev/null \
+      && [ "$(docker image inspect --format "{{index .Config.Labels \"$label\"}}" "$published")" = "$inputs" ]; then
       echo "$published"
       return
     fi
-    echo "::notice title=EmissionGate::the published image cannot be pulled here, so it is built" >&2
+    echo "::notice title=EmissionGate::the published image cannot be used here, so it is built" >&2
   fi
   # The ID, not a tag: on a shared host another job could move a tag between two uses.
   docker build --quiet "$here/.." || fail "the image did not build"

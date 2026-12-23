@@ -13,6 +13,7 @@ concurrency:
 
 env:
   NAME: ghcr.io/mohdjaved01/emissiongate
+  LABEL: io.github.mohdjaved01.emissiongate.inputs # what action.sh and release.yml compare
   BUILDX_NO_DEFAULT_ATTESTATIONS: "1" # ours are signed; one manifest per architecture stays one
 
 jobs:
@@ -37,7 +38,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Build
-        run: docker build --tag emissiongate:ci .
+        run: docker build --label "$LABEL=$(scripts/image_inputs.sh)" --tag emissiongate:ci .
       - name: Test what will be pushed
         run: scripts/check_image.sh emissiongate:ci
       - name: Software bill of materials (CycloneDX)
@@ -135,7 +136,7 @@ jobs:
             --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/image.yml@refs/heads/main" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
           {
-            echo "Replace the last two lines of \`image.lock\` with:"
+            echo "Put these two lines at the end of \`image.lock\`, in place of older ones:"
             echo '```'
             echo "inputs $(scripts/image_inputs.sh)"
             echo "image $IMAGE"

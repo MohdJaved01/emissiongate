@@ -38,8 +38,8 @@ The latest minor release and the one before it receive security fixes.
 
 ## Verifying a release
 
-Everything a release contains was built by this repository's workflows from a commit on `main`, and says so
-in a signed statement that anyone can check ([ADR-0035](docs/adr/0035-release-pipeline.md)). You need the
+The image, the wheel and the sdist were built by this repository's workflows from a commit on `main`, and each has
+a signed statement that says so and that anyone can check ([ADR-0035](docs/adr/0035-release-pipeline.md)). You need the
 [GitHub CLI](https://cli.github.com), signed in. The release notes name the image by digest.
 
 ```bash
@@ -55,10 +55,11 @@ cosign verify ghcr.io/mohdjaved01/emissiongate@sha256:DIGEST \
 # the wheel and the sdist, after downloading them from the release
 gh attestation verify emissiongate-0.2.0-py3-none-any.whl --repo MohdJaved01/emissiongate \
   --signer-workflow MohdJaved01/emissiongate/.github/workflows/release.yml
-sha256sum --check SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-The files `image-amd64.cdx.json` and `image-arm64.cdx.json` in a release list what is in the image (CycloneDX).
+The files `image-amd64.cdx.json` and `image-arm64.cdx.json` in a release list what is in the image (CycloneDX). They are
+copies of statements signed for the image; the release workflow checked them, and `SHA256SUMS` covers them.
 The signature proves where a file came from. It does not say that the software has no flaws.
 
 ## Scope

@@ -17,7 +17,9 @@ licences of its parts require.
 - **`image.lock` ties a commit to an image.** It holds the image's digest and a hash over every file the image is
   built from (`scripts/image_inputs.sh`: the Dockerfile and what `.dockerignore` lets in). The Action uses the
   published image only if the hash fits its own files, and builds otherwise. So pinning the Action's commit still
-  pins the engine, and an outdated lock costs time, never correctness. A tag is never used to find an image.
+  pins the engine, and an outdated lock costs time, never correctness. The image carries
+  the same hash as a label, set by the workflow that builds it; the Action and the release compare that too, because the two
+  lines of `image.lock` are copied by hand. A tag is never used to find an image.
 - **The image is built only from `main`, by hand,** in a workflow of its own. It pushes exactly the image that
   passed `check_image.sh`, for each architecture on its own hardware, with no rebuild in between.
 - **No signing keys.** Provenance and the SBOM (CycloneDX, made by Syft) are signed attestations, and cosign signs
@@ -41,4 +43,5 @@ licences of its parts require.
 - The registry's first package is private until the owner makes it public. The Action then builds the image instead.
 - Two builds of one commit do not give the same digest: `git` comes from Debian at its current version. The
   attestation says which run made an image; it cannot be reproduced bit for bit.
-- Whoever can run workflows on `main` can publish an image. Branch protection and a second reviewer are E7.
+- Whoever can write to `main` can publish an image, and whoever can push a `v*` tag can release from a commit of their
+  own, without the checks. Today that is the owner alone. Rules for branches and tags and a second reviewer are E7.

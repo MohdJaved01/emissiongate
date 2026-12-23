@@ -95,13 +95,15 @@ def test_the_hash_ignores_the_rest(repo: Path) -> None:
             assert re.fullmatch(r"![\w./-]+", line) and (ROOT / line[1:]).exists()
 
 
-def _image(root: Path, image: str = "", pull: str = "true") -> tuple[int, str, list[str]]:
+def _image(
+    root: Path, image: str = "", pull: str = "true", label: str = "$(bash scripts/image_inputs.sh)"
+) -> tuple[int, str, list[str]]:
     """The Action's `image` function with a `docker` that records what it is asked."""
     script = _text("scripts/action.sh")
     function = re.search(r"^image\(\) \{.*?^\}", script, re.M | re.S).group(0)  # type: ignore[union-attr]
     stub = (
         'docker() { echo "$*" >> calls; '
-        f'if [ "$1" = pull ]; then {pull}; else echo sha256:built; fi; }}\n'
+        f'case "$1" in pull) {pull} ;; image) echo "{label}" ;; *) echo sha256:built ;; esac; }}\n'
         'fail() { echo "$*" >&2; exit 1; }\nhere="$PWD/scripts"\nset -euo pipefail\n'
     )
     (root / "calls").unlink(missing_ok=True)
@@ -111,8 +113,11 @@ def _image(root: Path, image: str = "", pull: str = "true") -> tuple[int, str, l
 
 
 def test_the_action_uses_the_published_image_only_for_the_same_files(repo: Path) -> None:
-    assert _image(repo) == (0, PUBLISHED, ["pull"])
+    assert _image(repo) == (0, PUBLISHED, ["pull", "image"])
     assert _image(repo, pull="false") == (0, "sha256:built", ["pull", "build"])  # still private
+    # the digest of an older image, beside the right hash
+    assert _image(repo, label="0" * 64) == (0, "sha256:built", ["pull", "image", "build"])
+    assert _image(repo, label="") == (0, "sha256:built", ["pull", "image", "build"])
     assert _image(repo, image="build") == (0, "sha256:built", ["build"])
     assert _image(repo, image=f"x@{DIGEST}") == (0, f"x@{DIGEST}", [])
     lock(repo, "ghcr.io/o/r:latest")
@@ -193,6 +198,14 @@ def test_a_release_checks_first_and_each_job_can_do_only_its_part() -> None:
         "--source-ref refs/heads/main",
     ):
         assert part in check
+    text = _text(".github/workflows/release.yml")
+    assert text.count("gh attestation verify") == text.count("--source-ref refs/heads/main") == 2
+    # the same label where it is written and where it is compared
+    image = yaml.safe_load(_text(".github/workflows/image.yml"))
+    label = image["env"]["LABEL"]
+    assert label in check and label in _text("scripts/action.sh")
+    build = next(s["run"] for s in image["jobs"]["build"]["steps"] if s.get("name") == "Build")
+    assert '--label "$LABEL=$(scripts/image_inputs.sh)"' in build
     assert "secrets." not in _text(".github/workflows/release.yml")
 
 

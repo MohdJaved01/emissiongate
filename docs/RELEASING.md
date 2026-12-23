@@ -37,8 +37,10 @@ These need the owner, in a browser or with their own login:
 - **Immutable releases:** *Settings → General → Releases*. A release's tag and files can then not be changed,
   and GitHub signs a statement about them.
 - **PyPI (optional).** On pypi.org, add a trusted publisher for the project `emissiongate`: this repository,
-  workflow `release.yml`, environment `pypi`. Create that environment in the repository, then set the
-  repository variable `PYPI` to `true`. No token is stored. Check first that the name is free.
+  workflow `release.yml`, environment `pypi`. Create that environment in the repository with yourself as
+  a required reviewer, then set the repository variable `PYPI` to `true`. No token is stored. Check first that the name is free.
+- **Who may tag:** *Settings → Rules*, a tag ruleset for `v*` that restricts creation. The checks before a release run
+  from the tag's own copy of the workflow, so whoever can push a tag on any commit can leave them out.
 - **Marketplace (optional).** Edit the release and tick *Publish this Action to the GitHub Marketplace*.
 
 ## A security fix

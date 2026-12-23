@@ -44,6 +44,10 @@ jobs:
           IMAGE: ${{ steps.check.outputs.image }}
         run: |
           docker pull --quiet "$IMAGE" # without a login
+          label='{{index .Config.Labels "io.github.mohdjaved01.emissiongate.inputs"}}'
+          if [ "$(docker image inspect --format "$label" "$IMAGE")" != "$(scripts/image_inputs.sh)" ]; then
+            echo "::error::the image in image.lock was not built from this commit's files"; exit 1
+          fi
           gh attestation verify "oci://$IMAGE" --repo "$GITHUB_REPOSITORY" \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/image.yml" --source-ref refs/heads/main
 
@@ -120,7 +124,7 @@ jobs:
           while read -r arch digest; do
             gh attestation verify "oci://${IMAGE%@*}@$digest" --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/image.yml" \
-              --predicate-type https://cyclonedx.org/bom --format json \
+              --source-ref refs/heads/main --predicate-type https://cyclonedx.org/bom --format json \
               --jq '.[0].verificationResult.statement.predicate' > "image-$arch.cdx.json"
             jq -e .bomFormat "image-$arch.cdx.json" > /dev/null
           done < "$RUNNER_TEMP/platforms"
