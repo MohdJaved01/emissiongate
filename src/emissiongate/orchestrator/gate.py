@@ -43,12 +43,8 @@ from emissiongate.core.regions import region_time_zone
 from emissiongate.core.utilisation import summarise
 from emissiongate.core.verdict import conclusion, verdict
 from emissiongate.orchestrator.budget import Budget, BudgetExceeded
-<<<<<<< HEAD
-from emissiongate.orchestrator.configuration import present, trusted_settings
-from emissiongate.orchestrator.local import Local
-=======
 from emissiongate.orchestrator.configuration import trusted_settings, unread
->>>>>>> enterprise/e2-config
+from emissiongate.orchestrator.local import Local
 from emissiongate.orchestrator.measure import Tracker
 from emissiongate.tools import gitrefs, metrics, tf
 from emissiongate.tools.scm import Scm, ScmError
