@@ -218,7 +218,7 @@ def test_the_example_workflows_use_the_action_as_it_expects() -> None:
 
 
 def test_ci_lints_every_workflow_it_ships() -> None:
-    """zizmor skips a directory that is not `.github/workflows`, so the examples are named as files."""
+    """zizmor skips directories other than `.github/workflows`, so CI names the examples."""
     lint = _load(ROOT / ".github" / "workflows" / "ci.yml")["jobs"]["workflow-lint"]["steps"]
     (actionlint,) = [s["run"] for s in lint if '/actionlint"' in s.get("run", "")]
     (zizmor,) = [s["run"] for s in lint if s.get("run", "").startswith("zizmor ")]
