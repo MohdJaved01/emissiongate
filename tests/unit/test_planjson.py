@@ -4,6 +4,7 @@ launch template. No tofu needed: the documents have the shape `tofu show -json` 
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import plandocs as d
@@ -643,3 +644,149 @@ def test_a_plan_written_by_terraform() -> None:
     assert (unit.instance_type, unit.count, unit.region) == ("t2.micro", 1, "us-west-1")
     assert not unit.missing
     assert c.after == compare(view(sides.before), view(planjson.planned(doc))).after
+
+
+# --- guardrails on suggestions (invariant 6): every instance, and no tag nobody can read ----
+
+
+def tag(key: str, value: str) -> dict:
+    return {"key": key, "value": value, "propagate_at_launch": True}
+
+
+FULL = [tag("Environment", "dev"), tag("Owner", "x")]
+
+
+def guarded(tmp_path: Path, *tags: list | None, **change: object) -> tuple[list, list, list]:
+    """(allowed, blocked, suppressed) for a new group with one instance per entry of `tags`."""
+    from types import SimpleNamespace
+
+    from emissiongate.config import load_settings
+    from emissiongate.contracts import Resource
+    from emissiongate.core.policy import Policy
+    from emissiongate.orchestrator.gate import Gate
+
+    made = []
+    for n, t in enumerate(tags):
+        values = d.asg(3, name=f"web-{n}", arn=None, tag=t)
+        if t is None:
+            del values["tag"]
+        made.append(d.change(f'{WEB}["{n}"]', "create", None, values, **change))
+    template = d.change("aws_launch_template.t", "create", None, d.template())
+    sides, _ = one(d.plan([*made, template], configs=[d.ASG_CONFIG, d.TEMPLATE_CONFIG]))
+    unit = sides["after"][WEB] if len(tags) > 1 else sides["after"][f'{WEB}["0"]']
+    s = load_settings(tmp_path, ci=True)
+    ctx = SimpleNamespace(policy=Policy.from_docs(s.policy(), s.suppressions()))
+    r = Resource(resource_id="web", kind="ec2_asg", region="eu-west-1", tags=unit.tags)
+    return Gate(s, tmp_path, "b", "h")._guardrails(ctx, r, unit)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_one_protected_instance_protects_the_block_they_share(tmp_path: Path, order: int) -> None:
+    both = [FULL, [*FULL, tag("Role", "DR")]][::order]
+    assert guarded(tmp_path, *both)[:2] == ([], ["tag:Role=DR"])
+    allowed, blocked, _ = guarded(tmp_path, FULL, FULL)
+    assert "schedule" in allowed and blocked == []
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    [
+        [*FULL, {"key": "Role"}],  # the value is known only after apply
+        [*FULL, {"value": "DR"}],
+        [*FULL, None],
+        None,  # all of them
+    ],
+)
+def test_a_tag_the_plan_does_not_say_refuses(tmp_path: Path, hidden: list | None) -> None:
+    allowed, blocked, _ = guarded(tmp_path, FULL, hidden)
+    assert allowed == [] and "unknown-tag:Role" in blocked
+
+
+def test_a_sensitive_tag_refuses(tmp_path: Path) -> None:
+    mask = {"tag": [{}, {}, {"value": True}]}
+    tags = [*FULL, tag("Role", "DR")]
+    allowed, blocked, _ = guarded(tmp_path, tags, tags, after_sensitive=mask)
+    assert allowed == [] and blocked == ["unknown-tag:Role"]
+
+
+def test_many_limited_resources_make_one_short_note() -> None:
+    from emissiongate.orchestrator.gate import _limited_note
+
+    note = _limited_note([(f"module.m{'x' * 90}.{n}", ["missing-tag:Owner"]) for n in range(500)])
+    assert note.startswith("policy limits the suggestions for 500 resources (missing-tag:Owner)")
+    assert len(note) < 700
+
+
+def test_a_template_that_two_groups_share_is_not_edited() -> None:
+    """`rightsize` and `graviton` change the launch template, so they would change both groups."""
+    from emissiongate.orchestrator.gate import _own_template
+
+    def fleet(template: str, *groups: str) -> dict:
+        def block(g: str) -> dict:
+            ref = d.refs(f"aws_launch_template.{template}.id", f"aws_launch_template.{template}")
+            return d.config(g, {"launch_template": [{"id": ref}]})
+
+        made = [d.change(g, "create", None, d.asg(3, version=None, arn=None)) for g in groups]
+        lt = f"aws_launch_template.{template}"
+        made.append(d.change(lt, "create", None, d.template()))
+        return one(d.plan(made, configs=[*map(block, groups), d.config(lt)]))[0]["after"]
+
+    alone, both = fleet("web", WEB), fleet("web", WEB, f"{WEB}_dr")
+    other = fleet("shared", WEB)
+    assert all(u.instance_type for units in (alone, both, other) for u in units.values())
+    template = 'resource "aws_launch_template" "web" {}\n'
+    group = (
+        'resource "aws_autoscaling_group" "web" {\n'
+        "  launch_template {\n    id = aws_launch_template.web.id\n"
+        "    version = aws_launch_template.web.latest_version\n  }\n}\n"
+    )
+    code = {"main.tf": template + group, "modules/m/main.tf": "x = aws_launch_template.web.id\n"}
+    assert _own_template(alone[WEB], alone, code)
+    assert not _own_template(both[WEB], both, code)
+    assert not _own_template(other[WEB], other, code)
+    fleet = (
+        'resource "aws_ec2_fleet" "dr" {\n  launch_template_config {\n'
+        "    launch_template_specification {\n      launch_template_name = REF\n"
+        '      version = "1"\n    }\n  }\n}\n'
+    )
+    node = 'resource "aws_eks_node_group" "dr" {\n  launch_template {\n    id = REF\n  }\n}\n'
+    # uses that the plan does not resolve
+    mixed = group.replace('"web" {', '"web_dr" {')
+    for extra in (
+        {"dr.tf": mixed},
+        {"dr.tf": 'module "dr" {\n  template = aws_launch_template.web.id\n}\n'},
+        {"dr.tf": 'locals {\n  t = "${aws_launch_template.web.id}"\n}\n'},
+        {"dr.tf.json": '{"locals": {"t": "${aws_launch_template.web.id}"}}'},
+        {"dr.tf": "x = aws_launch_template.web.id\ny = (\n"},
+        {"dr.tf": None},
+        {"dr.tf": "locals {\n  t = resource.aws_launch_template.web.id\n}\n"},
+        {"dr.tf": "locals {\n  t = (aws_launch_template\n  .web.id)\n}\n"},
+        {"dr.tf": "locals {\n  t = aws_launch_template\n}\n"},
+        # named without a reference, or through something that hides which one it is
+        {"dr.tf": fleet.replace("REF", '"web"')},
+        {"dr.tf": fleet.replace("REF", "var.template")},
+        {"dr.tf": fleet.replace("REF", 'var.x ? "web" : aws_launch_template.b.name')},
+        {"dr.tf": fleet.replace("REF", "data.aws_launch_template.b.name")},
+        {"dr.tf": node.replace("REF", '"lt-0a1b2c3d"')},
+        {
+            "dr.tf": node.replace(
+                "launch_template {", 'dynamic "launch_template" {\n  content {'
+            ).replace("REF", '"lt-0a1b2c3d"')
+            + "}\n"
+        },
+        {"dr.tf.json": '{"resource": {"aws_x": {"i": {"launch_template": {"id": "lt-1"}}}}}'},
+    ):
+        assert not _own_template(alone[WEB], alone, code | extra), extra
+    named = code | {"main.tf": group + 'resource "aws_launch_template" "web" {\n  name = "w"\n}\n'}
+    module = 'module "dr" {\n  template = REF\n}\n'
+    for extra, own in (('"w"', False), ('["lt-0a1b"]', False), ('"x"', True)):
+        files = named | {"dr.tf": module.replace("REF", extra)}
+        assert _own_template(alone[WEB], alone, files) is own, extra
+    others = {"b.tf": group.replace("web", "web_b"), "c.tf": "# my.aws_launch_template.web\n"}
+    assert _own_template(alone[WEB], alone, code | others)
+    others["d.tf"] = fleet.replace("REF", "aws_launch_template.b.name")
+    others["e.tf"] = node.replace("REF", "aws_launch_template.b[0].id")
+    assert _own_template(alone[WEB], alone, code | others)
+    # a group in another module, whose template the plan does not show
+    unknown = replace(alone[WEB], group="x", module="module.m", parts=())
+    assert not _own_template(alone[WEB], alone | {"dr": unknown}, code)

@@ -10,13 +10,12 @@ job result; it is ledgered and the comment stays in the job log.
 
 from __future__ import annotations
 
-import dataclasses
 import hashlib
 import json
 import re
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,6 +35,7 @@ from emissiongate.contracts import (
 )
 from emissiongate.core import energy, hcl, hclparse, locate, patches, planjson, safety
 from emissiongate.core import projection as pj
+from emissiongate.core.consumer import ConfigError
 from emissiongate.core.factors import FACTORS_FILE, FactorNotFound, Factors
 from emissiongate.core.ledger import Ledger
 from emissiongate.core.policy import Policy
@@ -43,6 +43,7 @@ from emissiongate.core.regions import region_time_zone
 from emissiongate.core.utilisation import summarise
 from emissiongate.core.verdict import conclusion, verdict
 from emissiongate.orchestrator.budget import Budget, BudgetExceeded
+from emissiongate.orchestrator.configuration import trusted_settings, unread
 from emissiongate.orchestrator.measure import Tracker
 from emissiongate.tools import gitrefs, metrics, tf
 from emissiongate.tools.scm import Scm, ScmError
@@ -103,7 +104,7 @@ class _Ctx:
     factors: Factors
     prices: dict
     notes: list[str] = field(default_factory=list)
-    head_files: dict[str, str | None] = field(default_factory=dict)  # for annotations only
+    head_files: dict[str, str | None] = field(default_factory=dict)  # the code, by path
     sources: dict[str, list[SourceBlock]] = field(default_factory=dict)
 
 
@@ -237,44 +238,6 @@ def _solve_u(factors: Factors, state: pj.UnitState, kg_target: float, u_gpu: flo
     return max(0.0, min(1.0, (kg_target - e0) / (e1 - e0)))
 
 
-def trusted_settings(
-    s: Settings, repo: Path, ref: str, tmp: Path, ledger: Ledger
-) -> tuple[Settings, dict[str, str]]:
-    """Settings with policy and suppressions read from commit `ref` of `repo` (THREAT_MODEL B2).
-
-    `.emissiongate/policy.yaml` and `.emissiongate/suppressions.yaml` are read from that commit's
-    tree (the base commit when evaluating, the default branch when publishing), when present;
-    otherwise the configured files apply. Every git read is ledgered (invariant 8).
-    """
-    sources = {"policy": str(s.policy_path), "suppressions": str(s.suppressions_path)}
-    sha = gitrefs.rev_parse(repo, ref)
-    ledger.append(
-        state=STATE,
-        kind="tool_call",
-        agent="diff_collector",
-        tool="git.rev_parse",
-        detail={"ref": ref, "sha": sha},
-    )
-    trusted = tmp / "trusted-config"
-    trusted.mkdir(exist_ok=True)
-    updates: dict[str, Path] = {}
-    for key, name in (("policy", "policy.yaml"), ("suppressions", "suppressions.yaml")):
-        path = f".emissiongate/{name}"
-        blob = gitrefs.read_blob(repo, sha, path)
-        ledger.append(
-            state=STATE,
-            kind="tool_call",
-            agent="diff_collector",
-            tool="git.read_blob",
-            detail={"sha": sha, "path": path, "found": blob is not None},
-        )
-        if blob is not None:
-            (trusted / name).write_bytes(blob)
-            updates[f"{key}_path"] = trusted / name
-            sources[key] = f"commit:{sha}:{path}"
-    return dataclasses.replace(s, **updates), sources
-
-
 def accept(
     ledger: Ledger, scm: Scm, pr: int, label: str, head_sha: str, net: float, state: str
 ) -> tuple[str | None, str | None]:
@@ -341,6 +304,32 @@ def upsert(ledger: Ledger, scm: Scm, pr: int, comment: str, state: str) -> str |
     return url
 
 
+def _own_template(unit: Unit, head: dict[str, Unit], files: Mapping[str, str | None]) -> bool:
+    """Whether the launch template with the group's name, which `rightsize` and `graviton` edit, is
+    the one it uses, and nothing else does. Otherwise the edit changes something else too, whose
+    tags may protect it and whose carbon the suggestion does not count. The plan does not resolve
+    every use (`mixed_instances_policy`, a fleet, a node group), so the code is asked as well."""
+    template = ("", f"{locate.TEMPLATE}.{unit.name}")
+    if [u.group for u in head.values() if template in u.parts] != [unit.group]:
+        return False
+    for u in head.values():  # in another module, whose code is not read below: by the plan
+        known = any(short.startswith(f"{locate.TEMPLATE}.") for _, short in u.parts)
+        if u.module and u.tf_type == unit.tf_type and not known:
+            return False
+    return locate.template_users(files, unit.name) == {f"resource.{unit.tf_type}.{unit.name}"}
+
+
+def _limited_note(limited: list[tuple[str, list[str]]]) -> str:
+    """One line however many resources there are: GitHub refuses a comment that is too long."""
+    why = sorted({b for _, blocked in limited for b in blocked})
+    where = [address[:200] for address, _ in limited[:3]]
+    return (
+        f"policy limits the suggestions for {len(limited)} resource{'s' * (len(limited) > 1)} "
+        f"({', '.join(b[:40] for b in why[:4])}{', ...' if len(why) > 4 else ''}): "
+        f"{', '.join(where)}{', ...' if len(limited) > 3 else ''}"
+    )
+
+
 class Gate:
     def __init__(
         self,
@@ -364,11 +353,21 @@ class Gate:
         self.config_from_base = config_from_base
         self.plans = plans
 
-    def _trusted_settings(self, tmp: Path, ledger: Ledger) -> tuple[Settings, dict[str, str]]:
-        if not self.config_from_base or self.estate_dir is None:
-            s = self.s
-            return s, {"policy": str(s.policy_path), "suppressions": str(s.suppressions_path)}
-        return trusted_settings(self.s, self.estate_dir, self.base_ref, tmp, ledger)
+    def _trusted_settings(
+        self, tmp: Path, ledger: Ledger
+    ) -> tuple[Settings, Policy, dict[str, str]]:
+        repo = self.estate_dir if self.config_from_base else None
+        try:
+            return trusted_settings(self.s, repo, self.base_ref, tmp, ledger, STATE)
+        except ConfigError as exc:
+            ledger.append(
+                state="REFUSED",
+                kind="error",
+                payload={"problem": str(exc)},
+                detail={"configuration_refused": True},
+            )
+            ledger.close()
+            raise
 
     def run(self) -> GateRun:
         with tempfile.TemporaryDirectory(prefix="eg-gate-") as tmp:
@@ -406,10 +405,9 @@ class Gate:
         t0 = time.monotonic()
         run_id = f"{started.strftime('%Y%m%dT%H%M%SZ')}-gate-pr{self.pr}"
         run_dir, ledger = self._open_ledger(run_id)
-        s, config_sources = self._trusted_settings(tmp, ledger)
+        s, policy, config_sources = self._trusted_settings(tmp, ledger)
         tracker = Tracker(s.country_iso)
         tracker.start()
-        policy = Policy.from_docs(s.policy(), s.suppressions())
         prices_path = s.data_dir / "prices_synthetic.json"
         prices_file = prices_path.read_bytes() if prices_path.exists() else None
         prices = json.loads(prices_file) if prices_file is not None else {}
@@ -430,6 +428,9 @@ class Gate:
             factors=Factors.load(s.factors_dir / FACTORS_FILE),
             prices=prices,
         )
+        if self.estate_dir is not None and not self.config_from_base:
+            note = unread(self.estate_dir, self.base_ref, ledger, STATE)
+            c.notes += [note] if note else []
         # In CI the tofu data directory is per run and outside the checkout (THREAT_MODEL B2, B3).
         tofu_data = tmp / "tofu-data" if s.ci else s.cwd / ".eg-cache" / "tofu-data"
         cfg = tf.TofuConfig(
@@ -777,6 +778,7 @@ class Gate:
         lo_u, hi_u = (float(x) for x in gate_cfg["assumed_utilisation_band"])
         on_cron, off_cron = gate_cfg["assumed_schedule"]
         out: list[GateSuggestion] = []
+        limited: list[tuple[str, list[str]]] = []
         for p in sorted(projections, key=lambda x: x.kg_co2e_yr_before - x.kg_co2e_yr_after):
             if not p.quantified or p.kg_co2e_yr_after <= p.kg_co2e_yr_before:
                 continue
@@ -809,6 +811,24 @@ class Gate:
                 tf_file=file,
                 tf_address=unit.address,
             )
+            # The same guardrails as a sweep's pull request (invariant 6).
+            allowed, blocked, suppressed = self._guardrails(c, resource, unit)
+            if blocked or suppressed:
+                c.ledger.append(
+                    state=STATE,
+                    kind="decision",
+                    agent="strategist",
+                    detail={
+                        "address": p.address,
+                        "guardrails": ", ".join(blocked + suppressed)[:500],
+                        "allowed": ", ".join(allowed),
+                    },
+                )
+            if blocked:
+                limited.append((p.address, blocked))
+            if not allowed:
+                continue
+            own_template = _own_template(unit, head, c.head_files)
             spec = factors.instance(unit.instance_type).value
             options: list[tuple[str, dict[str, str], pj.UnitState, float]] = []
             if spec.arch == "x86_64" and not spec.gpu_count:
@@ -823,7 +843,9 @@ class Gate:
                         params = {"target_instance_type": t, "image_param": "ami_arm64"}
                         options.append(("graviton", params, state, u_cpu))
                         break
-            if not unit.schedules and c.policy.schedule_allowed(unit.tags):
+            if not unit.schedules and all(
+                c.policy.schedule_allowed(u.tags) for u in unit.instances or (unit,)
+            ):
                 hours = pj.hours_per_year([(on_cron, "", 1), (off_cron, "", 0)])
                 params = {
                     "on_cron": on_cron,
@@ -848,6 +870,8 @@ class Gate:
                     options.append(("rightsize", {"target_instance_type": t}, state, u_new))
                     break
             for template, params, state, u in options:
+                if template not in allowed or (template != "schedule" and not own_template):
+                    continue
                 c.budget.check()
                 try:
                     files = patches.render(template, resource, text, params)  # type: ignore[arg-type]
@@ -915,9 +939,28 @@ class Gate:
                         ledger_event_id=event.seq,
                     )
                 )
+        if limited:
+            c.notes.append(_limited_note(limited))
         out.sort(key=lambda g: g.kg_co2e_yr_delta_vs_head)
         keep = int(gate_cfg["max_suggestions"])
         return [g for g in out if g.kg_co2e_yr_delta_vs_head < 0][:keep]
+
+    def _guardrails(
+        self, c: _Ctx, resource: Resource, unit: Unit
+    ) -> tuple[list[str], list[str], list[str]]:
+        """(allowed interventions, what blocks, what suppresses). One edit changes every instance
+        of a `count` or `for_each`, so it is allowed only where every instance allows it."""
+        found = [
+            c.policy.evaluate(
+                resource.model_copy(update={"tags": u.tags}), self.clock().date(), u.unclear_tags
+            )
+            for u in unit.instances or (unit,)
+        ]
+        return (
+            [i for i in found[0].allowed if all(i in v.allowed for v in found)],
+            sorted({b for v in found for b in v.blocked_by}),
+            sorted({b for v in found for b in v.suppressed_by}),
+        )
 
     # ---- result ----------------------------------------------------------------------------
 
@@ -992,6 +1035,8 @@ class Gate:
             projection_event_id=getattr(self, "_projection_event", None),
             data_origin=self.s.data_origin,
             plan_source=self.plans.source if self.plans else "sandbox",
+            assumed_band=tuple(float(x) for x in gate_cfg["assumed_utilisation_band"]),
+            assumed_gpu=float(gate_cfg["assumed_gpu_utilisation"]),
         )
         measurement = tracker.stop()
         runtime_s = time.monotonic() - t0

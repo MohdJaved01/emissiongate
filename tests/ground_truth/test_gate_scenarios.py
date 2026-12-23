@@ -105,9 +105,15 @@ def pr_repo(tmp_path_factory, estate) -> Path:
     return repo
 
 
-def _gate(tmp: Path, estate, repo: Path, head: str):
+def _gate(tmp: Path, estate, repo: Path, head: str, config: str | None = None):
+    if config is not None:
+        (tmp / "config.yml").write_text(f"version: 1\n{config}\n", encoding="utf-8")
     settings = dataclasses.replace(
-        load_settings(ROOT), cwd=ROOT, data_dir=estate.data_dir, runs_dir=tmp / "runs"
+        load_settings(ROOT),
+        cwd=ROOT,
+        data_dir=estate.data_dir,
+        runs_dir=tmp / "runs",
+        org_config=tmp / "config.yml" if config is not None else None,
     )
     return Gate(settings, repo, "main", head).run()
 
@@ -143,6 +149,28 @@ def test_scale_out_warns_and_suggests_graviton(tmp_path, estate, pr_repo) -> Non
     g = next(s for s in r.suggestions if s.template == "graviton")
     assert g.plan_ok
     assert g.kg_co2e_yr_delta_vs_head == pytest.approx(-232.217, abs=5e-3)
+
+
+@pytest.mark.parametrize(
+    ("config", "note"),
+    [
+        ("protected_tags: [{key: Owner, values: [ml], action: refuse}]", "tag:Owner=ml"),
+        ("required_tags: [CostCentre]", "missing-tag:CostCentre"),
+        (
+            "suppressions: [{resource_id: aws_autoscaling_group.gpu_fleet, intervention: '*'}]",
+            None,
+        ),
+    ],
+)
+def test_guardrails_hold_for_suggestions_too(
+    tmp_path, estate, pr_repo, config: str, note: str | None
+) -> None:
+    """Without the configuration this change gets a schedule suggestion (the test above)."""
+    run = _gate(tmp_path, estate, pr_repo, "gpu", config)
+    assert run.result.status == "ack_required" and run.result.suggestions == []
+    assert run.result.net_kg_co2e_yr == pytest.approx(683.517, abs=5e-3)  # still measured
+    notes = [n for n in run.notes if "policy limits" in n]
+    assert (note in notes[0]) if note else (notes == [])
 
 
 def test_tags_only_still_states_coverage(tmp_path, estate, pr_repo) -> None:

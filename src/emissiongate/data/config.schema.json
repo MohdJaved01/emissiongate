@@ -1,0 +1,260 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/MohdJaved01/emissiongate/main/src/emissiongate/data/config.schema.json",
+  "title": "EmissionGate configuration",
+  "$defs": {
+    "Gate": {
+      "additionalProperties": false,
+      "description": "The pull-request gate (docs/GATE.md).",
+      "properties": {
+        "warn_kg_co2e_yr": {
+          "maximum": 1000000000000.0,
+          "minimum": 0,
+          "type": "number",
+          "description": "Net change that adds a warning.",
+          "title": "Warn Kg Co2E Yr"
+        },
+        "ack_kg_co2e_yr": {
+          "maximum": 1000000000000.0,
+          "minimum": 0,
+          "type": "number",
+          "description": "Net change that needs a human's acknowledgement.",
+          "title": "Ack Kg Co2E Yr"
+        },
+        "ack_label": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,49}$",
+          "type": "string",
+          "description": "The label that, with a review, acknowledges an increase.",
+          "title": "Ack Label"
+        },
+        "not_evaluated_conclusion": {
+          "enum": [
+            "failure",
+            "neutral"
+          ],
+          "type": "string",
+          "description": "The check when a change is not evaluated. GitHub counts neutral as passing.",
+          "title": "Not Evaluated Conclusion"
+        },
+        "assumed_utilisation_band": {
+          "items": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array",
+          "description": "Lowest and highest load assumed for a resource without telemetry.",
+          "title": "Assumed Utilisation Band"
+        },
+        "assumed_gpu_utilisation": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number",
+          "description": "GPU load assumed for a resource without telemetry.",
+          "title": "Assumed Gpu Utilisation"
+        },
+        "max_suggestions": {
+          "maximum": 20,
+          "minimum": 0,
+          "type": "integer",
+          "title": "Max Suggestions"
+        },
+        "assumed_schedule": {
+          "items": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array",
+          "description": "On and off time, as weekly cron, of a suggested schedule.",
+          "title": "Assumed Schedule"
+        }
+      },
+      "title": "Gate",
+      "type": "object"
+    },
+    "ProtectedTag": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Key",
+          "type": "string"
+        },
+        "values": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Values",
+          "type": "array"
+        },
+        "action": {
+          "enum": [
+            "refuse",
+            "restrict"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "allow_interventions": {
+          "default": [],
+          "items": {
+            "enum": [
+              "rightsize",
+              "schedule",
+              "graviton",
+              "storage_tier",
+              "time_shift"
+            ],
+            "type": "string"
+          },
+          "title": "Allow Interventions",
+          "type": "array"
+        },
+        "forbid": {
+          "default": [],
+          "items": {
+            "enum": [
+              "expiration",
+              "deletion"
+            ],
+            "type": "string"
+          },
+          "title": "Forbid",
+          "type": "array"
+        }
+      },
+      "required": [
+        "key",
+        "values",
+        "action"
+      ],
+      "title": "ProtectedTag",
+      "type": "object"
+    },
+    "Suppression": {
+      "additionalProperties": false,
+      "properties": {
+        "resource_id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Resource Id",
+          "type": "string"
+        },
+        "intervention": {
+          "anyOf": [
+            {
+              "enum": [
+                "rightsize",
+                "schedule",
+                "graviton",
+                "storage_tier",
+                "time_shift"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "*",
+              "type": "string"
+            }
+          ],
+          "title": "Intervention"
+        },
+        "label": {
+          "enum": [
+            "eg/false-positive",
+            "eg/needs-context",
+            "eg/wrong-fix"
+          ],
+          "type": "string",
+          "title": "Label"
+        },
+        "until": {
+          "format": "date",
+          "type": "string",
+          "description": "Last day it applies; without it, for good.",
+          "title": "Until"
+        },
+        "source_pr": {
+          "maxLength": 500,
+          "type": "string",
+          "title": "Source Pr"
+        },
+        "reason": {
+          "maxLength": 500,
+          "type": "string",
+          "title": "Reason"
+        }
+      },
+      "required": [
+        "resource_id",
+        "intervention"
+      ],
+      "title": "Suppression",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "EmissionGate configuration. Every key but `version` is optional.",
+  "properties": {
+    "version": {
+      "const": 1,
+      "title": "Version",
+      "type": "integer"
+    },
+    "gate": {
+      "$ref": "#/$defs/Gate",
+      "default": {}
+    },
+    "schedule_allowed_environments": {
+      "items": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array",
+      "description": "Environment tags where a schedule may be suggested. Replaces the list.",
+      "title": "Schedule Allowed Environments"
+    },
+    "required_tags": {
+      "default": [],
+      "description": "Tags a resource must have, or it is protected. Added to the defaults.",
+      "items": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Required Tags",
+      "type": "array"
+    },
+    "protected_tags": {
+      "default": [],
+      "description": "Resources never, or only partly, touched. Added to the defaults.",
+      "items": {
+        "$ref": "#/$defs/ProtectedTag"
+      },
+      "title": "Protected Tags",
+      "type": "array"
+    },
+    "suppressions": {
+      "default": [],
+      "description": "Added to the defaults.",
+      "items": {
+        "$ref": "#/$defs/Suppression"
+      },
+      "title": "Suppressions",
+      "type": "array"
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "type": "object"
+}

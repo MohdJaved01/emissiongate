@@ -27,6 +27,53 @@ app = typer.Typer(
     add_completion=False,
 )
 
+config_app = typer.Typer(help="A repository's or an organisation's configuration.")
+app.add_typer(config_app, name="config", no_args_is_help=True)
+
+
+@config_app.command("validate")
+def config_validate(
+    path: Path = typer.Argument(
+        Path(".emissiongate/config.yml"), help="The repository's configuration."
+    ),
+    org_config: Path | None = typer.Option(
+        None, help="The organisation's config.yml, or the directory it is in."
+    ),
+) -> None:
+    """Check a configuration and print the gate settings it leads to. Exit 2 if it is refused."""
+    from emissiongate.core.consumer import ConfigError, parse
+    from emissiongate.orchestrator.configuration import WHOLE, effective, organisation
+
+    REPLACED = ("config.yaml", *WHOLE.values())
+
+    try:
+        configs = [organisation(org_config)[0]] if org_config else []
+        if path.is_symlink() or path.parent.is_symlink():
+            raise ConfigError("the gate does not follow a symlink")
+        if not path.is_file():
+            raise ConfigError("there is no such file")
+        if path.name != "config.yml":
+            raise ConfigError("the gate reads only a file named config.yml")
+        beside = [n for n in REPLACED if (path.parent / n).exists()]
+        if beside:
+            raise ConfigError(f"the gate refuses it together with {', '.join(beside)} beside it")
+        configs.append(parse(path.read_bytes()))
+        policy, _ = effective(load_settings(ci=True), configs)
+    except ConfigError as exc:
+        console.print(f"{path}: {exc}", markup=False)
+        raise typer.Exit(2) from exc
+    console.print(f"{path}: valid. The gate uses:", markup=False)
+    for key, value in policy["gate"].items():
+        console.print(f"  {key}: {value}", markup=False)
+
+
+@config_app.command("schema")
+def config_schema() -> None:
+    """Print the JSON Schema of config.yml, for editors."""
+    from emissiongate.core.consumer import schema
+
+    typer.echo(schema(), nl=False)
+
 
 @app.command()
 def estate(
@@ -304,11 +351,13 @@ def gate(
     config_from_base: bool = typer.Option(
         False,
         "--config-from-base",
-        help="Read .emissiongate/policy.yaml and suppressions.yaml from the base commit.",
+        help="Read .emissiongate/config.yml (or policy.yaml and suppressions.yaml) from the base "
+        "commit.",
     ),
 ) -> None:
     """Check a pull request's carbon delta before merge (GATE.md). Informs; humans decide."""
     from emissiongate.config import UntrustedInput
+    from emissiongate.core.policy import PolicyError
     from emissiongate.orchestrator.gate import Gate, PlanFiles
     from emissiongate.tools.scm import connect
 
@@ -356,6 +405,9 @@ def gate(
     except UntrustedInput as exc:
         console.print(f"refused (workflow configuration): {exc}", markup=False)
         raise typer.Exit(2) from exc
+    except PolicyError as exc:
+        console.print(f"refused (gate configuration): {exc}", markup=False)
+        raise typer.Exit(2) from exc
     r = result.result
     if result.comment is None:
         console.print("No resource changes: no comment.")
@@ -385,8 +437,8 @@ def gate_publish(
     ),
     config_repo: Path | None = typer.Option(
         None,
-        help="Checkout of the default branch; .emissiongate/policy.yaml and suppressions.yaml "
-        "are read from its --config-ref commit.",
+        help="Checkout of the default branch; .emissiongate/config.yml (or policy.yaml and "
+        "suppressions.yaml) is read from its --config-ref commit.",
     ),
     config_ref: str = typer.Option("HEAD", help="Commit of --config-repo to read config from."),
     base_branch: str = typer.Option(

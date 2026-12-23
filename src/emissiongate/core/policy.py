@@ -7,6 +7,7 @@ means "allowed".
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -105,10 +106,11 @@ class Policy:
             return True
         return tags.get("Environment") in self.raw["schedule_allowed_environments"]
 
-    def _suppressed(self, resource_id: str, today: date) -> list[tuple[str, str]]:
+    def _suppressed(self, resource: Resource, today: date) -> list[tuple[str, str]]:
+        """An entry names a resource by its id or by its address in the code."""
         out = []
         for e in self.suppressions:
-            if e["resource_id"] != resource_id:
+            if e["resource_id"] not in (resource.resource_id, resource.tf_address):
                 continue
             until = e.get("until")
             if until and date.fromisoformat(str(until)) < today:
@@ -116,12 +118,20 @@ class Policy:
             out.append((str(e["intervention"]), str(e.get("label", "suppressed"))))
         return out
 
-    def evaluate(self, resource: Resource, today: date) -> Verdict:
+    def evaluate(
+        self, resource: Resource, today: date, unknown_tags: Collection[str] = ()
+    ) -> Verdict:
+        """`unknown_tags`: tags that have a value nobody can read yet ("*": there may be any). One
+        that a rule needs refuses the resource, like a missing one."""
         tags = resource.tags
         refusals: list[str] = []
         restrictions: list[str] = []
         forbid: list[str] = []
         allowed: list[Intervention] = list(ALL_INTERVENTIONS)
+
+        ruled = {r["key"] for r in self.raw["protected_tags"]} | set(self.raw["required_tags"])
+        unclear = sorted(ruled if "*" in unknown_tags else ruled & set(unknown_tags))
+        refusals += [f"unknown-tag:{key}" for key in unclear]
 
         for rule in self.raw["protected_tags"]:
             value = tags.get(rule["key"])
@@ -139,14 +149,14 @@ class Policy:
                 restrictions.append(f"{label} (restricted to {', '.join(allow)})")
 
         for key in self.raw["required_tags"]:
-            if not tags.get(key):
+            if not tags.get(key) and key not in unclear:
                 refusals.append(f"missing-tag:{key}")
 
         if refusals:
             allowed = []
         blocked = refusals + restrictions
 
-        suppressed = self._suppressed(resource.resource_id, today)
+        suppressed = self._suppressed(resource, today)
         suppressed_by = []
         for intervention, label in suppressed:
             allowed = [] if intervention == "*" else [i for i in allowed if i != intervention]

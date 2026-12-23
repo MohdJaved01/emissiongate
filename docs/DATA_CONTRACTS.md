@@ -297,6 +297,8 @@ class GateResult(Frozen):
     projection_event_id: int | None = None  # ledger event holding every projection
     data_origin: DataOrigin | None = None  # EG_DATA_ORIGIN; None: not declared (invariant 12)
     plan_source: PlanSource = "sandbox"  # "sandbox" | "plan-json" | "plan-pair" (ADR-0031)
+    assumed_band: tuple[float, float] | None  # loads, 0 to 1, that assumed figures were made with
+    assumed_gpu: float | None  # (ADR-0033); publish states these, not its own
 
 
 class SourceBlock(Frozen):
@@ -392,6 +394,10 @@ class Score(Frozen):
 ```
 
 ## Validation rules outside the type system
+
+- 23 Dec 2026 (E2, ADR-0033): `.emissiongate/config.yml` and an organisation's file follow `ConsumerConfig` in
+  `core/consumer.py`, published as `data/config.schema.json`. Every model there is strict: an unknown key is
+  an error.
 
 - 19 Nov 2026 (E1): `GateEvaluation` added. The gate is split into an unprivileged evaluate step
   and a privileged publish step; this is the artefact between them (GATE §5).

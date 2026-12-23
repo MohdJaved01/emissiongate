@@ -59,6 +59,7 @@ def test_default_inputs_ship_and_outputs_stay_in_the_working_directory(
         monkeypatch.delenv(name, raising=False)
     s = load_settings(tmp_path, ci=ci)
     paths = {f.name: getattr(s, f.name) for f in dataclasses.fields(s) if "Path" in str(f.type)}
+    assert paths.pop("org_config") is None  # only if the job names one
     for name, path in paths.items():
         if name in WRITTEN:  # never inside the installed package
             assert path.is_relative_to(tmp_path.resolve()), name

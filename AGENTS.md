@@ -80,7 +80,8 @@ src/emissiongate/
   tools/               side effects: cur (duckdb), metrics, tf (tofu subprocess), grid_uk (httpx),
                        scm/ (code host: GitHub over httpx, ADR-0032)
   data/                shipped inputs (ADR-0026): factors/ (Cloud Carbon Footprint, never edit by hand),
-                       default policy.yaml + suppressions.yaml, tofu/versions.tf (provider constraint),
+                       default policy.yaml + suppressions.yaml, config.schema.json (generated from
+                       core/consumer.py, ADR-0033), tofu/versions.tf (provider constraint),
                        grid/ (snapshot, CC BY 4.0), defaults.env
   report/              run report (HTML) + PR body (markdown) templates
 scripts/               generate_estate.py, check_agent_files.py, codex-cloud-install.sh
@@ -243,6 +244,7 @@ Single test: `.venv/bin/pytest tests/unit/test_energy.py -k gpu -q`
 | Synthetic estate, traps, ground truth | `docs/SYNTHETIC_ESTATE.md` |
 | PR gate behaviour, thresholds, security | `docs/GATE.md` |
 | Reading a customer's own plan, recipes | `docs/PLAN_JSON.md` |
+| A repository's or organisation's `config.yml` | `docs/CONFIGURATION.md` |
 | What to build next | `docs/BUILD_PLAN.md`, then `docs/ENTERPRISE_READINESS.md` |
 | Gate threats and their controls | `docs/THREAT_MODEL.md` |
 | Tool setup: Codex, Claude Code, sandbox, cloud, reviews | `docs/DEVELOPING.md` |

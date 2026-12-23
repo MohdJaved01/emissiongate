@@ -41,7 +41,10 @@ def _run(command: str, tmp: Path, **env: str) -> subprocess.CompletedProcess[str
     for tool, body in {
         "getent": 'echo "getent $*" >> "$CALLS"\n'
         'n=$(cat "$COUNT" 2>/dev/null || echo 0); echo $((n + 1)) > "$COUNT"\n'
+        '[ -z "${PROXY:-}" ] || { echo "127.0.0.2 STREAM"; exit 0; }\n'
         '[ "$n" = 0 ] && echo "192.0.2.1 STREAM" || echo "192.0.2.2 STREAM"',
+        "resolvectl": 'echo "resolvectl $*" >> "$CALLS"\n'
+        'echo "api.github.com: 192.0.2.2    -- link: eth0"',
         "timeout": '[[ "$*" == *"/192.0.2.2/443"* || "$*" == *"/127.0.0.1/"* ]]',
         "sleep": ":",
     }.items():
@@ -63,7 +66,7 @@ def _run(command: str, tmp: Path, **env: str) -> subprocess.CompletedProcess[str
         "REPORT": "both",
         "TARGET": (tmp / "estate").as_posix(),
     }
-    (tmp / "estate" / ".git").mkdir(parents=True)
+    (tmp / "estate" / ".git").mkdir(parents=True, exist_ok=True)
     config = '[remote "origin"]\n\turl = https://github.com/o/r\n' + env.pop("SETUP", "") + "\n"
     (tmp / "estate" / ".git" / "config").write_text(config, encoding="utf-8")
     path = f'export PATH="$(cd "{bin_dir.as_posix()}" && pwd):$PATH"; '
@@ -258,6 +261,15 @@ def test_publish_reaches_only_the_github_the_runner_is_on(tmp_path: Path, url, h
     assert f"--add-host {host}:192.0.2.2" in probe and f"-e API_HOST={host}" in probe
 
 
+def test_publish_does_not_go_through_a_proxy_on_the_runner(tmp_path: Path) -> None:
+    """Some hosted runs resolve the API to 127.0.0.2, which no container reaches."""
+    _run("publish", tmp_path, GITHUB_TOKEN="x", RESTRICT_EGRESS="true", PROXY="1")
+    calls = _calls(tmp_path)
+    (probe,) = [c for c in calls if "--entrypoint python" in c and "PORT=" in c]
+    assert "--add-host api.github.com:192.0.2.2" in probe and "127.0.0.2" not in " ".join(calls)
+    assert "resolvectl query -4 --legend=no api.github.com" in calls
+
+
 @pytest.mark.parametrize(
     "url", ["http://ghe.example.com/api/v3", "https://x@evil.example", "https://a.b/api/v3?x", "x"]
 )
@@ -281,6 +293,31 @@ def test_publish_on_a_server_reads_a_given_evaluation_and_ca(tmp_path: Path) -> 
     assert "/evaluated:/evaluation:ro " in run and "--report comment" in run
     assert "/ca.pem:/ca.pem:ro -e SSL_CERT_FILE=/ca.pem" in run
     assert "-e GITHUB_API_URL=https://ghe.example.com/api/v3" in run
+
+
+@pytest.mark.parametrize("command", ["evaluate", "publish"])
+def test_the_organisations_configuration_is_mounted_read_only(tmp_path: Path, command: str) -> None:
+    (tmp_path / "org").mkdir()
+    (tmp_path / "org" / "config.yml").write_text("version: 1\n", encoding="utf-8")
+    env = {"GITHUB_TOKEN": "x"} if command == "publish" else {}
+    proc = _run(command, tmp_path, ORG_CONFIG=(tmp_path / "org").as_posix(), **env)
+    assert proc.returncode == 0, proc.stderr
+    assert "/org:/org:ro -e EG_ORG_CONFIG=/org " in " ".join(_calls(tmp_path))
+
+
+def test_an_organisation_configuration_in_the_pull_request_is_refused(tmp_path: Path) -> None:
+    planted = tmp_path / "estate" / "org"
+    planted.mkdir(parents=True)
+    (planted / "config.yml").write_text("version: 1\n", encoding="utf-8")
+    proc = _run("evaluate", tmp_path, ORG_CONFIG=planted.as_posix())
+    assert proc.returncode == 1 and "outside `path`" in proc.stderr
+    assert not [c for c in _calls(tmp_path) if "docker run" in c]
+
+
+def test_publish_without_the_organisations_file_still_ends_in_a_check(tmp_path: Path) -> None:
+    _run("publish", tmp_path, GITHUB_TOKEN="x", ORG_CONFIG=(tmp_path / "none").as_posix())
+    (run,) = [c for c in _calls(tmp_path) if " gate-publish " in c]
+    assert "/no-org-config:/org:ro -e EG_ORG_CONFIG=/org " in run
 
 
 def test_a_download_that_failed_still_ends_in_a_check(tmp_path: Path) -> None:
