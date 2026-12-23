@@ -111,7 +111,7 @@ def test_the_build_context_is_an_allowlist() -> None:
     }
 
 
-@pytest.mark.parametrize("name", ["check_image.sh", "check_wheel.sh", "sandbox.sh", "collect.sh"])
+@pytest.mark.parametrize("name", sorted(p.name for p in (ROOT / "scripts").glob("*.sh")))
 def test_the_scripts_and_the_scripts_inside_them_parse(name: str) -> None:
     """`bash -n` does not look inside a quoted script that a container will run."""
     text = (ROOT / "scripts" / name).read_text(encoding="utf-8")

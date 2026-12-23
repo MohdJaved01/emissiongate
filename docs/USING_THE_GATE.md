@@ -196,6 +196,15 @@ published number.
 
 **Steps**
 
+The [GitHub Action](../action.yml) does all of this (ADR-0030). Copy
+[`emissiongate-gate.yml`](../examples/workflows/emissiongate-gate.yml) and
+[`emissiongate-publish.yml`](../examples/workflows/emissiongate-publish.yml) from `examples/workflows/` to
+`.github/workflows/` on the default branch, replace the zeros with a full commit SHA of this repository,
+the same in both, and make `EmissionGate / carbon` a required check. Then see steps 3 and 4 below for
+utilisation data and thresholds.
+
+Without the Action, copy the workflows:
+
 1. Copy both [`emissiongate-gate.yml`](../estate-repo/.github/workflows/emissiongate-gate.yml) and
    [`emissiongate-publish.yml`](../estate-repo/.github/workflows/emissiongate-publish.yml) from
    `estate-repo/.github/workflows/` into the repository's `.github/workflows/` on the default branch

@@ -119,6 +119,8 @@ proves nothing listed here. CI runs them all inside the sandbox, and a skipped t
 | B5.10 | Comment spam or flooding | D | One sticky comment, idempotent upsert, found among the PR's first 1,000 comments | built | `test_publish.py::test_a_second_run_updates_the_one_comment` |
 | B5.11 | A PR author without write access posts a comment with the gate's marker first, the gate writes its verdict into it, and the author, who can always edit their own comment, later makes it show a pass | T, S | The gate updates only a comment that starts with the marker and was written by its own login (`github-actions[bot]` for the Actions token); otherwise it posts a new one. Someone with write access can edit any comment (residual risks) | built | `test_publish.py::test_a_comment_planted_by_the_author_is_not_reused` |
 | B5.12 | An author with write access pushes a branch, with no PR, whose own workflow has `checks: write` and creates `EmissionGate / carbon` = success on the PR's head commit | S, E | A dedicated GitHub App as the required check's source, or a push ruleset that restricts `.github/**`. Pinning the check to the GitHub Actions app does not help, because the forged run comes from the same app | later (E2 recipe, E7 rulesets) | — |
+| B5.13 | A compromised dependency in the publish step sends the token, or the customer's figures, straight to a server of its own | I | In the Action, the publish container's network reaches only `api.github.com:443`, with no DNS and no access to the runner; a probe without the token proves it first, against a listener on the runner and the firewall's own counters (ADR-0030). It limits direct egress only: see the residual risks. The copied workflows do not have it | built | `test_action.py::test_publish_proves_the_restricted_network_before_it_uses_the_token`<br>`test_action.py::test_publish_never_puts_the_token_on_a_command_line` |
+| B5.14 | The planning process, compromised, prints a workflow command such as `::set-output::` to choose what the next step uploads or reports, or plants a link in its output | I, T | In the Action, workflow commands are switched off around every container; the upload path is fixed before any container runs; outputs must match a pattern; `collect.sh` copies plain files only | built | `test_action.py::test_a_container_cannot_issue_workflow_commands`<br>`test_action.py::test_the_upload_path_is_fixed_before_any_container_runs`<br>`test_action.py::test_outputs_are_only_what_matches` |
 
 ## Residual risks and assumptions
 
@@ -144,9 +146,13 @@ proves nothing listed here. CI runs them all inside the sandbox, and a skipped t
 - **OpenTofu and apt packages are not pinned yet.** The evaluate job installs the newest OpenTofu
   release, `bubblewrap` and `acl`. The E2 image pins OpenTofu by checksum;
   the workflows still have to move to it.
-- **The publish job's egress is not restricted.** It holds the token and runs no PR code
-  (ADR-0025). Decided 23 Dec 2026: wait for the E2 container rather than add a third-party
-  egress-filtering action, which would run as root in that job.
+- **What restricting egress cannot stop (the Action's publish step).** Malicious code in the publish
+  container can still use GitHub's API itself as a way out, for example with a token of its attacker's,
+  or write to the evidence artefact, which readers of the repository can download. The artefact download
+  before it runs on the host, with the token and unrestricted network, in GitHub's own pinned action.
+  Hash-locked dependencies (B2.5) and pinned inputs (B2.6) are what keep such code out.
+- **The copied reference workflows** do not restrict the publish job's egress and run the engine from
+  `main` unless it is pinned. The Action (ADR-0030) fixes both; the demo estate still has to move to it.
 - In plan-JSON mode the customer's plan job is trusted. If it plans untrusted PR code with real
   credentials, that risk is theirs and outside EmissionGate's control; the recipes say so.
 - Hosted runners report no hardware counters; the gate's own energy is labelled "estimated".

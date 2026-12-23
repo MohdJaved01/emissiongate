@@ -83,6 +83,8 @@ src/emissiongate/
                        grid/ (snapshot, CC BY 4.0), defaults.env
   report/              run report (HTML) + PR body (markdown) templates
 scripts/               generate_estate.py, check_agent_files.py, codex-cloud-install.sh
+action.yml             the GitHub Action: evaluate | publish, in the image (ADR-0030; scripts/action.sh);
+                       the workflows that use it are in examples/workflows/
 Dockerfile             the image: engine + pinned OpenTofu and provider (ADR-0028)
 requirements/          hash-locked dependencies: runtime, dev, build (ADR-0027; written by `make lock`)
 runs/<run_id>/         ledger.sqlite, checkpoint.json, manifest.json, report.html, prs/*.md,
