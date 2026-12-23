@@ -121,7 +121,7 @@ Boxes are ticked only when an item is complete. Partial work is listed here.
 |---|---|---|
 | E0 | demo warnings in README and USING_THE_GATE; `milestone` skill accepts `E<n>`; ADR-0018 to ADR-0021 accepted (19 Nov) and `AGENTS.md` invariants 10, 12, 13, 14 reworded, 15 added, `agent-check` passing; hackathon material in `docs/hackathon/`, augmentation log closed | ownership decided (19 Nov: the maintainer, personal project; `NOTICE`, `GOVERNANCE.md`); as reworded, invariant 12 (data origin on every figure) is met by the gate since 23 Dec (`EG_DATA_ORIGIN`, ADR-0029), and by the sweep only through its synthetic labels; invariant 10 is met by the evaluate job (ADR-0025), and the publish job's egress is open |
 | E1 | trusted configuration (`--ci`, `--config-from-base`); tree export from git objects; acknowledgement bound to the head SHA with a permission check; escaped output; coverage in every comment; `tests/security/` | threat model written, not yet independently reviewed; security regression suite complete 23 Dec (each built control cites its tests, enforced by `test_threat_model.py`); parser-based screen built 22 Dec (`core/hclparse.py`, a fail-closed reader with no new dependency, and an allowlist in `core/safety.py`; `*.tf.json`/`*.tofu` now screened instead of refused, `templatefile()` templates and auto-loaded `*.tfvars` screened, checked against real `tofu` in `test_hcl_differential.py`), ADR-0023 accepted 22 Dec; the differential test passes against `tofu` in Linux CI; reference workflow: actions pinned by SHA, and since 19 Nov a two-step gate (evaluate with no token; `workflow_run` publish that validates `evaluation.json`, re-derives the status in `core/verdict.py`, and sets the `EmissionGate / carbon` check), which also covers fork PRs and refuses results it cannot trust: PRs that change `.github/`, other open PRs on the same commit, non-default bases, non-finite figures (`test_publish.py`, `test_workflows.py`); "not evaluated" now fails by default (`gate.not_evaluated_conclusion`, ADR-0022); still open in the reference workflow: engine pinned to a release and publish-job egress (evaluate has none, ADR-0025); `zizmor` 1.33.1 and `actionlint` 1.7.12, pinned by hash, run in CI on every workflow since 22 Dec with no findings (one reviewed suppression: `workflow_run` in publish, by design), and the publish job no longer writes `$GITHUB_ENV`; team-membership checks not started; sandboxed planning partly built 22 Dec (ADR-0024: allowlisted environment, empty home and CLI config, read-only inputs, generated offline provider override, so a PR's provider block written for real AWS now plans; network and user isolation in `scripts/sandbox.sh` per ADR-0025, accepted: the evaluate step and this repository's tests run with no network as an unprivileged user; publish-job egress still open) |
-| E2 | self-contained wheel (ADR-0026) and hash-locked dependencies (ADR-0027), 23 Dec | everything else |
+| E2 | everything that can be built (ADR-0026 to ADR-0035), and release 0.2.0, 23 Dec | for the owner: PyPI trusted publisher, Marketplace listing. Not tested on a real system: GitHub Enterprise Server, and the plan recipes other than GitHub Actions |
 | E7 | read-only default `permissions` in `ci.yml`; `CODEOWNERS`; Dependabot for Python packages (uv), the base image and Actions; every action pinned by full SHA with its version as a comment (19 Nov); `SECURITY.md` | — (private vulnerability reporting enabled in the repository settings, 19 Nov) |
 | E8 | `LICENSE` (Apache-2.0 text), `NOTICE` with the copyright holder, `GOVERNANCE.md` | contribution terms beyond Apache-2.0 §5, privacy statement, procurement pack |
 
@@ -267,7 +267,8 @@ passes `zizmor` and `actionlint` with no high findings; the review has no open P
   - Outputs: `status`, `net_kg_co2e_yr`, `coverage`, `evidence-path`.
   *(23 Dec, ADR-0030: `action.yml` with `evaluate` and `publish`, the outputs, the job summary, and
   publish limited to GitHub's API. Until an image is published it builds one from its own commit. Since
-  ADR-0031 it also takes plan files, and since ADR-0032 `report`. Still open: release tags and the Marketplace listing.)*
+  ADR-0031 it also takes plan files, and since ADR-0032 `report`. Since ADR-0035 a release runs the published image. Still
+  open: the Marketplace listing, which only the owner can make.)*
 - [x] **Check run.** *(23 Dec, ADR-0032: annotations on the lines a pull request adds.)* A named check, `EmissionGate / carbon`, with a summary and annotations on changed
   lines, so branch protection can require it. Keep exit codes for other CIs.
 - [x] **Plan-JSON mode.** *(23 Dec, ADR-0031, [PLAN_JSON.md](PLAN_JSON.md). CI tests it on plans
@@ -289,8 +290,8 @@ passes `zizmor` and `actionlint` with no high findings; the review has no open P
   permissions), with GitHub as the first implementation. The API base URL is configurable for GHES, and
   pagination has no 10-page cap.
 - [x] **Local use.** *(23 Dec, ADR-0034, [LOCAL.md](LOCAL.md).)* A pre-commit hook, and `emissiongate gate --local` before push.
-- [ ] **Release pipeline.** *(23 Dec, ADR-0035, [RELEASING.md](RELEASING.md): built; ticked when the first
-  release is out. The changelog is written by hand; immutable releases protect the tags.)*
+- [x] **Release pipeline.** *(23 Dec, ADR-0035, [RELEASING.md](RELEASING.md): v0.2.0 is out, and the steps in
+  `SECURITY.md` verify it. The changelog is written by hand; immutable releases protect the tags.)*
   - Semantic versioning, a changelog (release-please or similar) and signed tags.
   - Each release ships: wheel, sdist, image, action tag, SBOM and provenance.
   - Verification steps documented.
@@ -298,6 +299,11 @@ passes `zizmor` and `actionlint` with no high findings; the review has no open P
 **Done when:** a new repository adopts the gate with one workflow file pinned to a release; a clean
 machine installs from PyPI; the image signature and provenance verify; plan-JSON mode is tested on
 OpenTofu and Terraform plans.
+
+*(23 Dec: the demo estate runs v0.2.0's commit with the published image; signature, provenance, SBOM and release
+verify; both kinds of plan are tested. Two things differ. Adoption takes two workflow files, because E1 keeps the
+token away from the pull request's code. PyPI waits for the owner's trusted publisher; until then the wheel is on the
+release page.)*
 
 ## E3 — Real-world Terraform and OpenTofu coverage  `[ ]`
 

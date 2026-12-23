@@ -199,8 +199,9 @@ published number.
 The [GitHub Action](../action.yml) does all of this (ADR-0030). Copy
 [`emissiongate-gate.yml`](../examples/workflows/emissiongate-gate.yml) and
 [`emissiongate-publish.yml`](../examples/workflows/emissiongate-publish.yml) from `examples/workflows/` to
-`.github/workflows/` on the default branch, replace the zeros with a full commit SHA of this repository,
-the same in both, and make `EmissionGate / carbon` a required check. Then see steps 3 and 4 below for
+`.github/workflows/` on the default branch, and make `EmissionGate / carbon` a required check. They are pinned
+to a release by its full commit SHA, the same in both; the [release notes](https://github.com/MohdJaved01/emissiongate/releases)
+give the SHA of a newer one, and Dependabot can update it. Then see steps 3 and 4 below for
 utilisation data and thresholds.
 
 **On GitHub Enterprise.** With data residency (`NAME.ghe.com`) nothing is different. On GitHub Enterprise

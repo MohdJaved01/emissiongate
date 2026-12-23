@@ -24,6 +24,8 @@ For maintainers. Why it works this way: [ADR-0035](adr/0035-release-pipeline.md)
 
    The `release` workflow refuses the tag if the version, changelog, image and commit do not agree, if CI has
    not passed, or if the image is not public or not from the `image` workflow. Otherwise it publishes the release.
+5. **Examples.** In a third pull request, put the release's commit SHA and version in `examples/workflows/`, `LOCAL.md`,
+   `PLAN_JSON.md` and `CONFIGURATION.md`.
 
 If a step fails, fix it on `main` and start again from step 1 with the next version. A published release and its
 tag cannot be changed. If only a draft was left behind, delete the draft.
@@ -34,8 +36,8 @@ These need the owner, in a browser or with their own login:
 
 - **The package must be public.** It was after the first run of `image`, on 23 Dec 2026. If it ever is not, the
   `release` workflow stops at its second check: the package's page → *Package settings* → *Change visibility*.
-- **Immutable releases:** *Settings → General → Releases*. A release's tag and files can then not be changed,
-  and GitHub signs a statement about them.
+- **Immutable releases** are on since 23 Dec 2026 (*Settings → General → Releases*). A release's tag and files
+  cannot be changed, and GitHub signs a statement about them.
 - **PyPI (optional).** On pypi.org, add a trusted publisher for the project `emissiongate`: this repository,
   workflow `release.yml`, environment `pypi`. Create that environment in the repository with yourself as
   a required reviewer, then set the repository variable `PYPI` to `true`. No token is stored. Check first that the name is free.

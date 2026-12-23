@@ -31,7 +31,7 @@ security advisory, with a CVE where one applies. Reporters are credited unless t
 | Version | Supported |
 |---|---|
 | `main` | yes — fixes land here first |
-| 0.2.x | yes, once 0.2.0 is on the [releases page](https://github.com/MohdJaved01/emissiongate/releases) |
+| [0.2.x](https://github.com/MohdJaved01/emissiongate/releases) | yes |
 | 0.1.x (hackathon build, never released) | no |
 
 The latest minor release and the one before it receive security fixes.
@@ -56,6 +56,9 @@ cosign verify ghcr.io/mohdjaved01/emissiongate@sha256:DIGEST \
 gh attestation verify emissiongate-0.2.0-py3-none-any.whl --repo MohdJaved01/emissiongate \
   --signer-workflow MohdJaved01/emissiongate/.github/workflows/release.yml
 sha256sum --check --ignore-missing SHA256SUMS
+
+# the release itself: its tag, its commit and every file in it (GitHub's own signature)
+gh release verify v0.2.0 --repo MohdJaved01/emissiongate
 ```
 
 The files `image-amd64.cdx.json` and `image-arm64.cdx.json` in a release list what is in the image (CycloneDX). They are

@@ -36,7 +36,7 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           path: trusted
           persist-credentials: false
-      - uses: MohdJaved01/emissiongate@0000000000000000000000000000000000000000 # replace with a full commit SHA
+      - uses: MohdJaved01/emissiongate@89c97740c7fe728c80a65652b20c4ca8215d5f7f # v0.2.0
         with:
           command: publish
           path: trusted
