@@ -106,7 +106,7 @@ closed() {
   docker network rm "$NET" > /dev/null 2>&1 || true
 }
 restricted_network() {
-  local ip addresses
+  local ip
   addresses="$(getent ahostsv4 api.github.com | awk '{print $1}' | sort -u)"
   [ -n "$addresses" ] || fail "api.github.com does not resolve"
   trap closed EXIT
@@ -134,6 +134,30 @@ listener() {  # $1: image. Something on the runner itself that an unrestricted c
 }
 refusals() {  # packets our REJECT rule has stopped
   sudo iptables -w -nvxL DOCKER-USER | awk -v b="$BRIDGE" '$3 == "REJECT" && index($0, b) {print $1}'
+}
+explain() {  # why the probe failed: this run's own addresses and rules, nothing secret
+  local ip chain
+  for ip in ${addresses:-}; do
+    if timeout 5 bash -c "exec 3<> /dev/tcp/$ip/443" 2> /dev/null; then
+      echo "the runner itself reaches $ip:443"
+    else
+      echo "the runner itself does not reach $ip:443"
+    fi
+  done
+  echo "allowed: ${addresses:-none}; the runner now resolves: $(getent ahostsv4 api.github.com | awk '{print $1}' | sort -u | tr '\n' ' ')"
+  for chain in DOCKER-USER INPUT; do
+    echo "$chain (packets, bytes, rule):"
+    sudo iptables -w -nvxL "$chain" | grep "$BRIDGE" || true
+  done
+  if [ -n "${EG_DEBUG:-}" ]; then
+    sudo iptables -w -nvxL FORWARD
+    sudo iptables -w -t nat -S
+    sudo iptables -w -t raw -S || true
+    docker version --format '{{.Server.Version}}'
+    echo "network: ${network[*]-}"
+    docker network inspect "$NET" --format '{{json .IPAM.Config}}' || true
+    ip -4 route
+  fi
 }
 probe() {  # $1: image. Runs without the token, before anything that has it.
   docker run "${locked[@]}" ${network[@]+"${network[@]}"} -e "PORT=$PORT" --entrypoint python "$1" -I -c '
@@ -177,7 +201,7 @@ for name in ("github.com", "example.com", "x.api.github.com"):
         wrong.append(f"{name} resolves")
 print("egress:", "; ".join(wrong) or "only api.github.com:443")
 sys.exit(bool(wrong))
-' || fail "the publish network is not restricted to the GitHub API"
+' || { explain; fail "the publish network is not restricted to the GitHub API"; }
 }
 
 publish() {
