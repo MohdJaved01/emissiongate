@@ -17,10 +17,44 @@ LOCKS = ("runtime", "dev", "build")
 # Everything that installs Python packages somewhere code then runs.
 INSTALLERS = [
     ROOT / "Makefile",
-    ROOT / "scripts" / "codex-cloud-install.sh",
-    *sorted((ROOT / ".github" / "workflows").glob("*.yml")),
-    *sorted((ROOT / "estate-repo" / ".github" / "workflows").glob("*.yml")),
+    ROOT / "README.md",
+    *sorted((ROOT / "scripts").glob("*.sh")),
+    *sorted((ROOT / ".github" / "workflows").glob("*.y*ml")),
+    *sorted((ROOT / "estate-repo" / ".github" / "workflows").glob("*.y*ml")),
 ]
+# The only shapes a pip or uv command may take, after the program name. Anything else fails.
+VENV = r"(--python \S+ )?"
+ALLOWED = {
+    "from the lock": VENV + r"--require-hashes --only-binary :all:"
+    r"( -r (engine/)?requirements/(runtime|dev|build)\.txt)+",
+    "our own code": VENV + r"--no-deps --no-build-isolation -e (\.|engine)",
+    "our own wheel": r'--no-deps "\$RUNNER_TEMP"/dist/\*\.whl',
+    "zizmor, from its own lock": r"--require-hashes --only-binary :all: --no-deps "
+    r"-r \.github/workflow-lint-requirements\.txt",
+}
+ALLOWED_COMMANDS = re.compile(
+    "|".join(f"install {shape}" for shape in ALLOWED.values())
+    + r'|wheel --no-deps --no-build-isolation -w "\$RUNNER_TEMP/dist" \.'
+    + r"|check|venv --python [\d.]+ \.venv"
+)
+TOOL = re.compile(r"""(?:^|[\s/"'$(])(?:pip3?|pipx|uvx?)["']?\s+(\S.*)$""")
+
+
+def _commands(text: str) -> list[str]:
+    """Arguments of every pip, pipx, uv or uvx command, one per shell command."""
+    text = re.sub(r"\\\n\s*", " ", text)
+    out = []
+    for line in text.splitlines():
+        line = re.sub(r"(^|\s)#.*$", "", line).replace("\\", "/")
+        for part in re.split(r"&&|\|\||[;|]", line):
+            found = TOOL.search(" ".join(part.split()))
+            if found:
+                out.append(re.sub(r"^pip ", "", found.group(1)))
+    return out
+
+
+def _unlocked(text: str) -> list[str]:
+    return [c for c in _commands(text) if not ALLOWED_COMMANDS.fullmatch(c)]
 
 
 def _entries(name: str) -> list[tuple[Requirement, list[str]]]:
@@ -80,30 +114,50 @@ def test_dev_and_runtime_agree() -> None:
 
 @pytest.mark.parametrize("path", INSTALLERS, ids=lambda p: f"{p.parent.name}-{p.name}")
 def test_every_install_uses_the_lock(path: Path) -> None:
-    """A pip command either installs from a hash-locked file, or installs our own code with no
-    dependencies and no isolated build (which would download an unpinned setuptools)."""
-    text = path.read_text(encoding="utf-8").replace("\\\n", " ")
-    commands = [
-        ln.strip() for ln in text.splitlines() if re.search(r"pip\S* (install|wheel)\b", ln)
-    ]
-    for command in commands:
-        if command.startswith("#"):
-            continue
-        if "--require-hashes" in command:
-            files = re.findall(r"-r (\S+)", command)
-            assert (files and "--only-binary" in command) or "--no-deps" in command, command
-            assert not re.search(r"\s-U\b|--upgrade", command), command
-        else:
-            assert "--no-deps" in command, f"{path.name}: {command}"
-            builds = not command.endswith(".whl")
-            assert not builds or "--no-build-isolation" in command, f"{path.name}: {command}"
+    unlocked = _unlocked(path.read_text(encoding="utf-8"))
+    if path.name == "lock.sh":  # it writes the lock and installs nothing
+        unlocked = [c for c in unlocked if not c.startswith("compile ")]
+    assert unlocked == [], path.name
+
+
+LOCKED = "--require-hashes --only-binary :all:"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "pip install requests",
+        "pip  install requests",
+        "pip --quiet install requests",
+        "python -m pip install -U pip",
+        '"$pip" install requests',
+        "        run: pip3 install requests",
+        f"pip install {LOCKED} -r estate/requirements.txt",  # the pull request's own file
+        f"pip install {LOCKED} -r engine/requirements/runtime.txt -r estate/x.txt",
+        "pip install --require-hashes -r requirements/runtime.txt",
+        "pip install --require-hashes --only-binary numpy -r requirements/runtime.txt",
+        f"pip install {LOCKED} --index-url https://x.invalid -r requirements/runtime.txt",
+        "pip install --no-deps --no-build-isolation requests",
+        "pip install --no-deps --no-build-isolation -e trusted",
+        "pip install --no-deps -e .",  # an isolated build downloads an unlocked setuptools
+        "pip install --no-deps https://x.invalid/evil.whl",
+        f"true; pip install requests && pip install {LOCKED} -r requirements/runtime.txt",
+        "pip install \\\n  requests",
+        "uv sync",
+        "uvx ruff",
+        "pipx run zizmor",
+    ],
+)
+def test_other_ways_to_install_are_refused(command: str) -> None:
+    assert len(_unlocked(command)) == 1, _commands(command)
 
 
 def test_the_installers_are_found() -> None:
     """The check above is empty for a file with no pip command, so name the ones that must have."""
-    with_pip = {p.name for p in INSTALLERS if "--require-hashes" in p.read_text(encoding="utf-8")}
-    assert with_pip >= {
+    from_lock = {p.name for p in INSTALLERS if LOCKED in p.read_text(encoding="utf-8")}
+    assert from_lock == {
         "Makefile",
+        "README.md",
         "codex-cloud-install.sh",
         "ci.yml",
         "emissiongate-gate.yml",
