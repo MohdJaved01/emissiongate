@@ -4,8 +4,10 @@ THREAT_MODEL B2.6). Static checks; `scripts/check_image.sh` runs the built image
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
+import pytest
 from packaging.specifiers import SpecifierSet
 
 from emissiongate.config import PACKAGE_DATA
@@ -107,6 +109,17 @@ def test_the_build_context_is_an_allowlist() -> None:
         "!NOTICE",
         "!THIRD_PARTY.md",
     }
+
+
+@pytest.mark.parametrize("name", ["check_image.sh", "check_wheel.sh", "sandbox.sh", "collect.sh"])
+def test_the_scripts_and_the_scripts_inside_them_parse(name: str) -> None:
+    """`bash -n` does not look inside a quoted script that a container will run."""
+    text = (ROOT / "scripts" / name).read_text(encoding="utf-8")
+    quoted = re.findall(r"(?:-euc |=)'\n(.*?)\n'\n", text, re.S)
+    assert len(quoted) == (2 if name == "check_image.sh" else 0)
+    for script in (text, *quoted):
+        proc = subprocess.run(["bash", "-n"], input=script.encode(), capture_output=True)
+        assert proc.returncode == 0, proc.stderr.decode()
 
 
 def test_ci_runs_the_image_with_every_restriction() -> None:

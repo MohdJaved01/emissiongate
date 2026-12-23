@@ -20,12 +20,12 @@ restrictions='
   ! touch /work/probe 2>/dev/null || echo "MISSING read-only root"
   [ "$(grep -cE "^Cap(Inh|Prm|Eff|Bnd|Amb):.0+$" /proc/self/status)" = 5 ] || echo "MISSING no capabilities"
   grep -qE "^NoNewPrivs:.1$" /proc/self/status || echo "MISSING no new privileges"
+  echo probed
 '
 echo "== restrictions"
-missing="$(docker run "${locked[@]}" --entrypoint bash "$image" -uc "$restrictions; echo probed")"
+missing="$(docker run "${locked[@]}" --entrypoint bash "$image" -uc "$restrictions")"
 [ "$missing" = probed ] || fail "$missing"
-# shellcheck disable=SC2016
-missing="$(docker run --rm --entrypoint bash "$image" -uc "$restrictions; echo probed")"
+missing="$(docker run --rm --entrypoint bash "$image" -uc "$restrictions")"
 [ "$(grep -c MISSING <<< "$missing")" = 4 ] || fail "the probe is blind: it saw only: $missing"
 
 echo "== contents"

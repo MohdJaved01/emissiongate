@@ -256,7 +256,7 @@ passes `zizmor` and `actionlint` with no high findings; the review has no open P
   - Provider mirror baked in, with lock hashes for amd64 and arm64.
   - Runs as non-root and works with a read-only root filesystem; minimal base image (check its licence).
   - SBOM and provenance attached; signed with cosign.
-  *(23 Dec, ADR-0028, proposed: the image builds from pinned inputs and CI tests it on both
+  *(23 Dec, ADR-0028: the image builds from pinned inputs and CI tests it on both
   architectures with no network, a read-only root and no privileges. Pushing, SBOM, provenance and
   signing come with the release pipeline, and so do source offers for the MPL-2.0 and GPL-2.0 parts.)*
 - [ ] **GitHub Action.** `action.yml` runs the image by digest, writes a job summary, has its own release

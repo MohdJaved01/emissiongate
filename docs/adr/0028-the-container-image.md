@@ -1,6 +1,6 @@
 # ADR-0028: The container image: pinned inputs, no network, no privileges
 
-- Status: proposed (2026-12-23)
+- Status: accepted (2026-12-23, by the maintainer)
 - Date: 2026-12-23
 - Changes no invariant. It is how invariant 10 can be met by any runner that has containers.
 
