@@ -18,7 +18,7 @@ classifiers = [
 # Ranges for people who install the package. What CI, the workflows and the image run is locked, with
 # hashes, in requirements/ (ADR-0027): after a change here, run `make lock`.
 dependencies = [
-  "duckdb>=1.5,<2",
+  "duckdb>=1.5,<3",
   "pandas>=3.0,<4",
   "pyarrow>=25",
   "pydantic>=2.13,<3",
