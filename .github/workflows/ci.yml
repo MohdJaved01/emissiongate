@@ -180,7 +180,10 @@ jobs:
         env:
           IMAGE: emissiongate:ci
         run: |
-          scripts/action.sh check-egress
+          for i in 1 2 3 4 5; do # a new network each time, so an unreliable check shows up here
+            echo "round $i"
+            scripts/action.sh check-egress
+          done
           # and it cleans up after itself
           if sudo iptables -S | grep -e '-i eg-'; then exit 1; fi
           if docker network ls --format '{{.Name}}' | grep emissiongate-; then exit 1; fi

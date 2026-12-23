@@ -137,7 +137,7 @@ refusals() {  # packets our REJECT rule has stopped
 }
 probe() {  # $1: image. Runs without the token, before anything that has it.
   docker run "${locked[@]}" ${network[@]+"${network[@]}"} -e "PORT=$PORT" --entrypoint python "$1" -I -c '
-import os, socket, sys
+import os, socket, sys, time
 
 def opens(host, port):
     try:
@@ -156,7 +156,16 @@ def resolves(name):
 gateway = open("/proc/net/route").read().split("\n")[1].split()[2]
 gateway = ".".join(str(b) for b in bytes.fromhex(gateway)[::-1])
 wrong = []
-if not opens("api.github.com", 443):
+# The first connection on a network this new can fail. Only this check is repeated: it asks whether the
+# way is open, and the ones below, whether anything else is, get one try each and must all fail.
+for attempt in range(1, 11):
+    try:
+        socket.create_connection(("api.github.com", 443), timeout=4).close()
+        break
+    except OSError as exc:
+        print(f"attempt {attempt} to reach api.github.com:443: {exc!r}")
+        time.sleep(1)
+else:
     wrong.append("GitHub API is not reachable")
 for host, port in (("1.1.1.1", 443), ("8.8.8.8", 53), ("169.254.169.254", 80), ("168.63.129.16", 80), (gateway, 22), (gateway, int(os.environ["PORT"]))):
     if opens(host, port):

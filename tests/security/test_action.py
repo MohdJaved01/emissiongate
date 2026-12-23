@@ -229,3 +229,12 @@ def test_outputs_are_only_what_matches(tmp_path: Path) -> None:
         assert re.fullmatch(pattern, line)
     for bad in ("status=pass\nx=y", "evidence-path=/", "status=PASS", "net_kg_co2e_yr=nan"):
         assert not re.fullmatch(pattern, bad)
+
+
+def test_the_probe_repeats_only_the_check_that_github_is_reachable() -> None:
+    """Retrying "is anything else reachable?" until it fails would hide a leak."""
+    probe = _function("probe")
+    loop = probe[probe.index("for attempt in range") : probe.index("wrong.append")]
+    assert '("api.github.com", 443)' in loop and loop.count("create_connection") == 1
+    rest = probe[probe.index("GitHub API is not reachable") :]
+    assert "attempt" not in rest and "retry" not in rest and "sleep" not in rest
