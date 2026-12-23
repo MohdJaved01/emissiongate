@@ -1,0 +1,2 @@
+# The published image that was built from this commit's files, written by the `image` workflow's summary.
+# `inputs` is what scripts/image_inputs.sh prints. If it does not match, the Action builds the image itself.
