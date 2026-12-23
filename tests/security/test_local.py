@@ -192,6 +192,13 @@ def test_whatever_stops_the_run_is_exit_2(
     assert code == 2 and ("could not run" in out or "cannot compare" in out)
 
 
+def test_a_bad_setting_is_exit_2_as_well(screened: Path, monkeypatch) -> None:
+    monkeypatch.setattr(tf, "check_ready", lambda cfg: "tofu")
+    monkeypatch.setenv("EG_DATA_ORIGIN", "foo")
+    code, out = run(screened)
+    assert code == 2 and "could not run" in out
+
+
 def test_git_leaves_the_index_alone(screened: Path) -> None:
     index = screened / ".git" / "index"
     os.utime(screened / "a.tf", (1, 1))  # so that `git status` has something to refresh
