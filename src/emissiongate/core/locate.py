@@ -74,30 +74,58 @@ class Sources:
         return found[0] if len(found) == 1 else None
 
 
-def users(files: Mapping[str, str | None], resource: str) -> set[str] | None:
-    """The root module's blocks that mention `type.name`, as `resource.type.name`, `output.x` and so
-    on. None if that is not certain. A mention in a comment counts too."""
-    mention = re.compile(rf"(?<![\w.-]){re.escape(resource)}(?![\w-])")
+TEMPLATE = "aws_launch_template"
+# What names a template, in a block or an argument called `launch_template…`.
+NAMING = {"id", "name", "launch_template_id", "launch_template_name"}
+
+
+def _templates(tokens: tuple[hclparse.Token, ...]) -> set[str]:
+    """Names of the launch templates an expression refers to. "" for one that cannot be told, such
+    as a data source's."""
+    toks = [t for t in tokens if t.kind != "newline"]
+    out = {n for t in toks for p in t.parts for n in _templates(p.tokens)}
+    for i, tok in enumerate(toks):
+        if (tok.kind, tok.value) == ("ident", TEMPLATE):
+            after = toks[i + 1 : i + 3]
+            named = len(after) == 2 and after[0].value == "." and after[1].kind == "ident"
+            data = [t.value for t in toks[max(i - 2, 0) : i]] == ["data", "."]
+            out.add(after[1].value if named and not data else "")
+    return out
+
+
+def _uses(item: hclparse.Item, inside: bool = False) -> set[str]:
+    """Launch templates an item uses, "" for one that is named in a way that cannot be told."""
+    label = item.labels[0] if item.name == "dynamic" and item.labels else item.name
+    takes = label.startswith("launch_template")
+    out = _templates(item.expr)
+    if item.body is not None:
+        for sub in item.body:
+            out |= _uses(sub, inside or takes)
+    elif (takes or (inside and item.name in NAMING)) and not out:
+        out = {""}
+    return out
+
+
+def template_users(files: Mapping[str, str | None], name: str) -> set[str] | None:
+    """The root module's items that use the launch template `name` or may do so, for example
+    `resource.aws_autoscaling_group.web`. None if a file cannot be read."""
     out: set[str] = set()
     for path, text in files.items():
         if posixpath.dirname(path) or not path.endswith((*NATIVE, *JSON)):
             continue
-        if text is None:
-            return None
-        if not mention.search(text):
-            continue
+        parse = hclparse.parse_json if path.endswith(JSON) else hclparse.parse_native
         try:
-            items = [] if path.endswith(JSON) else hclparse.parse_native(text)
+            items = parse(text) if text is not None else None
         except hclparse.HCLSyntaxError:
+            items = None
+        if items is None:
             return None
-        lines, found = text.split("\n"), 0
         for item in items:
-            body = "\n".join(lines[item.line - 1 : max(item.line, item.end)])
-            if mention.search(body):
-                found += len(mention.findall(body))
+            used = _uses(item)
+            if item.name == "resource" and item.labels[:1] == (TEMPLATE,):
+                used -= {"", item.labels[-1]}  # its own arguments name no other template
+            if used & {name, ""}:
                 out.add(".".join((item.name, *item.labels)))
-        if found != len(mention.findall(text)):  # outside every block: not understood
-            return None
     return out
 
 

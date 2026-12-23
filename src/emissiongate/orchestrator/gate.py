@@ -309,10 +309,14 @@ def _own_template(unit: Unit, head: dict[str, Unit], files: Mapping[str, str | N
     the one it uses, and nothing else does. Otherwise the edit changes something else too, whose
     tags may protect it and whose carbon the suggestion does not count. The plan does not resolve
     every use (`mixed_instances_policy`, a fleet, a node group), so the code is asked as well."""
-    name = f"aws_launch_template.{unit.name}"
-    if [u.group for u in head.values() if ("", name) in u.parts] != [unit.group]:
+    template = ("", f"{locate.TEMPLATE}.{unit.name}")
+    if [u.group for u in head.values() if template in u.parts] != [unit.group]:
         return False
-    return locate.users(files, name) == {f"resource.aws_autoscaling_group.{unit.name}"}
+    for u in head.values():  # in another module, whose code is not read below: by the plan
+        known = any(short.startswith(f"{locate.TEMPLATE}.") for _, short in u.parts)
+        if u.module and u.tf_type == unit.tf_type and not known:
+            return False
+    return locate.template_users(files, unit.name) == {f"resource.{unit.tf_type}.{unit.name}"}
 
 
 def _limited_note(limited: list[tuple[str, list[str]]]) -> str:
