@@ -77,7 +77,8 @@ src/emissiongate/
   agents/              planner, collector, diff_collector, quantifier, strategist, validator, reporter — thin
   core/                DETERMINISTIC: energy, factors, grid tiers, projection, policy, ranking, patches/, ledger, sci, scoring
   llm/                 LLM client protocol, Ollama client (structured output), prompts/ (jinja)
-  tools/               side effects: cur (duckdb), metrics, tf (tofu subprocess), grid_uk (httpx), github (httpx)
+  tools/               side effects: cur (duckdb), metrics, tf (tofu subprocess), grid_uk (httpx),
+                       scm/ (code host: GitHub over httpx, ADR-0032)
   data/                shipped inputs (ADR-0026): factors/ (Cloud Carbon Footprint, never edit by hand),
                        default policy.yaml + suppressions.yaml, tofu/versions.tf (provider constraint),
                        grid/ (snapshot, CC BY 4.0), defaults.env

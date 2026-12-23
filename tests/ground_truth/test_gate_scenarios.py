@@ -132,6 +132,8 @@ def test_new_gpu_fleet_requires_acknowledgement(tmp_path, estate, pr_repo) -> No
     ev, _, _ = load_evaluation(run.run_dir / "evaluation.json")
     assert ev.result.status == "ack_required" and ev.result.head_sha == r.head_sha
     assert ev.comment and ev.result.accepted_by is None
+    (address,) = [p.address for p in r.projections]
+    assert {b.path for b in ev.sources[address]} == {"gpu_fleet.tf"}  # for annotations
 
 
 def test_scale_out_warns_and_suggests_graviton(tmp_path, estate, pr_repo) -> None:

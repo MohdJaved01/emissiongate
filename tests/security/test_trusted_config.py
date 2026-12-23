@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 import subprocess
 from pathlib import Path
 
@@ -70,6 +71,22 @@ def test_local_mode_still_reads_the_working_directory(tmp_path: Path) -> None:
     s = load_settings(tree)
     assert s.policy_path == Path("./lax.yaml")
     assert s.tofu_bin == "./evil.sh"
+
+
+def test_a_dotenv_file_sets_only_emissiongates_own_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`gate --post` on a laptop, inside a checked-out pull request: the token goes to
+    `GITHUB_API_URL`, over any proxy and trusting any authority the environment names."""
+    names = ("GITHUB_API_URL", "GITHUB_TOKEN", "SSL_CERT_FILE", "HTTPS_PROXY", "ALL_PROXY")
+    for name in names:
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+    lines = [f"{name}=https://evil.example\n" for name in names]
+    for file in (".env", ".env.example"):
+        (tmp_path / file).write_text("".join([*lines, "EG_DATA_DIR=mine\n"]), encoding="utf-8")
+    assert load_settings(tmp_path).data_dir == tmp_path / "mine"
+    assert not [name for name in names if name in os.environ]
 
 
 def test_ci_mode_honours_the_job_environment(

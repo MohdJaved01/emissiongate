@@ -32,8 +32,9 @@ from emissiongate.contracts import (
     PlanSource,
     Projection,
     Resource,
+    SourceBlock,
 )
-from emissiongate.core import energy, hcl, hclparse, patches, planjson, safety
+from emissiongate.core import energy, hcl, hclparse, locate, patches, planjson, safety
 from emissiongate.core import projection as pj
 from emissiongate.core.factors import FACTORS_FILE, FactorNotFound, Factors
 from emissiongate.core.ledger import Ledger
@@ -44,7 +45,7 @@ from emissiongate.core.verdict import conclusion, verdict
 from emissiongate.orchestrator.budget import Budget, BudgetExceeded
 from emissiongate.orchestrator.measure import Tracker
 from emissiongate.tools import gitrefs, metrics, tf
-from emissiongate.tools.github import GitHub, GitHubError
+from emissiongate.tools.scm import Scm, ScmError
 
 STATE = "EVALUATING"
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -102,6 +103,8 @@ class _Ctx:
     factors: Factors
     prices: dict
     notes: list[str] = field(default_factory=list)
+    head_files: dict[str, str | None] = field(default_factory=dict)  # for annotations only
+    sources: dict[str, list[SourceBlock]] = field(default_factory=dict)
 
 
 def _state(u: Unit | None) -> pj.UnitState | None:
@@ -273,17 +276,17 @@ def trusted_settings(
 
 
 def accept(
-    ledger: Ledger, github: GitHub, pr: int, label: str, head_sha: str, net: float, state: str
+    ledger: Ledger, scm: Scm, pr: int, label: str, head_sha: str, net: float, state: str
 ) -> tuple[str | None, str | None]:
     """Acknowledgement for exactly `head_sha` (THREAT_MODEL B4), ledgered; errors fail closed."""
     accepted_by = accepted_reason = None
     try:
-        accepted_by, accepted_reason = github.acceptance(pr, label, head_sha=head_sha)
+        accepted_by, accepted_reason = scm.acceptance(pr, label, head_sha=head_sha)
         ledger.append(
             state=state,
             kind="tool_call",
             agent="reporter",
-            tool="github.acceptance",
+            tool=f"{scm.kind}.acceptance",
             detail={
                 "label": label,
                 "head_sha": head_sha,
@@ -291,12 +294,12 @@ def accept(
                 "reason_found": bool(accepted_reason),
             },
         )
-    except GitHubError as exc:
+    except ScmError as exc:
         ledger.append(
             state=state,
             kind="fallback",
             agent="reporter",
-            tool="github.acceptance",
+            tool=f"{scm.kind}.acceptance",
             detail={"reason": str(exc)[:300]},
         )
     if not (accepted_by and accepted_reason):
@@ -315,16 +318,16 @@ def accept(
     return accepted_by, accepted_reason
 
 
-def upsert(ledger: Ledger, github: GitHub, pr: int, comment: str, state: str) -> str | None:
-    """The one sticky comment; a GitHub error is ledgered and the comment stays in the job log."""
+def upsert(ledger: Ledger, scm: Scm, pr: int, comment: str, state: str) -> str | None:
+    """The one sticky comment; an API error is ledgered and the comment stays in the job log."""
     try:
-        url = github.upsert_comment(pr, comment)
-    except GitHubError as exc:
+        url = scm.upsert_comment(pr, comment)
+    except ScmError as exc:
         ledger.append(
             state=state,
             kind="fallback",
             agent="reporter",
-            tool="github.upsert_comment",
+            tool=f"{scm.kind}.upsert_comment",
             detail={"reason": str(exc)[:300], "comment_in_job_log": True},
         )
         return None
@@ -332,7 +335,7 @@ def upsert(ledger: Ledger, github: GitHub, pr: int, comment: str, state: str) ->
         state=state,
         kind="tool_call",
         agent="reporter",
-        tool="github.upsert_comment",
+        tool=f"{scm.kind}.upsert_comment",
         detail={"pr": pr},
     )
     return url
@@ -347,7 +350,7 @@ class Gate:
         head: str,
         pr: int = 0,
         repo: str = "",
-        github: GitHub | None = None,
+        scm: Scm | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         config_from_base: bool = False,
         plans: PlanFiles | None = None,
@@ -357,7 +360,7 @@ class Gate:
         self.s = settings
         self.estate_dir = estate_dir
         self.base_ref, self.head_ref = base, head
-        self.pr, self.repo, self.github, self.clock = pr, repo, github, clock
+        self.pr, self.repo, self.scm, self.clock = pr, repo, scm, clock
         self.config_from_base = config_from_base
         self.plans = plans
 
@@ -479,6 +482,7 @@ class Gate:
             for side, tree in (("base", base_tree), ("head", head_tree))
             for p in tree.refused
         ] + [f"{side}/{p}" for side in ("base", "head") for p in safety.problems(texts[side])]
+        c.head_files = texts["head"]
         if unsafe:
             c.ledger.append(
                 state=STATE,
@@ -645,9 +649,37 @@ class Gate:
                 f"{len(moved)} of these resources had also been changed outside the code; the "
                 "figures include undoing that"
             )
+        c.head_files = self._read_head(c)
         # A suggestion needs a plan of the suggested change (invariant 7), which only sandbox mode
         # can make. The comment says so.
         return self._quantify(c, s, found, finish, None)
+
+    def _read_head(self, c: _Ctx) -> dict[str, str | None]:
+        """The pull request's files, only read, to say where a resource is written. Without them,
+        as in a shallow checkout of another commit, the check has no annotations."""
+        if self.estate_dir is None:
+            return {}
+        with tempfile.TemporaryDirectory(prefix="eg-head-") as tmp:
+            try:
+                tree = gitrefs.export_tree(self.estate_dir, self.head_ref, Path(tmp))
+                files = {f: _screen_text(Path(tmp) / f) for f in tree.files}
+            except (gitrefs.GitError, OSError) as exc:
+                c.ledger.append(
+                    state=STATE,
+                    kind="fallback",
+                    agent="diff_collector",
+                    tool="git.export_tree",
+                    detail={"side": "head", "reason": str(exc)[:200], "no_annotations": True},
+                )
+                return {}
+        c.ledger.append(
+            state=STATE,
+            kind="tool_call",
+            agent="diff_collector",
+            tool="git.export_tree",
+            detail={"side": "head", "sha": tree.sha, "files": len(files)},
+        )
+        return files
 
     # ---- figures ------------------------------------------------------------------------------
 
@@ -672,6 +704,13 @@ class Gate:
             # could have changed unseen.
             seen = nowhere or any(ch.change != "unchanged" for ch in changes)
             return finish("pass", changes, [], [], no_comment=not seen)
+        # The sandbox plans the checkout's root. A plan made elsewhere does not say what it planned.
+        written = locate.Sources(c.head_files, found.config, None if self.plans else "")
+        for ch in relevant:
+            parts = found.after[ch.address].parts if ch.address in found.after else ()
+            blocks = [b for b in map(written.block, dict.fromkeys(parts)) if b is not None]
+            if blocks:
+                c.sources[ch.address] = blocks
         projections: list[Projection] = []
         observed: dict[str, pj.Observed | None] = {}
         for ch in relevant:
@@ -965,6 +1004,7 @@ class Gate:
             reason=reason,
             notes=list(c.notes),
             comment=not no_comment,
+            sources=c.sources,
             runtime_s=runtime_s,
             energy_wh=energy_wh,
             energy_label=energy_label,
@@ -973,9 +1013,9 @@ class Gate:
             evaluation.model_dump_json(indent=1), encoding="utf-8"
         )
         result = evaluated
-        if status == "ack_required" and self.github is not None and self.pr:
+        if status == "ack_required" and self.scm is not None and self.pr:
             by, why_accepted = accept(
-                c.ledger, self.github, self.pr, gate_cfg["ack_label"], head_sha, net, STATE
+                c.ledger, self.scm, self.pr, gate_cfg["ack_label"], head_sha, net, STATE
             )
             if by:
                 status = "accepted"
@@ -1013,8 +1053,8 @@ class Gate:
         if comment:
             (run_dir / "comment.md").write_text(comment, encoding="utf-8", newline="\n")
         url = None
-        if comment and self.github is not None and self.pr:
-            url = upsert(c.ledger, self.github, self.pr, comment, status.upper())
+        if comment and self.scm is not None and self.pr:
+            url = upsert(c.ledger, self.scm, self.pr, comment, status.upper())
         c.ledger.append(
             state=status.upper(),
             kind="transition",
@@ -1022,7 +1062,7 @@ class Gate:
         )
         c.ledger.close()
         failing = conclusion(status, gate_cfg) == "failure"
-        exit_code = 1 if failing and self.github is not None else 0
+        exit_code = 1 if failing and self.scm is not None else 0
         return GateRun(result, comment, run_dir, exit_code, url, c.notes)
 
 

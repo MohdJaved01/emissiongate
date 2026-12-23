@@ -31,7 +31,7 @@ a phase only when its **Done when** criteria are shown with a command or test ou
 | Untrusted input | the gate plans pull-request code after a regex-based screen | parser-based screening, sandboxing and trusted configuration (E1) |
 | Delivery | live PRs, `sync-feedback`, calibration, `--resume` and the bake-off are designed, not built | built and tested (E11) |
 | Repository hygiene | no `LICENSE`, `NOTICE`, `SECURITY.md`, `CONTRIBUTING.md`, `CODEOWNERS` or Dependabot config; workflow actions pinned by tag | E7, E8 |
-| SCM | GitHub.com only (the API URL is a constant in `tools/github.py`); results are a comment plus the job's exit code | GHES and check runs (E2); other SCMs later (E12) |
+| SCM | an SCM interface with a GitHub adapter, also for GitHub Enterprise; a comment and a check run (ADR-0032) | GHES and check runs (E2); other SCMs later (E12) |
 
 ## What "plugin" means here
 
@@ -266,8 +266,8 @@ passes `zizmor` and `actionlint` with no high findings; the review has no open P
   - Outputs: `status`, `net_kg_co2e_yr`, `coverage`, `evidence-path`.
   *(23 Dec, ADR-0030: `action.yml` with `evaluate` and `publish`, the outputs, the job summary, and
   publish limited to GitHub's API. Until an image is published it builds one from its own commit. Since
-  ADR-0031 it also takes plan files. Still open: `report`, release tags and the Marketplace listing.)*
-- [ ] **Check run.** A named check, `EmissionGate / carbon`, with a summary and annotations on changed
+  ADR-0031 it also takes plan files, and since ADR-0032 `report`. Still open: release tags and the Marketplace listing.)*
+- [x] **Check run.** *(23 Dec, ADR-0032: annotations on the lines a pull request adds.)* A named check, `EmissionGate / carbon`, with a summary and annotations on changed
   lines, so branch protection can require it. Keep exit codes for other CIs.
 - [x] **Plan-JSON mode.** *(23 Dec, ADR-0031, [PLAN_JSON.md](PLAN_JSON.md). CI tests it on plans
   OpenTofu writes, one of them against a state, and on a Terraform 1.9.8 plan from a public repository. The
@@ -282,7 +282,8 @@ passes `zizmor` and `actionlint` with no high findings; the review has no open P
 - [ ] **Consumer configuration.** `.emissiongate/config.yml` is versioned, validated against a JSON
   Schema, and read from the base commit. Organisation defaults come from a central repository.
   `emissiongate config validate` checks it.
-- [ ] **SCM adapter.** A `tools/scm/` protocol (comment upsert, check result, labels, reviews,
+- [x] **SCM adapter.** *(23 Dec, ADR-0032. Tested against mocks; no GitHub Enterprise Server was
+  available.)* A `tools/scm/` protocol (comment upsert, check result, labels, reviews,
   permissions), with GitHub as the first implementation. The API base URL is configurable for GHES, and
   pagination has no 10-page cap.
 - [ ] **Local use.** A pre-commit hook, and `emissiongate gate --local` before push.

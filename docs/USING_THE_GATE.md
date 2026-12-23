@@ -203,6 +203,18 @@ The [GitHub Action](../action.yml) does all of this (ADR-0030). Copy
 the same in both, and make `EmissionGate / carbon` a required check. Then see steps 3 and 4 below for
 utilisation data and thresholds.
 
+**On GitHub Enterprise.** With data residency (`NAME.ghe.com`) nothing is different. On GitHub Enterprise
+Server the Action finds the server by itself, but this is **not tested on one yet**, and GitHub's current
+artefact actions do not run there. So the workflow moves the evaluation itself:
+
+- after `evaluate`, and again after `publish`, upload the output `evidence-path` with
+  `actions/upload-artifact` v3.2.2, the version GitHub names for servers, also when the step fails
+  (`if: always()`);
+- before `publish`, download the first one with `gh run download RUN_ID --dir evaluation`, where `RUN_ID` is
+  `github.event.workflow_run.id` (version 3 of `actions/download-artifact` reads only its own run), and give
+  that directory as `evaluation`;
+- if the server's certificate is not from a public authority, give a PEM file as `ca-bundle`.
+
 Without the Action, copy the workflows:
 
 1. Copy both [`emissiongate-gate.yml`](../estate-repo/.github/workflows/emissiongate-gate.yml) and

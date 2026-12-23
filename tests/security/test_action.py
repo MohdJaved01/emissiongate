@@ -39,7 +39,8 @@ def _run(command: str, tmp: Path, **env: str) -> subprocess.CompletedProcess[str
         stub.chmod(0o755)
     # api.github.com gives a dead address first. `timeout` runs only the reachability check.
     for tool, body in {
-        "getent": 'n=$(cat "$COUNT" 2>/dev/null || echo 0); echo $((n + 1)) > "$COUNT"\n'
+        "getent": 'echo "getent $*" >> "$CALLS"\n'
+        'n=$(cat "$COUNT" 2>/dev/null || echo 0); echo $((n + 1)) > "$COUNT"\n'
         '[ "$n" = 0 ] && echo "192.0.2.1 STREAM" || echo "192.0.2.2 STREAM"',
         "timeout": '[[ "$*" == *"/192.0.2.2/443"* || "$*" == *"/127.0.0.1/"* ]]',
         "sleep": ":",
@@ -59,6 +60,7 @@ def _run(command: str, tmp: Path, **env: str) -> subprocess.CompletedProcess[str
         "BASE_BRANCH": "main",
         "EG_DATA_ORIGIN": "customer",
         "RESTRICT_EGRESS": "false",
+        "REPORT": "both",
         "TARGET": (tmp / "estate").as_posix(),
     }
     (tmp / "estate" / ".git").mkdir(parents=True)
@@ -242,6 +244,66 @@ def test_publish_proves_the_restricted_network_before_it_uses_the_token() -> Non
     assert "GITHUB_TOKEN" not in _function("probe") and "trap closed EXIT" in network
 
 
+@pytest.mark.parametrize(
+    ("url", "host"),
+    [
+        ("https://ghe.example.com/api/v3", "ghe.example.com"),
+        ("https://api.x.ghe.com", "api.x.ghe.com"),
+    ],
+)
+def test_publish_reaches_only_the_github_the_runner_is_on(tmp_path: Path, url, host) -> None:
+    _run("publish", tmp_path, GITHUB_TOKEN="x", RESTRICT_EGRESS="true", GITHUB_API_URL=url)
+    (probe,) = [c for c in _calls(tmp_path) if "--entrypoint python" in c and "PORT=" in c]
+    assert {c for c in _calls(tmp_path) if c.startswith("getent")} == {f"getent ahostsv4 {host}"}
+    assert f"--add-host {host}:192.0.2.2" in probe and f"-e API_HOST={host}" in probe
+
+
+@pytest.mark.parametrize(
+    "url", ["http://ghe.example.com/api/v3", "https://x@evil.example", "https://a.b/api/v3?x", "x"]
+)
+def test_publish_refuses_an_api_address_that_is_not_githubs(tmp_path: Path, url: str) -> None:
+    proc = _run("publish", tmp_path, GITHUB_TOKEN="x", GITHUB_API_URL=url)
+    assert proc.returncode == 1 and "not a GitHub API address" in proc.stderr
+    assert not _calls(tmp_path)
+
+
+def test_publish_on_a_server_reads_a_given_evaluation_and_ca(tmp_path: Path) -> None:
+    (tmp_path / "evaluated").mkdir()
+    (tmp_path / "ca.pem").write_text("x", encoding="utf-8")
+    env = {
+        "GITHUB_API_URL": "https://ghe.example.com/api/v3",
+        "EVALUATION": (tmp_path / "evaluated").as_posix(),
+        "CA_BUNDLE": (tmp_path / "ca.pem").as_posix(),
+        "REPORT": "comment",
+    }
+    _run("publish", tmp_path, GITHUB_TOKEN="x", **env)
+    (run,) = [c for c in _calls(tmp_path) if " gate-publish " in c]
+    assert "/evaluated:/evaluation:ro " in run and "--report comment" in run
+    assert "/ca.pem:/ca.pem:ro -e SSL_CERT_FILE=/ca.pem" in run
+    assert "-e GITHUB_API_URL=https://ghe.example.com/api/v3" in run
+
+
+def test_a_download_that_failed_still_ends_in_a_check(tmp_path: Path) -> None:
+    """An older, green check would stay if publish stopped before it could replace it."""
+    old = tmp_path / "emissiongate" / "evaluation"
+    old.mkdir(parents=True)
+    (old / "evaluation.json").write_text("{}", encoding="utf-8")
+    _run("publish", tmp_path, GITHUB_TOKEN="x", EVALUATION=(tmp_path / "none").as_posix())
+    (run,) = [c for c in _calls(tmp_path) if " gate-publish " in c]
+    assert "/emissiongate/evaluation:/evaluation:ro " in run and list(old.iterdir()) == []
+
+
+def test_an_unknown_report_is_refused(tmp_path: Path) -> None:
+    proc = _run("publish", tmp_path, GITHUB_TOKEN="x", REPORT="none")
+    assert proc.returncode == 1 and "report must be" in proc.stderr
+
+
+def test_artefact_steps_are_skipped_on_a_server() -> None:
+    steps = [s for s in ACTION["runs"]["steps"] if "artifact@" in s.get("uses", "")]
+    assert len(steps) == 2
+    assert all("!endsWith(github.api_url, '/api/v3')" in s["if"] for s in steps)
+
+
 def test_the_action_passes_inputs_only_through_the_environment() -> None:
     """An expression inside a `run:` script is code injection waiting for a hostile value."""
     for step in ACTION["runs"]["steps"]:
@@ -279,7 +341,7 @@ def test_the_probe_repeats_only_the_check_that_github_is_reachable() -> None:
     """Retrying "is anything else reachable?" until it fails would hide a leak."""
     probe = _function("probe")
     loop = probe[probe.index("for attempt in range") : probe.index("wrong.append")]
-    assert '("api.github.com", 443)' in loop and loop.count("create_connection") == 1
+    assert "(api, 443)" in loop and loop.count("create_connection") == 1
     rest = probe[probe.index("GitHub API is not reachable") :]
     assert "attempt" not in rest and "retry" not in rest and "sleep" not in rest
 

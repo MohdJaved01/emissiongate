@@ -6,7 +6,8 @@ import httpx
 import pytest
 import respx
 
-from emissiongate.tools.github import GitHub, GitHubError
+from emissiongate.tools.scm import ScmError
+from emissiongate.tools.scm.github import GitHub
 
 REPO = "owner/emissiongate-demo-estate"
 BASE = f"https://api.github.com/repos/{REPO}"
@@ -130,7 +131,7 @@ def test_permission_api_failure_fails_closed() -> None:
     respx.get(f"{BASE}/collaborators/alice/permission").mock(
         return_value=httpx.Response(403, json={"message": "Resource not accessible"})
     )
-    with pytest.raises(GitHubError):
+    with pytest.raises(ScmError):
         _gh().acceptance(7, "eg/carbon-accepted", head_sha=HEAD)
 
 

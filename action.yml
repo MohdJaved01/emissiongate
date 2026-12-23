@@ -51,9 +51,22 @@ inputs:
   github-token:
     description: "publish only: `github.token` with checks and pull-requests write. Refused by evaluate."
     default: ""
+  report:
+    description: >-
+      publish: what to write on the pull request: `both`, `comment` or `check-run`. Only the check can be
+      required by branch protection.
+    default: both
+  evaluation:
+    description: >-
+      publish: a directory with the evaluation, already downloaded. Only for GitHub Enterprise Server, where
+      this Action does not handle artefacts itself.
+    default: ""
+  ca-bundle:
+    description: "publish: a PEM file with the certificate authorities of a GitHub Enterprise Server."
+    default: ""
   restrict-egress:
     description: >-
-      publish: allow only GitHub's API, with iptables (needs sudo and Docker on Linux). `false` only when
+      publish: allow only the GitHub API, with iptables (needs sudo and Docker on Linux). `false` only when
       the runner's own network already does this.
     default: "true"
   base-sha:
@@ -96,7 +109,8 @@ runs:
       run: echo "evidence=$RUNNER_TEMP/emissiongate/evidence" >> "$GITHUB_OUTPUT"
 
     - name: Download the evaluation (untrusted data)
-      if: inputs.command == 'publish'
+      # The artefact actions from v4 on do not support GitHub Enterprise Server (its API is /api/v3).
+      if: inputs.command == 'publish' && inputs.evaluation == '' && !endsWith(github.api_url, '/api/v3')
       continue-on-error: true # a missing artefact fails the check closed in the next step
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
       with:
@@ -117,6 +131,9 @@ runs:
         BASE_PLAN: ${{ inputs.base-plan }}
         HEAD_PLAN: ${{ inputs.head-plan }}
         IMAGE: ${{ inputs.image }}
+        REPORT: ${{ inputs.report }}
+        EVALUATION: ${{ inputs.evaluation }}
+        CA_BUNDLE: ${{ inputs.ca-bundle }}
         RESTRICT_EGRESS: ${{ inputs.restrict-egress }}
         BASE_SHA: ${{ inputs.base-sha }}
         HEAD_SHA: ${{ inputs.head-sha }}
@@ -128,7 +145,7 @@ runs:
       run: '"$GITHUB_ACTION_PATH/scripts/action.sh" "$COMMAND"'
 
     - name: Keep the result and the ledger
-      if: always() && steps.paths.outputs.evidence != ''
+      if: always() && steps.paths.outputs.evidence != '' && !endsWith(github.api_url, '/api/v3')
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
         name: emissiongate-${{ inputs.command == 'publish' && format('publish-{0}', inputs.run-id) || format('gate-{0}', inputs.pr-number) }}

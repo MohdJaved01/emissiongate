@@ -28,27 +28,29 @@ import hashlib
 import json
 import math
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from pydantic import ValidationError
 
 from emissiongate.agents import reporter
 from emissiongate.config import Settings
 from emissiongate.contracts import GateEvaluation
+from emissiongate.core import locate
 from emissiongate.core.factors import FACTORS_FILE, Factors
 from emissiongate.core.ledger import Ledger
 from emissiongate.core.policy import Policy
 from emissiongate.core.verdict import conclusion, verdict
 from emissiongate.orchestrator.gate import accept, trusted_settings, upsert
-from emissiongate.tools.github import GitHub, GitHubError
+from emissiongate.tools.scm import MARKER, Annotation, ChangedFile, PullRequest, Scm, ScmError
 
 STATE = "PUBLISHING"
+Report = Literal["both", "comment", "check-run"]
 CHECK_NAME = "EmissionGate / carbon"  # part of the compatibility contract (ADR-0021)
 MAX_EVALUATION_BYTES = 2_000_000
-MAX_PR_FILES = 1000  # GitHub._paged reads at most 10 pages of 100
 TRUSTED_ONLY = (".github/",)  # a PR that touches these could have rewritten the evaluate job
 MAX_FIGURE = 1e15
 KG_FIELDS = (
@@ -59,10 +61,6 @@ KG_FIELDS = (
     "kg_co2e_yr_before_low",
     "kg_co2e_yr_before_high",
 )
-
-
-def _head(pull: dict) -> str:
-    return str((pull.get("head") or {}).get("sha") or "")
 
 
 def _reject_constant(name: str) -> float:
@@ -156,18 +154,21 @@ class Publisher:
         artefact: Path,
         repo: str,
         head_sha: str,
-        github: GitHub,
+        scm: Scm,
         base_branch: str,
         pr: int = 0,
         config_repo: Path | None = None,
         config_ref: str = "HEAD",
+        report: Report = "both",
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self.s = settings
         self.artefact = artefact
-        self.repo, self.head_sha, self.github, self.pr = repo, head_sha, github, pr
+        self.repo, self.head_sha, self.scm, self.pr = repo, head_sha, scm, pr
         self.base_branch = base_branch
-        self._pr_pull: dict | None = None
+        self.report = report
+        self._pr_pull: PullRequest | None = None
+        self._files: dict[int, list[ChangedFile]] = {}
         self.config_repo, self.config_ref = config_repo, config_ref
         self.clock = clock
 
@@ -187,17 +188,29 @@ class Publisher:
             raise InvalidEvaluation("evaluation is for a different pull request")
 
     def _check(
-        self, ledger: Ledger, outcome: str, title: str, summary: str, state: str
+        self,
+        ledger: Ledger,
+        outcome: str,
+        title: str,
+        summary: str,
+        state: str,
+        annotations: Sequence[Annotation] = (),
     ) -> str | None:
+        if self.report == "comment":  # the workflow's choice
+            if state == "REFUSED":
+                self._say_refused(ledger, title, summary)
+            return None
         try:
-            url = self.github.create_check_run(self.head_sha, CHECK_NAME, outcome, title, summary)
-        except GitHubError as exc:
+            url = self.scm.set_check(
+                self.head_sha, CHECK_NAME, outcome, title, summary, annotations
+            )
+        except ScmError as exc:
             # No check run: a required check stays pending, so the PR stays blocked (fail closed).
             ledger.append(
                 state=state,
                 kind="fallback",
                 agent="reporter",
-                tool="github.create_check_run",
+                tool=f"{self.scm.kind}.set_check",
                 detail={"reason": str(exc)[:300], "conclusion": outcome},
             )
             return None
@@ -205,21 +218,48 @@ class Publisher:
             state=state,
             kind="tool_call",
             agent="reporter",
-            tool="github.create_check_run",
-            detail={"head_sha": self.head_sha, "conclusion": outcome},
+            tool=f"{self.scm.kind}.set_check",
+            detail={
+                "head_sha": self.head_sha,
+                "conclusion": outcome,
+                "annotations": len(annotations),
+            },
         )
         return url
 
-    def _pull(self, ledger: Ledger, pr: int) -> dict | None:
+    def _say_refused(self, ledger: Ledger, title: str, summary: str) -> None:
+        """Without a check, a refusal replaces the comment: the one an earlier commit left may say
+        "pass". The pull requests are the ones the platform names for this commit, because an
+        evaluation that was refused names none."""
+        try:
+            pulls = [
+                p
+                for p in self.scm.commit_pulls(self.head_sha)
+                if p.open and p.head_sha == self.head_sha
+            ]
+        except ScmError as exc:
+            ledger.append(
+                state="REFUSED",
+                kind="fallback",
+                agent="reporter",
+                tool=f"{self.scm.kind}.commit_pulls",
+                detail={"reason": str(exc)[:300]},
+            )
+            return
+        for p in pulls:
+            body = f"{MARKER}\n## ❌ EmissionGate: {title}\n\n{summary}\n"
+            upsert(ledger, self.scm, p.number, body, "REFUSED")
+
+    def _pull(self, ledger: Ledger, pr: int) -> PullRequest | None:
         """The pull request, or None when the API call fails (ledgered either way)."""
         try:
-            pull = self.github.pull(pr)
-        except GitHubError as exc:
+            pull = self.scm.pull(pr)
+        except ScmError as exc:
             ledger.append(
                 state=STATE,
                 kind="fallback",
                 agent="reporter",
-                tool="github.pull",
+                tool=f"{self.scm.kind}.pull",
                 detail={"pr": pr, "reason": str(exc)[:300]},
             )
             return None
@@ -227,39 +267,41 @@ class Publisher:
             state=STATE,
             kind="tool_call",
             agent="reporter",
-            tool="github.pull",
+            tool=f"{self.scm.kind}.pull",
             detail={
                 "pr": pr,
-                "head_matches": _head(pull) == self.head_sha,
-                "base_ref": str((pull.get("base") or {}).get("ref") or "")[:100],
+                "head_matches": pull.head_sha == self.head_sha,
+                "base_ref": pull.base_ref[:100],
             },
         )
         return pull
 
-    def _files_problem(self, ledger: Ledger, pr: int) -> str | None:
-        """Why PR `pr` could have rewritten its evaluate job (it changes `.github/`), or None."""
+    def _files_problem(self, ledger: Ledger, pull: PullRequest) -> str | None:
+        """Why this PR could have rewritten its evaluate job (it changes `.github/`), or None."""
+        pr = pull.number
         try:
-            files = self.github.pull_files(pr)
-        except GitHubError as exc:
+            files = self.scm.pull_files(pr)
+        except ScmError as exc:
             ledger.append(
                 state=STATE,
                 kind="fallback",
                 agent="reporter",
-                tool="github.pull_files",
+                tool=f"{self.scm.kind}.pull_files",
                 detail={"pr": pr, "reason": str(exc)[:300]},
             )
             return f"could not list the files of #{pr} to confirm its workflows are unchanged"
-        names = {n for f in files for n in (f.get("filename"), f.get("previous_filename")) if n}
+        names = {n for f in files for n in (f.path, f.previous_path) if n}
         hits = sorted(n for n in names if n.startswith(TRUSTED_ONLY))
         ledger.append(
             state=STATE,
             kind="tool_call",
             agent="reporter",
-            tool="github.pull_files",
+            tool=f"{self.scm.kind}.pull_files",
             detail={"pr": pr, "files": len(files), "trusted_paths_changed": len(hits)},
         )
-        if len(files) >= MAX_PR_FILES:
-            return f"#{pr} changes {len(files)}+ files; its workflows cannot be confirmed"
+        if pull.changed_files is not None and len(files) < pull.changed_files:
+            return f"#{pr} changes {pull.changed_files} files and only {len(files)} are listed"
+        self._files[pr] = files
         if hits:
             return f"#{pr} changes " + ", ".join(hits[:5])
         return None
@@ -273,40 +315,33 @@ class Publisher:
         """
         others: list[int] = []
         try:
-            listed = self.github.commit_pulls(self.head_sha)
-        except GitHubError as exc:
+            listed = self.scm.commit_pulls(self.head_sha)
+        except ScmError as exc:
             ledger.append(
                 state=STATE,
                 kind="fallback",
                 agent="reporter",
-                tool="github.commit_pulls",
+                tool=f"{self.scm.kind}.commit_pulls",
                 detail={"reason": str(exc)[:300]},
             )
             return "could not list the pull requests on this commit"
         for item in listed:
-            number = item.get("number")
-            if (
-                isinstance(number, int)
-                and number != pr
-                and item.get("state") == "open"
-                and _head(item) == self.head_sha
-            ):
-                others.append(number)
+            if item.number != pr and item.open and item.head_sha == self.head_sha:
+                others.append(item.number)
         ledger.append(
             state=STATE,
             kind="tool_call",
             agent="reporter",
-            tool="github.commit_pulls",
+            tool=f"{self.scm.kind}.commit_pulls",
             detail={"listed": len(listed), "other_open_prs": len(others)},
         )
         for number in [pr, *sorted(others)]:
             pull = self._pr_pull if number == pr else self._pull(ledger, number)
             if pull is None:
                 return f"could not read #{number}"
-            base = str((pull.get("base") or {}).get("ref") or "")
-            if base != self.base_branch:
-                return f"#{number} targets {base[:100]!r}, not the default branch"
-            problem = self._files_problem(ledger, number)
+            if pull.base_ref != self.base_branch:
+                return f"#{number} targets {pull.base_ref[:100]!r}, not the default branch"
+            problem = self._files_problem(ledger, pull)
             if problem:
                 return problem
         return None
@@ -366,7 +401,7 @@ class Publisher:
         )
         pr = ev.result.pr_number
         self._pr_pull = self._pull(ledger, pr)
-        if self._pr_pull is None or _head(self._pr_pull) != self.head_sha:
+        if self._pr_pull is None or self._pr_pull.head_sha != self.head_sha:
             # Stale (a newer push has its own run) or unconfirmable: publish nothing, so a required
             # check stays pending rather than trusting an evaluation tied to no confirmed PR.
             ledger.append(
@@ -419,7 +454,7 @@ class Publisher:
         )
         if status == "ack_required":
             by, why_accepted = accept(
-                ledger, self.github, pr, gate_cfg["ack_label"], self.head_sha, totals.net, STATE
+                ledger, self.scm, pr, gate_cfg["ack_label"], self.head_sha, totals.net, STATE
             )
             if by:
                 status = "accepted"
@@ -445,13 +480,23 @@ class Publisher:
             result.model_dump_json(indent=1), encoding="utf-8"
         )
         url = None
-        if comment:
-            url = upsert(ledger, self.github, pr, comment, status.upper())
+        if comment and self.report != "check-run":
+            url = upsert(ledger, self.scm, pr, comment, status.upper())
         outcome = conclusion(status, gate_cfg)
         title, summary = reporter.check_output(
-            result, gate_cfg, reason, factors.source, run_id, evidence.seq
+            result,
+            gate_cfg,
+            reason,
+            factors.source,
+            run_id,
+            evidence.seq,
+            self.report != "check-run",
         )
-        check_url = self._check(ledger, outcome, title, summary, status.upper())
+        added = {f.path: locate.added_lines(f.patch) for f in self._files.get(pr, [])}
+        annotations = reporter.annotations(
+            result, ev.sources, added, outcome, gate_cfg, factors, run_id
+        )
+        check_url = self._check(ledger, outcome, title, summary, status.upper(), annotations)
         ledger.append(
             state=status.upper(),
             kind="transition",

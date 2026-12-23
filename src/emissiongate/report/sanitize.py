@@ -46,6 +46,12 @@ def text(value: object, limit: int = 300) -> str:
     return _neutralise(_MD.sub(r"\\\1", s))
 
 
+def plain(value: object, limit: int = 300) -> str:
+    """For a field shown as plain text (an annotation): one line, capped, printable characters only,
+    with nothing that links or notifies."""
+    return _neutralise("".join(c for c in _one_line(value, limit) if c.isprintable()))
+
+
 def code(value: object, limit: int = 200) -> str:
     """An inline code span that its content cannot close; `|` escaped for table cells."""
     s = _one_line(value, limit).replace("|", "\\|")

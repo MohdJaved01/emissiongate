@@ -35,3 +35,4 @@ Short, immutable records. To change a decision, add a new ADR that supersedes th
 | [0029](0029-a-missing-price-does-not-withhold-carbon.md) | A missing price does not withhold the carbon figure | accepted |
 | [0030](0030-the-github-action.md) | The GitHub Action: one Action, two commands, each in the locked-down image | accepted |
 | [0031](0031-plan-json-mode.md) | The gate reads plans the customer already makes | accepted |
+| [0032](0032-one-scm-interface-and-annotations.md) | One SCM interface, GitHub Enterprise, and annotations on changed lines | accepted |

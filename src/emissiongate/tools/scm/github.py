@@ -1,6 +1,8 @@
-"""GitHub REST via httpx (ADR-0011). The gate reads the pull request, labels, reviews, permissions
-and comments; it writes one sticky comment and one check run per head commit. It never pushes,
-approves or merges (AGENTS.md invariant 14).
+"""GitHub REST via httpx (ADR-0011), on github.com or GitHub Enterprise.
+
+The gate reads the pull request, labels, reviews, permissions and comments; it writes one sticky
+comment and one check run per head commit. It never pushes, approves or merges (AGENTS.md
+invariant 14).
 
 The token comes from the environment of the process (GitHub Actions' ephemeral GITHUB_TOKEN, or a
 human's terminal). It is never written to a file, log, report or ledger (invariant 13).
@@ -8,30 +10,46 @@ human's terminal). It is never written to a file, log, report or ledger (invaria
 
 from __future__ import annotations
 
+import re
 import time
+from collections.abc import Sequence
 
 import httpx
 
+from emissiongate.tools.scm import (
+    CHECK_CONCLUSIONS,
+    MARKER,
+    MAX_ANNOTATIONS,
+    Annotation,
+    ChangedFile,
+    PullRequest,
+    ScmError,
+)
+
 API = "https://api.github.com"
-MARKER = "<!-- emissiongate-gate -->"
+# github.com, GitHub Enterprise Cloud with data residency (api.NAME.ghe.com), or a server's /api/v3.
+API_URL = re.compile(
+    r"https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?(?:/api/v3)?/?"
+)
 ACTIONS_LOGIN = "github-actions[bot]"
 ACK_PERMISSIONS = frozenset({"admin", "maintain", "write"})
 ACK_REVIEW_STATES = frozenset({"APPROVED", "COMMENTED"})
-CHECK_CONCLUSIONS = frozenset({"success", "failure", "neutral"})
-
-
-class GitHubError(RuntimeError):
-    pass
+MAX_PAGES = 1000  # stops a server that never ends a list; no real one is this long
+MAX_FILES = 3000  # GitHub lists no more files of a pull request than this, and does not say so
 
 
 class GitHub:
-    def __init__(self, token: str, repo: str, client: httpx.Client | None = None) -> None:
+    kind = "github"
+
+    def __init__(self, token: str, repo: str, api_url: str = API) -> None:
         if not token:
-            raise GitHubError("GITHUB_TOKEN is not set in this process's environment")
+            raise ScmError("GITHUB_TOKEN is not set in this process's environment")
+        if not API_URL.fullmatch(api_url):  # the token goes there
+            raise ScmError("the GitHub API address must be https, without a user or a query")
         self.repo = repo
         self._login: str | None = None  # looked up once, only if needed
-        self._client = client or httpx.Client(
-            base_url=API,
+        self._client = httpx.Client(
+            base_url=api_url,
             timeout=15.0,
             headers={
                 "Authorization": f"Bearer {token}",
@@ -47,25 +65,40 @@ class GitHub:
             try:
                 resp = self._client.request(method, path, **kwargs)  # type: ignore[arg-type]
                 if resp.status_code >= 500:
-                    raise GitHubError(f"{method} {path}: HTTP {resp.status_code}")
+                    raise ScmError(f"{method} {path}: HTTP {resp.status_code}", resp.status_code)
                 if resp.status_code >= 400:
-                    raise GitHubError(f"{method} {path}: HTTP {resp.status_code} {resp.text[:200]}")
+                    raise ScmError(
+                        f"{method} {path}: HTTP {resp.status_code} {resp.text[:200]}",
+                        resp.status_code,
+                    )
                 return resp
-            except (httpx.HTTPError, GitHubError) as exc:
+            except (httpx.HTTPError, ScmError) as exc:
                 last = exc
-                if isinstance(exc, GitHubError) and "HTTP 4" in str(exc):
+                if isinstance(exc, ScmError) and (exc.status or 0) < 500:
                     break
                 time.sleep(1.5 * (attempt + 1))
-        raise GitHubError(str(last))
+        raise ScmError(str(last), getattr(last, "status", None))
 
     def _paged(self, path: str) -> list[dict]:
+        """Every item of a list. An answer cut short could hide the one that matters."""
         out: list[dict] = []
-        for page in range(1, 11):
-            items = self._request("GET", path, params={"per_page": 100, "page": page}).json()
+        for page in range(1, MAX_PAGES + 1):
+            resp = self._request("GET", path, params={"per_page": 100, "page": page})
+            items = resp.json()
             out.extend(items)
-            if len(items) < 100:
-                break
-        return out
+            if len(items) < 100 and "next" not in resp.links:
+                return out
+        raise ScmError(f"GET {path}: more than {MAX_PAGES} pages")
+
+    @staticmethod
+    def _pull(item: dict) -> PullRequest:
+        return PullRequest(
+            number=int(item["number"]),
+            open=item.get("state") == "open",
+            head_sha=str((item.get("head") or {}).get("sha") or ""),
+            base_ref=str((item.get("base") or {}).get("ref") or ""),
+            changed_files=item.get("changed_files"),  # absent in a list of pull requests
+        )
 
     # ---- reads ---------------------------------------------------------------------------------
 
@@ -85,15 +118,21 @@ class GitHub:
         ]
         return added[-1] if added else None
 
-    def pull(self, pr: int) -> dict:
-        return dict(self._request("GET", f"/repos/{self.repo}/pulls/{pr}").json())
+    def pull(self, pr: int) -> PullRequest:
+        return self._pull(self._request("GET", f"/repos/{self.repo}/pulls/{pr}").json())
 
-    def commit_pulls(self, sha: str) -> list[dict]:
+    def commit_pulls(self, sha: str) -> list[PullRequest]:
         """Pull requests associated with a commit (open PRs whose head it is, among others)."""
-        return self._paged(f"/repos/{self.repo}/commits/{sha}/pulls")
+        return [self._pull(x) for x in self._paged(f"/repos/{self.repo}/commits/{sha}/pulls")]
 
-    def pull_files(self, pr: int) -> list[dict]:
-        return self._paged(f"/repos/{self.repo}/pulls/{pr}/files")
+    def pull_files(self, pr: int) -> list[ChangedFile]:
+        files = self._paged(f"/repos/{self.repo}/pulls/{pr}/files")
+        if len(files) >= MAX_FILES:
+            raise ScmError(f"#{pr} changes {MAX_FILES} files or more, and GitHub lists no more")
+        return [
+            ChangedFile(str(f["filename"]), f.get("previous_filename"), f.get("patch"))
+            for f in files
+        ]
 
     def reviews(self, pr: int) -> list[dict]:
         return self._paged(f"/repos/{self.repo}/pulls/{pr}/reviews")
@@ -104,8 +143,8 @@ class GitHub:
             data = self._request(
                 "GET", f"/repos/{self.repo}/collaborators/{login}/permission"
             ).json()
-        except GitHubError as exc:
-            if "HTTP 404" in str(exc):
+        except ScmError as exc:
+            if exc.status == 404:
                 return "none"
             raise
         return str(data.get("role_name") or data.get("permission") or "none")
@@ -150,8 +189,8 @@ class GitHub:
         if self._login is None:
             try:
                 self._login = str(self._request("GET", "/user").json()["login"])
-            except GitHubError as exc:
-                if "HTTP 403" not in str(exc):
+            except ScmError as exc:
+                if exc.status != 403:
                     raise
                 self._login = ACTIONS_LOGIN
         return self._login
@@ -162,7 +201,7 @@ class GitHub:
         Anyone can post the marker, and whoever wrote a comment can edit it later, so a comment by
         any other account, person or bot, is never reused (THREAT_MODEL B5.11)."""
         if not body.startswith(MARKER):
-            raise GitHubError("gate comment must start with the sticky marker")
+            raise ScmError("gate comment must start with the sticky marker")
         for c in self.comments(pr):
             author = (c.get("user") or {}).get("login")
             if (c.get("body") or "").startswith(MARKER) and author == self._own_login():
@@ -174,12 +213,31 @@ class GitHub:
         resp = self._request("POST", path, json={"body": body})
         return str(resp.json()["html_url"])
 
-    def create_check_run(
-        self, head_sha: str, name: str, conclusion: str, title: str, summary: str
+    def set_check(
+        self,
+        head_sha: str,
+        name: str,
+        conclusion: str,
+        title: str,
+        summary: str,
+        annotations: Sequence[Annotation] = (),
     ) -> str:
         """A completed check run on `head_sha` (needs `checks: write`)."""
         if conclusion not in CHECK_CONCLUSIONS:
-            raise GitHubError(f"unsupported check conclusion {conclusion!r}")
+            raise ScmError(f"unsupported check conclusion {conclusion!r}")
+        output: dict = {"title": title[:200], "summary": summary[:60000]}
+        if annotations:
+            output["annotations"] = [
+                {
+                    "path": a.path,
+                    "start_line": a.line,
+                    "end_line": a.line,
+                    "annotation_level": a.level,
+                    "title": a.title[:255],
+                    "message": a.message[:2000],
+                }
+                for a in annotations[:MAX_ANNOTATIONS]
+            ]
         resp = self._request(
             "POST",
             f"/repos/{self.repo}/check-runs",
@@ -188,7 +246,7 @@ class GitHub:
                 "head_sha": head_sha,
                 "status": "completed",
                 "conclusion": conclusion,
-                "output": {"title": title[:200], "summary": summary[:60000]},
+                "output": output,
             },
         )
         return str(resp.json()["html_url"])
