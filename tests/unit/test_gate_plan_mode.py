@@ -276,6 +276,34 @@ def test_a_branch_name_is_resolved_in_the_checkout(settings, tmp_path: Path) -> 
     assert len(r.head_sha) == 40 and r.base_sha == r.head_sha
 
 
+def test_the_evaluation_says_where_a_resource_is_written(settings, tmp_path: Path) -> None:
+    """From the pull request's files, which are read and never planned. For annotations only."""
+    repo = tmp_path / "repo"
+    (repo / "app").mkdir(parents=True)
+    (repo / "app" / "web.tf").write_text(
+        '\nresource "aws_autoscaling_group" "web" {\n  max_size = 10\n}\n'
+        'resource "aws_launch_template" "t" {}\n',
+        encoding="utf-8",
+    )
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    for args in (["init", "-q", "-b", "main"], ["add", "."], ["commit", "-q", "-m", "x"]):
+        subprocess.run([*git, *args], check=True)
+    run = Gate(settings, repo, "main", "HEAD", plans=write(tmp_path, plan=fleet(6, 10))).run()
+    ev, _, _ = load_evaluation(run.run_dir / "evaluation.json")
+    blocks = [(b.path, b.start, b.end) for b in ev.sources[WEB]]
+    assert blocks == [("app/web.tf", 2, 4), ("app/web.tf", 5, 5)]
+
+
+def test_without_the_commit_there_are_no_locations_and_the_figure_is_the_same(
+    settings, tmp_path: Path
+) -> None:
+    run = gate(settings, tmp_path, write(tmp_path, plan=fleet(6, 10)))
+    ev, _, _ = load_evaluation(run.run_dir / "evaluation.json")
+    assert ev.sources == {} and run.result.net_kg_co2e_yr > 0
+    (skipped,) = [e for e in events(run) if e.tool == "git.export_tree"]
+    assert skipped.kind == "fallback" and skipped.detail["no_annotations"] is True
+
+
 def test_the_token_warning_is_only_for_a_run_that_plans(
     settings, tmp_path: Path, monkeypatch
 ) -> None:

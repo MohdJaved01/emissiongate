@@ -37,6 +37,7 @@ class Unit:
     storage_type: str | None = None
     missing: tuple[str, ...] = ()  # attributes the plan did not resolve: never defaulted
     raw: tuple = field(default=(), repr=False)  # all the plan says about it, only ever compared
+    parts: tuple[str, ...] = ()  # the `type.name` of the resources its figure is read from
     first_version: bool = False  # its type is right only if the group is new (planjson.FIRST)
 
     @property
@@ -173,6 +174,7 @@ def view(side: planjson.Side) -> PlanView:
             i.module,
             tags=_tags(v),
             raw=(i.raw,),
+            parts=(i.short,),
         )
         if i.type == "aws_autoscaling_group":
             template, unknown = planjson.launch_template(i, side)
@@ -198,6 +200,7 @@ def view(side: planjson.Side) -> PlanView:
                 hours_per_year=hours,
                 schedules=schedules,
                 raw=(i.raw, template.raw if template else None, *(s.raw for s in applied)),
+                parts=tuple(x.short for x in (i, template, *applied) if x is not None),
                 first_version=unknown == planjson.FIRST,
             )
         elif i.type in ("aws_instance", "aws_db_instance"):

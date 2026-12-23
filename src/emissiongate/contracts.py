@@ -297,6 +297,15 @@ class GateResult(Frozen):
     plan_source: PlanSource = "sandbox"
 
 
+class SourceBlock(Frozen):
+    """Where a resource is written, for an annotation. Untrusted when it comes from an evaluation:
+    it only ever selects a line the platform itself says the pull request adds."""
+
+    path: str = Field(max_length=4096)
+    start: int = Field(ge=1)
+    end: int = Field(ge=1)
+
+
 class GateEvaluation(Frozen):
     """runs/<run_id>/evaluation.json — the only input the privileged publish step reads from the
     unprivileged evaluate step (THREAT_MODEL B5). Untrusted there: size-capped, schema-validated
@@ -308,6 +317,7 @@ class GateEvaluation(Frozen):
     reason: str | None = None  # why not evaluated
     notes: list[str] = Field(default_factory=list)
     comment: bool  # False only when the plan had no resource changes at all
+    sources: dict[str, list[SourceBlock]] = Field(default_factory=dict)  # by projection address
     runtime_s: float
     energy_wh: float | None = None
     energy_label: Literal["measured", "estimated"] | None = None

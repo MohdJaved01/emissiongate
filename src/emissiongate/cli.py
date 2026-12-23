@@ -310,7 +310,7 @@ def gate(
     """Check a pull request's carbon delta before merge (GATE.md). Informs; humans decide."""
     from emissiongate.config import UntrustedInput
     from emissiongate.orchestrator.gate import Gate, PlanFiles
-    from emissiongate.tools.github import GitHub
+    from emissiongate.tools.scm import connect
 
     plans = None
     if plan_json or base_plan or head_plan:
@@ -328,7 +328,7 @@ def gate(
             "[yellow]warning:[/yellow] running in GitHub Actions without --ci: .env and policy "
             "files in the working directory are trusted. See docs/THREAT_MODEL.md (B2)."
         )
-    github = None
+    scm = None
     if post:
         if not pr or not repo:
             console.print("--post needs --pr and --repo")
@@ -339,7 +339,7 @@ def gate(
                 "the pull request. Use the two-step gate instead: `gate --ci` without a token, "
                 "then `gate-publish` in a separate job (docs/GATE.md §5, THREAT_MODEL B5)."
             )
-        github = GitHub(os.environ.get("GITHUB_TOKEN", ""), repo)
+        scm = connect(repo)
     gate_run = Gate(
         settings,
         estate_dir.resolve() if estate_dir else None,
@@ -347,7 +347,7 @@ def gate(
         head,
         pr,
         repo,
-        github,
+        scm,
         config_from_base=config_from_base,
         plans=plans,
     )
@@ -395,29 +395,36 @@ def gate_publish(
         help="Trusted default branch (github.event.repository.default_branch); every open PR on "
         "the commit must target it.",
     ),
+    report: str = typer.Option(
+        "both", help="What to write on the pull request: both, comment or check-run."
+    ),
 ) -> None:
     """Publish an evaluation: comment and check run, from a job that never runs PR code."""
     import re
 
     from emissiongate.orchestrator.publish import Publisher
     from emissiongate.report.sanitize import text
-    from emissiongate.tools.github import GitHub
+    from emissiongate.tools.scm import connect
 
     if not re.fullmatch(r"[0-9a-f]{40}", head_sha):
         console.print("--head-sha must be a full 40-character commit SHA")
         raise typer.Exit(2)
     settings = load_settings(ci=True)
-    github = GitHub(os.environ.get("GITHUB_TOKEN", ""), repo)
+    if report not in ("both", "comment", "check-run"):
+        console.print("--report must be both, comment or check-run")
+        raise typer.Exit(2)
+    scm = connect(repo)
     run = Publisher(
         settings,
         evaluation.resolve(),
         repo,
         head_sha,
-        github,
+        scm,
         base_branch,
         pr,
         config_repo.resolve() if config_repo else None,
         config_ref,
+        report,  # type: ignore[arg-type]
     ).run()
     if run.problem:
         console.print(f"evaluation refused: {text(run.problem)}", markup=False)

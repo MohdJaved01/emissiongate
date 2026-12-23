@@ -119,6 +119,13 @@ instances policy, is "not quantified" too. A change that moves no figure, to a t
 | GitHub API error creating the check run | ledgered; a required check stays pending, so merge stays blocked | — |
 | suggestion fails plan after 3 repairs | suggestion dropped, noted in the ledger | unaffected |
 
+### On the changed lines
+
+The check also has annotations: each resource's figure on the first line the pull request adds to it, or to
+its launch template or schedule, at most 50, the largest first. Removed resources, and values set elsewhere
+(a variable, a module's input), have none; the comment lists everything (ADR-0032). `report` chooses the
+comment, the check or both.
+
 ## 6. Security
 
 - **Two steps, so no token ever shares a process with planning (E1).**

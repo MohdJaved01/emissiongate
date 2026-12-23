@@ -20,7 +20,8 @@ from emissiongate.config import PACKAGE_DATA, load_settings
 from emissiongate.contracts import GateEvaluation, GateResult, Projection, ResourceChange
 from emissiongate.core.ledger import Ledger
 from emissiongate.orchestrator.publish import CHECK_NAME, MAX_EVALUATION_BYTES, Publisher
-from emissiongate.tools.github import MARKER, GitHub
+from emissiongate.tools.scm import MARKER, ScmError
+from emissiongate.tools.scm.github import GitHub
 
 ROOT = Path(__file__).resolve().parents[2]
 REPO = "owner/emissiongate-demo-estate"
@@ -88,6 +89,11 @@ def _settings(tmp: Path):
     return dataclasses.replace(load_settings(ROOT, ci=True), runs_dir=tmp / "runs")
 
 
+def _page(request: httpx.Request, items: list[dict]) -> httpx.Response:
+    end = int(request.url.params["page"]) * 100
+    return httpx.Response(200, json=items[end - 100 : end])
+
+
 class Api:
     """GitHub mocks; records what the publisher wrote."""
 
@@ -112,9 +118,8 @@ class Api:
                 return_value=httpx.Response(200, json=o.get("_files", []))
             )
         default = [{"filename": "gpu_fleet.tf", "status": "added"}]
-        respx.get(f"{BASE}/pulls/7/files").mock(
-            return_value=httpx.Response(200, json=default if files is None else files)
-        )
+        listed = default if files is None else files
+        respx.get(f"{BASE}/pulls/7/files").mock(side_effect=lambda r: _page(r, listed))
         respx.get(f"{BASE}/issues/7/comments").mock(return_value=httpx.Response(200, json=[]))
         respx.post(f"{BASE}/issues/7/comments").mock(side_effect=self._comment)
         respx.post(f"{BASE}/check-runs").mock(side_effect=self._check(check_status))
@@ -347,9 +352,10 @@ def test_pr_whose_head_moved_gets_nothing_published(tmp_path: Path) -> None:
         [{"filename": ".github/workflows/emissiongate-gate.yml", "status": "modified"}],
         [{"filename": ".github/workflows/other.yml", "status": "added"}],
         [{"filename": "x.yml", "previous_filename": ".github/actions/a/action.yml"}],
-        [{"filename": f"f{i}.tf"} for i in range(1000)],
+        [{"filename": f"f{i}.tf"} for i in range(2500)] + [{"filename": ".github/x.yml"}],
+        [{"filename": f"f{i}.tf"} for i in range(3000)],  # GitHub lists no more than this
     ],
-    ids=["edits-evaluate", "adds-workflow", "renames-action", "too-many-files"],
+    ids=["edits-evaluate", "adds-workflow", "renames-action", "on-the-26th-page", "too-many"],
 )
 @respx.mock
 def test_pr_that_can_rewrite_its_evaluate_job_fails_closed(tmp_path: Path, files) -> None:
@@ -469,7 +475,7 @@ def test_check_api_error_is_ledgered_and_leaves_no_check(tmp_path: Path) -> None
     run = _publish(tmp_path, _artefact(tmp_path, _evaluation()))
     assert run.check_url is None
     events = Ledger(run.run_dir / "ledger.sqlite", "read", lambda: None).events()  # type: ignore[arg-type,return-value]
-    assert any(e.kind == "fallback" and e.tool == "github.create_check_run" for e in events)
+    assert any(e.kind == "fallback" and e.tool == "github.set_check" for e in events)
 
 
 @respx.mock
@@ -487,7 +493,7 @@ def test_every_step_is_ledgered_with_the_artefact_digest(tmp_path: Path) -> None
         "github.pull_files",
         "github.acceptance",
         "github.upsert_comment",
-        "github.create_check_run",
+        "github.set_check",
     ]
     read = next(e for e in events if e.tool == "artefact.read_evaluation")
     assert read.detail["sha256"] == digest
@@ -604,3 +610,90 @@ def test_the_data_origin_is_the_publishers_own(tmp_path: Path, monkeypatch) -> N
     _publish(tmp_path, _artefact(tmp_path, doc))
     for body in (api.comments[0], api.checks[0]["output"]["summary"]):
         assert "Data origin: synthetic." in body and "customer" not in body
+
+
+# --- annotations and the choice of what to write (ADR-0032) ----
+
+PATCH = '@@ -0,0 +1,4 @@\n+resource "aws_autoscaling_group" "gpu_fleet" {\n+  max = 2\n+}\n+'
+
+
+def _annotated(tmp: Path, sources: object, files: list[dict], **doc) -> list[dict]:
+    api = Api(files=files)
+    ev = _evaluation(after=doc.pop("after", 150.0)) | {"sources": sources}
+    for p in ev["result"]["projections"]:
+        p |= doc
+    _publish(tmp, _artefact(tmp, ev))
+    return api.checks[0]["output"].get("annotations", [])
+
+
+@respx.mock
+def test_an_annotation_is_on_the_line_the_pull_request_adds(tmp_path: Path) -> None:
+    sources = {ADDR: [{"path": "gpu_fleet.tf", "start": 1, "end": 3}]}
+    files = [{"filename": "gpu_fleet.tf", "patch": PATCH}]
+    band = {"kg_co2e_yr_after_low": 100.0, "kg_co2e_yr_after_high": 200.0, "basis": "assumed"}
+    (a,) = _annotated(tmp_path, sources, files, **band)
+    assert (a["path"], a["start_line"], a["end_line"]) == ("gpu_fleet.tf", 1, 1)
+    assert a["annotation_level"] == "warning"  # the check fails
+    assert (
+        a["title"] == "+150.0 kgCO2e/yr (assumed utilisation, range +100.0 to +200.0)"
+    )  # an assumed figure is never without its range (invariant 14)
+    for part in (ADDR, "Cloud Carbon Footprint", "annual grid tier", "data origin", "ledger run"):
+        assert part in a["message"]
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        {"path": "other.tf", "start": 1, "end": 3},  # the pull request does not change it
+        {"path": "gpu_fleet.tf", "start": 40, "end": 90},  # nor these lines
+        {"path": "../../x", "start": 1, "end": 3},
+    ],
+)
+@respx.mock
+def test_a_forged_location_gets_no_annotation(tmp_path: Path, block: dict) -> None:
+    files = [{"filename": "gpu_fleet.tf", "patch": PATCH}, {"filename": "logo.png"}]
+    assert _annotated(tmp_path, {ADDR: [block], "x": [block]}, files) == []
+
+
+@respx.mock
+def test_annotation_text_is_plain(tmp_path: Path) -> None:
+    api = Api(files=[{"filename": "gpu_fleet.tf", "patch": PATCH}])
+    evil = 'aws_instance.x["@org/team\u202e https://evil.example\n::error::"]'
+    ev = _evaluation(after=0.0) | {
+        "sources": {evil: [{"path": "gpu_fleet.tf", "start": 1, "end": 1}]}
+    }
+    for x in (ev["result"]["projections"][0], ev["result"]["changes"][0]):
+        x["address"] = evil
+    ev["result"]["projections"][0] |= {"quantified": False, "reason": "@everyone\nlook"}
+    _publish(tmp_path, _artefact(tmp_path, ev))
+    (a,) = api.checks[0]["output"]["annotations"]
+    text = a["title"] + a["message"]
+    assert "\n" not in text and "\u202e" not in text
+    assert "@org" not in text and "@everyone" not in text and "https://" not in text
+
+
+@pytest.mark.parametrize(("report", "comments", "checks"), [("comment", 1, 0), ("check-run", 0, 1)])
+@respx.mock
+def test_only_what_the_workflow_asks_for_is_written(
+    tmp_path: Path, report, comments: int, checks: int
+) -> None:
+    api = Api()
+    run = _publish(tmp_path, _artefact(tmp_path, _evaluation()), report=report)
+    assert (len(api.comments), len(api.checks)) == (comments, checks)
+    assert run.exit_code == 1  # the job itself still says that an acknowledgement is needed
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://api.github.com",
+        "https://me:pw@api.github.com",
+        "https://evil.example/collect?x=",
+        "https://evil.example/api/v3/../x",
+        "https://api.github.com#x",
+        "file:///etc",
+    ],
+)
+def test_a_token_is_not_sent_to_a_strange_address(url: str) -> None:
+    with pytest.raises(ScmError, match="API address"):
+        GitHub("test-token-not-real", REPO, url)

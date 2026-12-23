@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from emissiongate.contracts import GateResult, Projection, ResourceChange
+from collections.abc import Mapping, Sequence
+
+from emissiongate.contracts import GateResult, Projection, ResourceChange, SourceBlock
+from emissiongate.core import locate
 from emissiongate.core.factors import Factors
-from emissiongate.core.verdict import conclusion
+from emissiongate.core.verdict import conclusion, totals
 from emissiongate.report.render import published_delta, render_markdown
-from emissiongate.report.sanitize import checked, code, text
-from emissiongate.tools.github import MARKER
+from emissiongate.report.sanitize import checked, code, plain, text
+from emissiongate.tools.scm import MARKER, MAX_ANNOTATIONS, Annotation
 
 STATUS = {
     "pass": ("✅", "pass"),
@@ -202,6 +205,46 @@ def check_output(
     lines.append(f"Data origin: {result.data_origin or 'not declared'}.")
     lines.append("The pull request comment has the breakdown and suggestions.")
     return title, "\n\n".join(lines)
+
+
+def annotations(
+    result: GateResult,
+    sources: Mapping[str, Sequence[SourceBlock]],
+    added: Mapping[str, frozenset[int]],
+    outcome: str,
+    gate_cfg: dict,
+    factors: Factors,
+    publish_run_id: str,
+) -> list[Annotation]:
+    """One per resource, on the first line the pull request adds to it; the largest changes first.
+
+    `sources` is untrusted: a path or a line that the platform does not list as added is not used.
+    A resource without such a line (a removal, or a value set elsewhere) is in the comment only.
+    """
+    changed = {c.address: c for c in result.changes}
+    found = []
+    for p in result.projections:
+        where = locate.first_added(sources.get(p.address, ()), added)
+        if where is None or p.address not in changed:
+            continue
+        if p.quantified:
+            delta = published_delta(p.kg_co2e_yr_before, p.kg_co2e_yr_after)
+            title = f"{delta:+,.1f} kgCO2e/yr"
+            if p.basis == "assumed":
+                band = totals([p])
+                title += f" (assumed utilisation, range {band.low:+,.1f} to {band.high:+,.1f})"
+            body = f"{plain(p.address)} {describe(changed[p.address])}."
+        else:
+            delta, title = 0.0, "carbon not quantified"
+            body = f"{plain(p.address)}: {plain(p.reason or 'no reason recorded')}."
+        message = (
+            f"{body} Estimated with Cloud Carbon Footprint coefficients ({factors.source}), "
+            f"annual grid tier; data origin {result.data_origin or 'not declared'}; "
+            f"ledger run {plain(publish_run_id)}."
+        )
+        level = "notice" if outcome == "success" else "warning"
+        found.append((-abs(delta), p.address, Annotation(*where, level, title, message)))
+    return [a for _, _, a in sorted(found, key=lambda x: x[:2])][:MAX_ANNOTATIONS]
 
 
 def check_unusable() -> tuple[str, str]:

@@ -299,6 +299,14 @@ class GateResult(Frozen):
     plan_source: PlanSource = "sandbox"  # "sandbox" | "plan-json" | "plan-pair" (ADR-0031)
 
 
+class SourceBlock(Frozen):
+    """Where a resource is written, for an annotation (ADR-0032). Untrusted in an evaluation."""
+
+    path: str  # at most 4096 characters
+    start: int  # first and last line of the block, from 1
+    end: int
+
+
 class GateEvaluation(Frozen):
     """runs/<run_id>/evaluation.json — the only input the privileged publish step reads from the
     unprivileged evaluate step (THREAT_MODEL B5). Untrusted there: size-capped, schema-validated
@@ -310,6 +318,7 @@ class GateEvaluation(Frozen):
     reason: str | None = None  # why not evaluated
     notes: list[str] = Field(default_factory=list)
     comment: bool  # False only when the plan had no resource changes at all
+    sources: dict[str, list[SourceBlock]] = Field(default_factory=dict)  # by projection address
     runtime_s: float
     energy_wh: float | None = None
     energy_label: Literal["measured", "estimated"] | None = None

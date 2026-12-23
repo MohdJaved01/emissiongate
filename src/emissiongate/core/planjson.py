@@ -57,10 +57,10 @@ class Instance:
     @property
     def group(self) -> str:
         """The address without the resource's own count or for_each key."""
-        return f"{self.module}.{self.type}.{self.name}" if self.module else self._short
+        return f"{self.module}.{self.type}.{self.name}" if self.module else self.short
 
     @property
-    def _short(self) -> str:
+    def short(self) -> str:
         return f"{self.type}.{self.name}"
 
 

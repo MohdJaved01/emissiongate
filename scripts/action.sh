@@ -20,6 +20,11 @@ need() { [[ "${!1:-}" =~ ^($2)$ ]] || fail "$3"; }
 locked=(--rm --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 512
   --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 --user "$(id -u):$(id -g)")
 
+# The runner says which GitHub this is: github.com, NAME.ghe.com or a server (its API is under /api/v3).
+api_url="${GITHUB_API_URL:-https://api.github.com}"
+[[ "$api_url" =~ ^https://([A-Za-z0-9.-]+)(/api/v3)?$ ]] || fail "GITHUB_API_URL is not a GitHub API address"
+API_HOST="${BASH_REMATCH[1]}"
+
 image() {  # the image to run: the pinned one, or one built from this commit
   if [ -n "${IMAGE:-}" ]; then
     [[ "$IMAGE" =~ @sha256:[0-9a-f]{64}$ || "$IMAGE" == emissiongate:ci ]] \
@@ -103,7 +108,7 @@ evaluate() {
   return "$code"
 }
 
-# --- publish: a network that reaches api.github.com:443 and nothing else -------------------------------
+# --- publish: a network that reaches the GitHub API on port 443 and nothing else ----------------------
 # Names of this run only, so two jobs on one host do not touch each other's network or rules.
 id="$(od -An -N5 -tx1 /dev/urandom | tr -d ' \n')"
 NET="emissiongate-$id"
@@ -130,14 +135,14 @@ api_addresses() {
   local ip found
   for _ in 1 2 3 4 5 6 7 8 9 10; do
     found=""
-    for ip in $(getent ahostsv4 api.github.com | awk '{print $1}' | sort -u); do
+    for ip in $(getent ahostsv4 "$API_HOST" | awk '{print $1}' | sort -u); do
       [[ "$ip" =~ ^[0-9.]+$ ]] || fail "unexpected address $ip"
       if reaches "$ip"; then found="$found $ip"; fi
     done
     if [ -n "$found" ]; then echo "$found"; return; fi
     sleep 2
   done
-  fail "the runner cannot reach api.github.com:443"
+  fail "the runner cannot reach $API_HOST:443"
 }
 restricted_network() {
   local ip
@@ -151,7 +156,7 @@ restricted_network() {
   network=(--network "$NET" --dns 127.0.0.1)  # no resolver: names come from --add-host only
   for ip in $addresses; do
     rule DOCKER-USER -i "$BRIDGE" -d "$ip" -p tcp --dport 443 -j ACCEPT
-    network+=(--add-host "api.github.com:$ip")
+    network+=(--add-host "$API_HOST:$ip")
   done
 }
 listener() {  # $1: image. Something on the runner itself that an unrestricted container could reach.
@@ -179,7 +184,8 @@ explain() {  # why the probe failed: this run's own addresses and rules, nothing
   done
 }
 probe() {  # $1: image. Runs without the token, before anything that has it.
-  docker run "${locked[@]}" ${network[@]+"${network[@]}"} -e "PORT=$PORT" --entrypoint python "$1" -I -c '
+  docker run "${locked[@]}" ${network[@]+"${network[@]}"} -e "PORT=$PORT" -e "API_HOST=$API_HOST" \
+    --entrypoint python "$1" -I -c '
 import os, socket, sys, time
 
 def opens(host, port):
@@ -196,6 +202,7 @@ def resolves(name):
     except OSError:
         return False
 
+api = os.environ["API_HOST"]
 gateway = open("/proc/net/route").read().split("\n")[1].split()[2]
 gateway = ".".join(str(b) for b in bytes.fromhex(gateway)[::-1])
 wrong = []
@@ -203,22 +210,22 @@ wrong = []
 # way is open, and the ones below, whether anything else is, get one try each and must all fail.
 for attempt in range(1, 11):
     try:
-        socket.create_connection(("api.github.com", 443), timeout=4).close()
+        socket.create_connection((api, 443), timeout=4).close()
         break
     except OSError as exc:
-        print(f"attempt {attempt} to reach api.github.com:443: {exc!r}")
+        print(f"attempt {attempt} to reach {api}:443: {exc!r}")
         time.sleep(1)
 else:
     wrong.append("GitHub API is not reachable")
 for host, port in (("1.1.1.1", 443), ("8.8.8.8", 53), ("169.254.169.254", 80), ("168.63.129.16", 80), (gateway, 22), (gateway, int(os.environ["PORT"]))):
     if opens(host, port):
         wrong.append(f"{host}:{port} is reachable")
-if opens("api.github.com", 80):
+if opens(api, 80):
     wrong.append("port 80 is open")
-for name in ("github.com", "example.com", "x.api.github.com"):
+for name in ("example.com", "github.com" if api != "github.com" else "example.org", f"x.{api}"):
     if resolves(name):
         wrong.append(f"{name} resolves")
-print("egress:", "; ".join(wrong) or "only api.github.com:443")
+print("egress:", "; ".join(wrong) or f"only {api}:443")
 sys.exit(bool(wrong))
 ' || { explain; fail "the publish network is not restricted to the GitHub API"; }
 }
@@ -227,10 +234,15 @@ publish() {
   need HEAD_SHA '[0-9a-f]{40}' "head-sha must be a full commit SHA: run publish on workflow_run"
   need EG_DATA_ORIGIN 'synthetic|customer' "data-origin must be synthetic or customer"
   need RESTRICT_EGRESS 'true|false' "restrict-egress must be true or false"
+  need REPORT 'both|comment|check-run' "report must be both, comment or check-run"
   [ -n "${GITHUB_TOKEN:-}" ] || fail "publish needs github-token"
   [ -n "${BASE_BRANCH:-}" ] || fail "base-branch is missing"
-  local trusted img code=0
+  local trusted img code=0 evaluation="$work/evaluation" ca=()
   trusted="$(realpath -e "${TARGET:?}")"
+  if [ -n "${EVALUATION:-}" ]; then evaluation="$(realpath -e "$EVALUATION")"; fi
+  if [ -n "${CA_BUNDLE:-}" ]; then
+    ca=(-v "$(realpath -e "$CA_BUNDLE"):/ca.pem:ro" -e SSL_CERT_FILE=/ca.pem)
+  fi
   img="$(image)"
   mkdir -p "$work/evaluation"
   fresh "$work/out"
@@ -243,10 +255,10 @@ publish() {
     [ "$(refusals)" -gt 0 ] || fail "the firewall rules did not take effect"
   fi
   said docker run "${locked[@]}" ${network[@]+"${network[@]}"} -v "$trusted:/estate:ro" \
-    -v "$work/evaluation:/evaluation:ro" -v "$work/out:/work" \
-    -e GITHUB_TOKEN -e EG_DATA_ORIGIN "$img" \
+    -v "$evaluation:/evaluation:ro" -v "$work/out:/work" ${ca[@]+"${ca[@]}"} \
+    -e GITHUB_TOKEN -e "GITHUB_API_URL=$api_url" -e EG_DATA_ORIGIN "$img" \
     gate-publish --evaluation /evaluation --repo "${GITHUB_REPOSITORY:?}" --head-sha "$HEAD_SHA" \
-    --base-branch "$BASE_BRANCH" --config-repo /estate || code=$?
+    --base-branch "$BASE_BRANCH" --report "$REPORT" --config-repo /estate || code=$?
   # No result: refused, or (exit 0) the pull request has moved on and nothing was published.
   if [ "$code" = 0 ]; then report "$img" stale; else report "$img" refused; fi
   return "$code"

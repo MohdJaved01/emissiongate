@@ -81,6 +81,7 @@ class Item:
     labels: tuple[str, ...] = ()
     body: tuple[Item, ...] | None = None
     expr: tuple[Token, ...] = ()
+    end: int = 0  # line of a block's closing brace, in native syntax
 
 
 @dataclass(frozen=True)
@@ -297,7 +298,8 @@ class _Parser:
                 raise self.error(f"expected '=' or '{{' after {tok.value!r}")
             self.i += 1
             body = self.body(closing=True, depth=depth + 1)
-            items.append(Item(tok.value, tok.line, tuple(labels), body=body))
+            end = self.t[self.i - 1].line
+            items.append(Item(tok.value, tok.line, tuple(labels), body=body, end=end))
 
     def expr(self, closing: bool) -> tuple[Token, ...]:
         out: list[Token] = []

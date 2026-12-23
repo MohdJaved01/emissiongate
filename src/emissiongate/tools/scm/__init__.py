@@ -1,0 +1,90 @@
+"""What the gate needs from the platform that hosts the code (ADR-0032). GitHub is the first one.
+
+Reads: the pull request, its files, labels, reviews and permissions. Writes: one sticky comment and
+one check per head commit, nothing else (AGENTS.md invariant 14). An adapter that cannot answer
+raises `ScmError`, and never returns a part of the answer: the callers fail closed on it.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Literal, Protocol
+
+MARKER = "<!-- emissiongate-gate -->"  # what the gate's own comment starts with
+CHECK_CONCLUSIONS = frozenset({"success", "failure", "neutral"})
+MAX_ANNOTATIONS = 50
+
+
+class ScmError(RuntimeError):
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status  # HTTP, when there was an answer
+
+
+@dataclass(frozen=True)
+class PullRequest:
+    number: int
+    open: bool
+    head_sha: str
+    base_ref: str
+
+
+@dataclass(frozen=True)
+class ChangedFile:
+    path: str
+    previous_path: str | None = None
+    patch: str | None = None  # unified diff hunks; absent when the platform leaves them out
+
+
+@dataclass(frozen=True)
+class Annotation:
+    path: str
+    line: int
+    level: Literal["notice", "warning"]
+    title: str
+    message: str  # plain text
+
+
+class Scm(Protocol):
+    kind: str  # names the calls in the ledger
+
+    def pull(self, pr: int) -> PullRequest: ...
+
+    def commit_pulls(self, sha: str) -> list[PullRequest]:
+        """Every pull request the commit is in."""
+        ...
+
+    def pull_files(self, pr: int) -> list[ChangedFile]:
+        """Every file the pull request changes, or `ScmError` if the list could be incomplete."""
+        ...
+
+    def acceptance(self, pr: int, label: str, head_sha: str) -> tuple[str | None, str | None]:
+        """(who accepted exactly `head_sha`, their reason), or (None, None). THREAT_MODEL B4."""
+        ...
+
+    def upsert_comment(self, pr: int, body: str) -> str:
+        """Update the gate's own comment, or post it; its URL."""
+        ...
+
+    def set_check(
+        self,
+        head_sha: str,
+        name: str,
+        conclusion: str,
+        title: str,
+        summary: str,
+        annotations: Sequence[Annotation] = (),
+    ) -> str:
+        """A completed check on `head_sha`; its URL."""
+        ...
+
+
+def connect(repo: str) -> Scm:
+    """The platform this job runs on. The token and the API's address come from the job's own
+    environment: `GITHUB_API_URL` is set by the runner, so no file in a checkout can redirect the
+    token (`.env` files never override what is already set)."""
+    from emissiongate.tools.scm.github import API, GitHub
+
+    return GitHub(os.environ.get("GITHUB_TOKEN", ""), repo, os.environ.get("GITHUB_API_URL") or API)
