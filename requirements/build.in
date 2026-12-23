@@ -1,0 +1,2 @@
+# The build backend (pyproject.toml [build-system]), installed so builds need no network.
+setuptools>=77

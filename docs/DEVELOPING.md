@@ -32,7 +32,7 @@ codex execpolicy check --pretty --rules .codex/rules/emissiongate.rules -- tofu 
 | `make test lint estate demo-offline score agent-check` | ✓ (no network needed) | | |
 | `git commit` | | ✓ (`.git/` is read-only in the sandbox) | |
 | Edit `.agents/`, `.codex/` | | ✓ (protected paths) | |
-| `make setup providers models demo bakeoff grid-snapshot` | | ✓ — better: run them yourself | |
+| `make setup lock providers models demo bakeoff grid-snapshot` | | ✓ — better: run them yourself | |
 | `git push`, `git reset/clean/rebase` | | ✓ | |
 | `tofu apply/destroy/import/state`, `terraform`, `aws`, `make demo-live` | | | ✓ |
 

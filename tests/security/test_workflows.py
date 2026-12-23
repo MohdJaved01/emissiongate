@@ -84,12 +84,9 @@ def test_publish_job_never_runs_pull_request_code() -> None:
         ref = str((step.get("with") or {}).get("ref", ""))
         assert "head" not in ref and "pull" not in ref, f"publish checks out {ref!r}"
         run = step.get("run", "")
-        assert (
-            "tofu" not in run
-            and "emissiongate gate " not in run
-            and "pip install -e trusted" not in run
-        )
+        assert "tofu" not in run and "emissiongate gate " not in run
     runs = " ".join(s.get("run", "") for s in _steps(wf))
+    assert re.findall(r"\s-e (\S+)", runs) == ["engine"]  # the only code it installs
     assert "emissiongate gate-publish" in runs
     assert '--head-sha "$HEAD_SHA"' in runs
     env = next(s["env"] for s in _steps(wf) if "gate-publish" in s.get("run", ""))

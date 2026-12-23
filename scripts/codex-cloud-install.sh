@@ -15,8 +15,8 @@ if [ "$(printf '%s\n%s\n' "$need_py" "$have_py" | sort -V | head -1)" != "$need_
 fi
 
 python3 -m venv .venv
-.venv/bin/pip install -U pip
-.venv/bin/pip install -e ".[dev]"
+.venv/bin/pip install --require-hashes --only-binary :all: -r requirements/dev.txt -r requirements/build.txt
+.venv/bin/pip install --no-deps --no-build-isolation -e .
 
 if ! command -v tofu >/dev/null 2>&1; then
   # The deb method verifies packages against OpenTofu's signed apt repository. It needs root or sudo.

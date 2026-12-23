@@ -78,8 +78,10 @@ make providers    # AWS provider once into .tofu-providers/ — after this, runs
 
 ```powershell
 winget install astral-sh.uv OpenTofu.Tofu   # optional: winget install Ollama.Ollama
-uv venv --python 3.12 .venv; uv pip install --python .venv\Scripts\python.exe -e ".[dev]"
-cd tofu; tofu providers mirror ..\.tofu-providers; cd ..
+uv venv --python 3.12 .venv
+uv pip install --python .venv --require-hashes --only-binary :all: -r requirements\dev.txt -r requirements\build.txt
+uv pip install --python .venv --no-deps --no-build-isolation -e .
+pushd src\emissiongate\data\tofu; tofu providers mirror ..\..\..\..\.tofu-providers; popd
 .venv\Scripts\emissiongate estate --seed 42
 .venv\Scripts\emissiongate run --mode offline --seed 42 --approve
 .venv\Scripts\emissiongate score

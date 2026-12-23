@@ -82,7 +82,10 @@ jobs:
 
       - name: Install EmissionGate, and bubblewrap for the sandbox
         run: |
-          pip install -e engine
+          # exact, hash-checked versions from the engine's lock; nothing is built from source
+          pip install --require-hashes --only-binary :all: \
+            -r engine/requirements/runtime.txt -r engine/requirements/build.txt
+          pip install --no-deps --no-build-isolation -e engine
           sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap acl
           # setup-opentofu puts tofu under the runner's temp directory, which the sandbox cannot see
           sudo install -m 0755 "$(command -v tofu)" /usr/local/bin/tofu
