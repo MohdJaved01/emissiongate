@@ -112,6 +112,12 @@ def _texts(tokens: tuple[hclparse.Token, ...]) -> set[str]:
     return {p.text for p in parts if p.text} | {x for p in parts for x in _texts(p.tokens)}
 
 
+def _same(tokens: tuple[hclparse.Token, ...]) -> tuple:
+    """An expression without its line numbers, to compare with another."""
+    toks = [t for t in tokens if t.kind != "newline" and t.value != ","]
+    return tuple((t.kind, t.value, tuple((p.text, _same(p.tokens)) for p in t.parts)) for t in toks)
+
+
 def _uses(item: hclparse.Item, inside: bool = False) -> set[str]:
     """Launch templates an item uses, "" for one that is named in a way that cannot be told."""
     label = item.labels[0] if item.name == "dynamic" and item.labels else item.name
@@ -143,20 +149,25 @@ def template_users(files: Mapping[str, str | None], name: str) -> set[str] | Non
         if items is None:
             return None
         found += items
-    called = {  # its name in AWS, which a module may be given instead of a reference
-        text
+    names = [
+        sub.expr
         for item in found
         if (item.name, item.labels) == ("resource", (TEMPLATE, name))
         for sub in item.body or ()
-        if sub.name == "name" and (text := hclparse.literal(sub.expr))
-    }
+        if sub.name == "name"
+    ]
+    # its name in AWS, which a module may be given instead of a reference
+    called = {text for e in names if (text := hclparse.literal(e))}
     for item in found:
         used = _uses(item)
         if item.name == "resource" and item.labels[:1] == (TEMPLATE,):
             used -= {"", item.labels[-1]}  # its own arguments name no other template
         if item.name == "module":
-            texts = {x for sub in item.body or () for x in _texts(sub.expr)}
-            used |= {""} if texts & called or any(x.startswith("lt-") for x in texts) else set()
+            given = [sub.expr for sub in item.body or ()]
+            texts = {x for expr in given for x in _texts(expr)}
+            computed = {_same(e) for e in given} & {_same(e) for e in names}
+            if computed or texts & called or any(x.startswith("lt-") for x in texts):
+                used |= {""}
         if used & {name, ""}:
             out.add(".".join((item.name, *item.labels)))
     return out
