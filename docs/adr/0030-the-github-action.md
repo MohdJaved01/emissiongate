@@ -46,7 +46,8 @@ that plans untrusted code and the job that holds the token.
 - An adopter's workflow is a checkout and one step. The demo estate moves to it once this is merged and
   there is a commit to pin.
 - Building the image takes a minute or two in each job until the release pipeline publishes one.
-- The API's addresses are read once, at the start of the job. If publish fails there, or anywhere before it
+- The API's addresses are looked up at the start of the job, keeping only those the runner reaches: GitHub
+  has many, and one can be refusing connections. If publish fails there, or anywhere before it
   can set the check, the check keeps its earlier state for that commit, or stays pending on a new one. The
   failed job is visible, and it has to be run again.
 - The two workflows to copy are in `examples/workflows/`, and CI lints and tests them.

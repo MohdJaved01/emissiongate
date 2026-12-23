@@ -37,10 +37,20 @@ def _run(command: str, tmp: Path, **env: str) -> subprocess.CompletedProcess[str
         extra = 'eval "${CONTAINER:-}"\n' if tool == "docker" else ""
         stub.write_text(f'#!/usr/bin/env bash\necho "{tool} $*" >> "$CALLS"\n{extra}', newline="\n")
         stub.chmod(0o755)
+    # api.github.com gives a dead address first. `timeout` runs only the reachability check.
+    for tool, body in {
+        "getent": 'n=$(cat "$COUNT" 2>/dev/null || echo 0); echo $((n + 1)) > "$COUNT"\n'
+        '[ "$n" = 0 ] && echo "192.0.2.1 STREAM" || echo "192.0.2.2 STREAM"',
+        "timeout": '[[ "$*" == *"/192.0.2.2/443"* || "$*" == *"/127.0.0.1/"* ]]',
+        "sleep": ":",
+    }.items():
+        (bin_dir / tool).write_text(f"#!/usr/bin/env bash\n{body}\n", newline="\n")
+        (bin_dir / tool).chmod(0o755)
     base = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
     base |= {
         "RUNNER_TEMP": tmp.as_posix(),
         "CALLS": (tmp / "calls").as_posix(),
+        "COUNT": (tmp / "count").as_posix(),
         "GITHUB_REPOSITORY": "o/r",
         "IMAGE": f"ghcr.io/o/r@sha256:{'0' * 64}",
         "BASE_SHA": SHA,
@@ -238,3 +248,20 @@ def test_the_probe_repeats_only_the_check_that_github_is_reachable() -> None:
     assert '("api.github.com", 443)' in loop and loop.count("create_connection") == 1
     rest = probe[probe.index("GitHub API is not reachable") :]
     assert "attempt" not in rest and "retry" not in rest and "sleep" not in rest
+
+
+def test_publish_allows_only_an_address_the_runner_reaches(tmp_path: Path) -> None:
+    """GitHub's name can lead to an address that refuses connections. Building the network around it
+    would block publish for the whole job, so it is looked up again."""
+    _run("publish", tmp_path, GITHUB_TOKEN="x", RESTRICT_EGRESS="true")
+    calls = _calls(tmp_path)
+    allowed = [c for c in calls if "ACCEPT" in c and " -I " in c]
+    assert len(allowed) == 1 and "-d 192.0.2.2 -p tcp --dport 443" in allowed[0]
+    assert "192.0.2.1" not in " ".join(calls)
+    (probe,) = [c for c in calls if "--entrypoint python" in c and "PORT=" in c]
+    assert "--add-host api.github.com:192.0.2.2" in probe
+    added = sorted(
+        c.split(" -I ")[1] for c in calls if " -I " in c and c.startswith("sudo iptables")
+    )
+    removed = sorted(c.split(" -D ")[1] for c in calls if " -D " in c)
+    assert added == removed and len(added) == 3  # every rule is taken away again

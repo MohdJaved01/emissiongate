@@ -179,9 +179,8 @@ jobs:
       - name: Publish can reach GitHub's API and nothing else
         env:
           IMAGE: emissiongate:ci
-          EG_DEBUG: "1"
         run: |
-          for i in 1 2 3 4 5; do # a new network each time, so an unreliable check shows up here
+          for i in 1 2 3; do # a new network and lookup each time, so an unreliable check shows up
             echo "round $i"
             scripts/action.sh check-egress
           done

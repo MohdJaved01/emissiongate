@@ -105,10 +105,25 @@ closed() {
   docker rm --force "$NET-listener" > /dev/null 2>&1 || true
   docker network rm "$NET" > /dev/null 2>&1 || true
 }
+reaches() { timeout 5 bash -c "exec 3<> /dev/tcp/$1/${2:-443}" 2> /dev/null; }  # address, port
+api_addresses() {
+  # GitHub answers with one of many addresses, and one can be refusing connections. The network below
+  # allows only what is found here, so take addresses this runner reaches, and ask again if there is none.
+  local ip found
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    found=""
+    for ip in $(getent ahostsv4 api.github.com | awk '{print $1}' | sort -u); do
+      [[ "$ip" =~ ^[0-9.]+$ ]] || fail "unexpected address $ip"
+      if reaches "$ip"; then found="$found $ip"; fi
+    done
+    if [ -n "$found" ]; then echo "$found"; return; fi
+    sleep 2
+  done
+  fail "the runner cannot reach api.github.com:443"
+}
 restricted_network() {
   local ip
-  addresses="$(getent ahostsv4 api.github.com | awk '{print $1}' | sort -u)"
-  [ -n "$addresses" ] || fail "api.github.com does not resolve"
+  addresses="$(api_addresses)"
   trap closed EXIT
   docker network create --driver bridge --ipv6=false \
     --opt "com.docker.network.bridge.name=$BRIDGE" "$NET" > /dev/null
@@ -117,7 +132,6 @@ restricted_network() {
   rule INPUT -i "$BRIDGE" -j REJECT  # the runner's own services
   network=(--network "$NET" --dns 127.0.0.1)  # no resolver: names come from --add-host only
   for ip in $addresses; do
-    [[ "$ip" =~ ^[0-9.]+$ ]] || fail "unexpected address $ip"
     rule DOCKER-USER -i "$BRIDGE" -d "$ip" -p tcp --dport 443 -j ACCEPT
     network+=(--add-host "api.github.com:$ip")
   done
@@ -127,7 +141,7 @@ listener() {  # $1: image. Something on the runner itself that an unrestricted c
     -I -m http.server "$PORT" --directory /work > /dev/null
   local i
   for i in 1 2 3 4 5 6 7 8 9 10; do
-    if (exec 3<> "/dev/tcp/127.0.0.1/$PORT") 2> /dev/null; then return; fi
+    if reaches 127.0.0.1 "$PORT"; then return; fi
     sleep 0.5
   done
   fail "the probe's own listener did not start"
@@ -137,27 +151,14 @@ refusals() {  # packets our REJECT rule has stopped
 }
 explain() {  # why the probe failed: this run's own addresses and rules, nothing secret
   local ip chain
-  for ip in ${addresses:-}; do
-    if timeout 5 bash -c "exec 3<> /dev/tcp/$ip/443" 2> /dev/null; then
-      echo "the runner itself reaches $ip:443"
-    else
-      echo "the runner itself does not reach $ip:443"
-    fi
+  [ -n "${addresses:-}" ] && [ "${#network[@]}" -gt 0 ] || return 0
+  for ip in $addresses; do
+    if reaches "$ip"; then echo "the runner reaches $ip"; else echo "the runner does not reach $ip"; fi
   done
-  echo "allowed: ${addresses:-none}; the runner now resolves: $(getent ahostsv4 api.github.com | awk '{print $1}' | sort -u | tr '\n' ' ')"
   for chain in DOCKER-USER INPUT; do
     echo "$chain (packets, bytes, rule):"
     sudo iptables -w -nvxL "$chain" | grep "$BRIDGE" || true
   done
-  if [ -n "${EG_DEBUG:-}" ]; then
-    sudo iptables -w -nvxL FORWARD
-    sudo iptables -w -t nat -S
-    sudo iptables -w -t raw -S || true
-    docker version --format '{{.Server.Version}}'
-    echo "network: ${network[*]-}"
-    docker network inspect "$NET" --format '{{json .IPAM.Config}}' || true
-    ip -4 route
-  fi
 }
 probe() {  # $1: image. Runs without the token, before anything that has it.
   docker run "${locked[@]}" ${network[@]+"${network[@]}"} -e "PORT=$PORT" --entrypoint python "$1" -I -c '
