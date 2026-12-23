@@ -12,13 +12,17 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]   # one lock covers both (ADR-0027)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
       - uses: opentofu/setup-opentofu@9d84900f3238fab8cd84ce47d658d25dd008be2f # v1.0.8
         with:
           tofu_wrapper: false
@@ -60,9 +64,12 @@ jobs:
           make test demo-offline score
       - name: Build the wheel and install it in a clean environment
         run: |
-          .venv/bin/pip wheel --no-deps -w "$RUNNER_TEMP/dist" .
+          .venv/bin/pip wheel --no-deps --no-build-isolation -w "$RUNNER_TEMP/dist" .
           python -m venv "$RUNNER_TEMP/wheel-venv"
-          "$RUNNER_TEMP/wheel-venv/bin/pip" install "$RUNNER_TEMP"/dist/*.whl
+          pip="$RUNNER_TEMP/wheel-venv/bin/pip"
+          "$pip" install --require-hashes --only-binary :all: -r requirements/runtime.txt
+          "$pip" install --no-deps "$RUNNER_TEMP"/dist/*.whl
+          "$pip" check
           mkdir "$RUNNER_TEMP/wheel-run"
       - name: The installed wheel runs the demo and the gate with no checkout (in the sandbox)
         run: |
@@ -80,7 +87,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: offline-run
+          name: offline-run-py${{ matrix.python }}
           path: ${{ runner.temp }}/offline-run/
           if-no-files-found: ignore
 

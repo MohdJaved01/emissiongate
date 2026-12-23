@@ -11,6 +11,12 @@ requires-python = ">=3.12"
 license = "Apache-2.0"
 # THIRD_PARTY.md attributes the packaged factors (Apache-2.0) and grid snapshot (CC BY 4.0).
 license-files = ["LICENSE", "NOTICE", "THIRD_PARTY.md"]
+classifiers = [
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+]
+# Ranges for people who install the package. What CI, the workflows and the image run is locked, with
+# hashes, in requirements/ (ADR-0027): after a change here, run `make lock`.
 dependencies = [
   "duckdb>=1.5,<2",
   "pandas>=3.0,<4",

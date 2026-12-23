@@ -90,8 +90,8 @@ The whole job on PR #1 took about 69 seconds; the carbon check itself took 25.8 
 5. **Check out EmissionGate** from the other repository into `.emissiongate`. It is public, so no key is
    needed. This is the only link between the two repositories.
 6. **Install the tools.** Python 3.12 and OpenTofu; the vetted AWS provider is restored from the Actions
-   cache (downloaded only on a cache miss); `pip install -e .emissiongate` makes the `emissiongate`
-   command available. Planning can use only that one provider, so PR code cannot pull in other plugins.
+   cache (downloaded only on a cache miss); the engine's Python packages are installed at the
+   exact versions and hashes in its `requirements/`, then the `emissiongate` command itself. Planning can use only that one provider, so PR code cannot pull in other plugins.
 7. **Make the utilisation data.** The gate needs to know how busy existing servers are. In this demo the
    data is synthetic, generated with the same seed as the estate; no `.tf` files are written:
    `emissiongate estate --telemetry-only --seed 42 --out data`.

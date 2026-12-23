@@ -1,7 +1,9 @@
 # Update proposals for review by a human (ENTERPRISE_READINESS E7). No auto-merge.
 version: 2
 updates:
-  - package-ecosystem: pip
+  # requirements/*.txt are compiled by uv (scripts/lock.sh). A proposal must update them together;
+  # tests/security/test_locked_dependencies.py fails if they disagree with pyproject.toml.
+  - package-ecosystem: uv
     directory: /
     schedule:
       interval: weekly

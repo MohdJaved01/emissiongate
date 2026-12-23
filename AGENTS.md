@@ -83,6 +83,7 @@ src/emissiongate/
                        grid/ (snapshot, CC BY 4.0), defaults.env
   report/              run report (HTML) + PR body (markdown) templates
 scripts/               generate_estate.py, check_agent_files.py, codex-cloud-install.sh
+requirements/          hash-locked dependencies: runtime, dev, build (ADR-0027; written by `make lock`)
 runs/<run_id>/         ledger.sqlite, checkpoint.json, manifest.json, report.html, prs/*.md,
                        prediction.json (gate runs) — all gitignored; predictions return via sync-feedback
 ```
@@ -111,7 +112,8 @@ energy, tokens) are a reported result.
 ## Commands
 
 ```bash
-make setup           # venv + editable install + dev deps (network — human runs it)
+make setup           # venv, hash-locked deps (requirements/), editable install (network — human runs it)
+make lock            # regenerate requirements/ with uv; UPGRADE=--upgrade for newest (network — human runs it)
 make providers       # mirror OpenTofu providers into .tofu-providers/ (network — human runs it once)
 make models          # ollama pull the configured models (network — human runs it)
 make estate          # synthetic estate, seed 42 -> data/, .estate/, ground truth

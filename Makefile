@@ -10,17 +10,22 @@ export
 TOFU         ?= $(or $(EG_TOFU_BIN),tofu)
 PROVIDER_DIR ?= $(or $(EG_TOFU_PLUGIN_DIR),.tofu-providers)
 
-.PHONY: setup providers models estate demo-offline demo demo-live gate score compare bakeoff \
+.PHONY: setup lock providers models estate demo-offline demo demo-live gate score compare bakeoff \
         test lint fmt agent-check codex-review grid-snapshot clean
 
 # ---- one-time, network, human-run -------------------------------------------------------------
 setup:
 	python3 -m venv .venv
-	.venv/bin/pip install -U pip
-	.venv/bin/pip install -e ".[dev]"
+	.venv/bin/pip install --require-hashes --only-binary :all: -r requirements/dev.txt -r requirements/build.txt
+	.venv/bin/pip install --no-deps --no-build-isolation -e .
+	.venv/bin/pip check
 	@command -v $(TOFU) >/dev/null || echo "WARN: OpenTofu not found - install it, then run 'make providers'"
 	@command -v ollama >/dev/null || echo "WARN: Ollama not found - only 'make demo-offline' will work"
 	@test -f .env || cp .env.example .env
+
+# Rewrites requirements/*.txt within pyproject.toml's ranges; UPGRADE=--upgrade moves to the newest.
+lock:
+	scripts/lock.sh $(UPGRADE)
 
 providers:
 	cd src/emissiongate/data/tofu && $(TOFU) providers mirror $(abspath $(PROVIDER_DIR))

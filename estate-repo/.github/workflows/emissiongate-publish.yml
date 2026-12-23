@@ -62,7 +62,11 @@ jobs:
           python-version: "3.12"
 
       - name: Install EmissionGate
-        run: pip install -e engine
+        # Exact, hash-checked versions from the engine's lock: this job holds the token (THREAT_MODEL B2.5)
+        run: |
+          pip install --require-hashes --only-binary :all: \
+            -r engine/requirements/runtime.txt -r engine/requirements/build.txt
+          pip install --no-deps --no-build-isolation -e engine
 
       - name: Download step 1's evaluation (untrusted data)
         continue-on-error: true   # a missing artefact fails the check closed in the next step
