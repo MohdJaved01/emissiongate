@@ -122,7 +122,7 @@ Boxes are ticked only when an item is complete. Partial work is listed here.
 | E0 | demo warnings in README and USING_THE_GATE; `milestone` skill accepts `E<n>`; ADR-0018 to ADR-0021 accepted (19 Nov) and `AGENTS.md` invariants 10, 12, 13, 14 reworded, 15 added, `agent-check` passing; hackathon material in `docs/hackathon/`, augmentation log closed | ownership decided (19 Nov: the maintainer, personal project; `NOTICE`, `GOVERNANCE.md`); as reworded, invariant 12 (data origin on every figure, ADR-0019) and invariant 10 (gate egress blocked except to the SCM API, E1 reference workflow) are not yet met by the code |
 | E1 | trusted configuration (`--ci`, `--config-from-base`); tree export from git objects; acknowledgement bound to the head SHA with a permission check; escaped output; coverage in every comment; `tests/security/` | threat model written, not yet independently reviewed; security regression suite complete 23 Dec (each built control cites its tests, enforced by `test_threat_model.py`); parser-based screen built 22 Dec (`core/hclparse.py`, a fail-closed reader with no new dependency, and an allowlist in `core/safety.py`; `*.tf.json`/`*.tofu` now screened instead of refused, `templatefile()` templates and auto-loaded `*.tfvars` screened, checked against real `tofu` in `test_hcl_differential.py`), ADR-0023 accepted 22 Dec; the differential test passes against `tofu` in Linux CI; reference workflow: actions pinned by SHA, and since 19 Nov a two-step gate (evaluate with no token; `workflow_run` publish that validates `evaluation.json`, re-derives the status in `core/verdict.py`, and sets the `EmissionGate / carbon` check), which also covers fork PRs and refuses results it cannot trust: PRs that change `.github/`, other open PRs on the same commit, non-default bases, non-finite figures (`test_publish.py`, `test_workflows.py`); "not evaluated" now fails by default (`gate.not_evaluated_conclusion`, ADR-0022); still open in the reference workflow: engine pinned to a release and publish-job egress (evaluate has none, ADR-0025); `zizmor` 1.33.1 and `actionlint` 1.7.12, pinned by hash, run in CI on every workflow since 22 Dec with no findings (one reviewed suppression: `workflow_run` in publish, by design), and the publish job no longer writes `$GITHUB_ENV`; team-membership checks not started; sandboxed planning partly built 22 Dec (ADR-0024: allowlisted environment, empty home and CLI config, read-only inputs, generated offline provider override, so a PR's provider block written for real AWS now plans; network and user isolation in `scripts/sandbox.sh` per ADR-0025, accepted: the evaluate step and this repository's tests run with no network as an unprivileged user; publish-job egress still open) |
 | E2 | self-contained wheel (ADR-0026) and hash-locked dependencies (ADR-0027), 23 Dec | everything else |
-| E7 | read-only default `permissions` in `ci.yml`; `CODEOWNERS`; Dependabot for Python packages (uv) and Actions; every action pinned by full SHA with its version as a comment (19 Nov); `SECURITY.md` | — (private vulnerability reporting enabled in the repository settings, 19 Nov) |
+| E7 | read-only default `permissions` in `ci.yml`; `CODEOWNERS`; Dependabot for Python packages (uv), the base image and Actions; every action pinned by full SHA with its version as a comment (19 Nov); `SECURITY.md` | — (private vulnerability reporting enabled in the repository settings, 19 Nov) |
 | E8 | `LICENSE` (Apache-2.0 text), `NOTICE` with the copyright holder, `GOVERNANCE.md` | contribution terms beyond Apache-2.0 §5, privacy statement, procurement pack |
 
 Behaviour changes in E1: a PR whose plan has resource changes but none carbon-relevant now gets a comment
@@ -256,6 +256,9 @@ passes `zizmor` and `actionlint` with no high findings; the review has no open P
   - Provider mirror baked in, with lock hashes for amd64 and arm64.
   - Runs as non-root and works with a read-only root filesystem; minimal base image (check its licence).
   - SBOM and provenance attached; signed with cosign.
+  *(23 Dec, ADR-0028: the image builds from pinned inputs and CI tests it on both
+  architectures with no network, a read-only root and no privileges. Pushing, SBOM, provenance and
+  signing come with the release pipeline, and so do source offers for the MPL-2.0 and GPL-2.0 parts.)*
 - [ ] **GitHub Action.** `action.yml` runs the image by digest, writes a job summary, has its own release
   tags and a Marketplace listing.
   - Inputs: `mode` (`plan-json` | `sandbox-plan`), plan paths, `policy-source`, `telemetry-source`,
@@ -342,6 +345,9 @@ sections.
   differences; never force agreement.
 - [ ] **Cost.** Replace synthetic prices with the customer's billing (effective cost) or public
   price-list files, and label the source.
+  *(Found 23 Dec: today a missing price stops the carbon figure too, so a repository without the demo's
+  `prices_synthetic.json` is always "not evaluated". Cost must become optional: publish the carbon and
+  say the cost is unknown. Needed before the pilot, so before the rest of this item.)*
 - [ ] **Review.** A carbon-accounting practitioner reviews the methodology. Its version appears in every
   comment and evidence bundle.
 

@@ -20,8 +20,10 @@ Verify licences at build time — licences change.
 | OpenAI gpt-oss-20b (`gpt-oss:20b`) | default runtime model, both reasoning levels (ADR-0013) | Apache-2.0, plus the gpt-oss usage policy |
 | Qwen 3.5 9B (`qwen3.5:9b`) | bake-off alternative | Apache-2.0 |
 | Qwen 3.6 27B coding (`qwen3.6:27b-coding`) | bake-off alternative | Apache-2.0 |
-| OpenTofu | `fmt`, `validate`, `plan` | MPL-2.0 |
-| HashiCorp AWS provider (via OpenTofu registry) | provider schema for validation | MPL-2.0 |
+| OpenTofu | `fmt`, `validate`, `plan`; the binary is in the container image, version in `Dockerfile`, source at github.com/opentofu/opentofu | MPL-2.0 |
+| HashiCorp AWS provider (via OpenTofu registry) | provider schema for validation; the binary is in the container image, version in `Dockerfile`, source at github.com/opentofu/terraform-provider-aws | MPL-2.0 |
+| git | reads commits; in the container image, from Debian | GPL-2.0 |
+| Debian and `python:3.13-slim-trixie` | base of the container image; each package's licence is in `/usr/share/doc` | various free licences; Python: PSF |
 
 ## Python libraries
 
