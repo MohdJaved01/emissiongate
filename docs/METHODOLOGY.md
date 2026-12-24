@@ -1,9 +1,10 @@
 # Methodology
 
 How EmissionGate turns usage into kWh and kgCO2e, how it values each intervention, and how it
-measures its own footprint. Every coefficient here comes from `src/emissiongate/data/factors/ccf_aws_f584c54.json`, which is
-extracted by script from Cloud Carbon Footprint (Apache-2.0) at commit
-`f584c549ee358d5980d36513267d007ecd3ee716`. Do not type coefficients into code — load them.
+measures its own footprint. Every coefficient here comes from
+`src/emissiongate/data/factors/ccf_aws_f584c54_all.json`, which `scripts/extract_factors.py` extracts from
+Cloud Carbon Footprint (Apache-2.0) at commit `f584c549ee358d5980d36513267d007ecd3ee716` (ADR-0036). Do not
+type coefficients into code — load them.
 
 Scope: operational (use-phase) Scope 2 emissions of cloud resources, **location-based** per the GHG
 Protocol Scope 2 Guidance. Embodied hardware emissions of cloud resources are out of scope for v1.
@@ -25,7 +26,19 @@ network_kwh  = gb_transferred × 0.001 × pue
 ```
 
 When an instance maps to several processors (e.g. Cascade Lake + Skylake), average their min and max
-watts, as CCF does.
+watts, as CCF does. For a processor that CCF names but does not rate (`m6i`, `i3`, `a1` among others), CCF
+uses its average over all processors, 0.74 and 3.5 W per vCPU; so does this engine, and the comment says it.
+
+A node of a managed service is counted as the EC2 type in its name: `db.r5.large`, `cache.r5.large`,
+`ml.r5.large`, `r5.large.search`, `kafka.m5.large` and `express.m7g.large` have the vCPU, memory and
+processor of `r5.large`, `m5.large` or `m7g.large`. CCF reads RDS, ElastiCache and Kafka usage the same way. For
+SageMaker and MSK Express it takes the same vCPU but does not recognise the processor or GPU, and uses its
+average; the type's own watts are used here.
+
+Some types that CCF lists have an accelerator that CCF does not rate (`inf`, `trn`, `dl`, `f`, `vt` and the
+fractional `g6f`). Their CPU alone would look like the whole machine, so they have no figure:
+"not quantified". So do the Apple types (`mac2` and later): CCF's 6.8 to 39 W for them looks like a whole
+machine's power, and per vCPU it would be counted 8 times or more.
 
 Annualisation: `kwh_yr = kwh_window × 8760 / window_hours` for steady patterns. For patterns with a
 schedule, use the observed hourly activity mask over the look-back window (35 days).
@@ -80,6 +93,8 @@ The gate compares two configurations, so for some resources there is no utilisat
 | capacity change | `u_new = min(1, u_old × count_old / count_new)` — total work held constant | `observed, projected` |
 | instance type change | `u_new = min(1, u_old × vcpu_old / vcpu_new)` | `observed, projected` |
 | new resource, no telemetry | CPU `default_cpu_utilization` = 0.50 (CCF's `AVG_CPU_UTILIZATION_2020`); GPU 0.50 (no published default); band 0.10–0.90 | `assumed` |
+| the same, burstable type (`t2`, `t3`, `t3a`, `t4g`) | CPU at the type's baseline from CCF (for example `t3.medium` 0.20), the load its credits can sustain; the band is made wider when the baseline is outside it | `assumed` |
+| existing resource, no telemetry | the load of its present type, as above, for both sides, whatever changes: a load for each type would show a change of assumption as a change of the machine | `assumed` |
 | removed resource | current observed energy, as a negative delta | `observed` |
 
 Hours come from `aws_autoscaling_schedule` recurrences (24×7 when none), one weekly on time and one weekly
@@ -131,7 +146,7 @@ energy not measured" and SCI is incomplete.
 
 ## 6. Golden values (tests must match to 3 decimal places)
 
-Computed from `src/emissiongate/data/factors/ccf_aws_f584c54.json` with the formulas above.
+Computed from `src/emissiongate/data/factors/ccf_aws_f584c54_all.json` with the formulas above.
 
 Savings and deltas are differences of the published before/after values, each rounded to 3
 decimals. The unrounded difference can differ by up to 0.001 (G2 36.4384, G3 96.6246, G6 +59.1945 and
@@ -167,6 +182,15 @@ base `kwh 1290.470`, `kg 393.593`; head `kwh 1484.549`, `kg 452.788`; delta **+5
 **G7 — gate, region move (observed).** 4 × `c5.2xlarge` at u 0.80 for 730 h/yr: eu-west-2 `kwh 89.987`,
 `kg 27.446` → eu-north-1 `kg 0.720`; delta **−26.726**.
 
+**G8 — gate, burstable type (assumed).** 1 × `t3.medium` (2 vCPU Cascade Lake, baseline 0.20), eu-west-1,
+24×7: 0.10 → `kg 6.229`; 0.20 → `it 2.728`, `wall 3.0963`, `kwh 27.123`, `kg 8.273`; 0.90 → `kg 22.580`.
+
+**G9 — gate, unrated processor (assumed).** 1 × `m6i.xlarge` (4 vCPU at CCF's average 0.74–3.5 W), eu-west-1,
+24×7: 0.10 → `kg 12.324`; 0.50 → `it 8.480`, `wall 9.6248`, `kwh 84.313`, `kg 25.716`; 0.90 → `kg 39.107`.
+
+**G10 — gate, type change without telemetry (assumed).** 1 × `m5.large` → `t3.large`, eu-west-1, 24×7, both at
+the present type's 0.50: `kg 14.283` → `kg 14.404`; delta **+0.121**.
+
 ### Scale check
 
 Per-resource figures are tens to low hundreds of kgCO2e per year. That is what the published
@@ -180,5 +204,8 @@ resources" in the pitch; never inflate a per-resource figure.
   (`MEMORY_BY_COMPUTE_PROCESSOR`, vendored but unused in v1).
 - **EG-simplification-2** — Graviton migration assumes equal work per vCPU.
 - **EG-simplification-3** — cross-GPU-type rightsizing keeps GPU utilisation unchanged.
+- **EG-simplification-4** — a burstable type's idle power is counted for all its vCPUs. CCF scales the vCPU
+  hours by baseline ÷ 0.50 instead, idle power included, so its figure for these types is lower
+  (`t3.medium` at its baseline: 27.1 kWh a year here, 18.9 in CCF).
 - Hourly averages hide sub-hour peaks. Multi-AZ standby compute is not modelled. Embodied carbon of cloud
   hardware is excluded.

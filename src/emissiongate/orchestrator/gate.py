@@ -33,7 +33,7 @@ from emissiongate.contracts import (
     Resource,
     SourceBlock,
 )
-from emissiongate.core import energy, hcl, hclparse, locate, patches, planjson, safety
+from emissiongate.core import energy, hcl, hclparse, locate, patches, planjson, safety, targets
 from emissiongate.core import projection as pj
 from emissiongate.core.consumer import ConfigError
 from emissiongate.core.factors import FACTORS_FILE, FactorNotFound, Factors
@@ -793,7 +793,6 @@ class Gate:
     ) -> list[GateSuggestion]:
         gate_cfg = c.policy.gate
         factors = c.factors
-        lo_u, hi_u = (float(x) for x in gate_cfg["assumed_utilisation_band"])
         on_cron, off_cron = gate_cfg["assumed_schedule"]
         out: list[GateSuggestion] = []
         limited: list[tuple[str, list[str]]] = []
@@ -813,7 +812,7 @@ class Gate:
                 unit.instance_type, unit.count, unit.region, unit.hours_per_year
             )
             if obs is None:
-                u_cpu = factors.constant("default_cpu_utilization").value
+                u_cpu = factors.assumed_cpu(unit.instance_type).value
                 u_gpu: float | None = float(gate_cfg["assumed_gpu_utilisation"])
             else:
                 u_gpu = obs.u_gpu
@@ -849,18 +848,10 @@ class Gate:
             own_template = _own_template(unit, head, c.head_files)
             spec = factors.instance(unit.instance_type).value
             options: list[tuple[str, dict[str, str], pj.UnitState, float]] = []
-            if spec.arch == "x86_64" and not spec.gpu_count:
-                for t in factors.instance_types():
-                    alt = factors.instance(t).value
-                    if (
-                        alt.arch == "arm64"
-                        and alt.family[0] == spec.family[0]
-                        and (alt.size == spec.size)
-                    ):
-                        state = pj.UnitState(t, unit.count, unit.region, unit.hours_per_year)
-                        params = {"target_instance_type": t, "image_param": "ami_arm64"}
-                        options.append(("graviton", params, state, u_cpu))
-                        break
+            if arm := targets.graviton_equivalent(factors, spec):
+                state = pj.UnitState(arm, unit.count, unit.region, unit.hours_per_year)
+                params = {"target_instance_type": arm, "image_param": "ami_arm64"}
+                options.append(("graviton", params, state, u_cpu))
             if not unit.schedules and all(
                 c.policy.schedule_allowed(u.tags) for u in unit.instances or (unit,)
             ):
@@ -875,14 +866,9 @@ class Gate:
                 options.append(("schedule", params, state, u_cpu))
             max_p95 = float(c.policy.thresholds["rightsize_target_p95_max"])
             p95 = obs.p95_cpu if obs and obs.p95_cpu is not None else u_cpu
-            for t in sorted(factors.instance_types(), key=lambda x: factors.instance(x).value.vcpu):
-                alt = factors.instance(t).value
-                if (
-                    alt.family == spec.family
-                    and alt.vcpu < spec.vcpu
-                    and alt.gpu == spec.gpu
-                    and p95 * spec.vcpu / alt.vcpu <= max_p95
-                ):
+            for alt in targets.smaller_sizes(factors, spec):
+                if p95 * spec.vcpu / alt.vcpu <= max_p95:
+                    t = alt.instance_type
                     state = pj.UnitState(t, unit.count, unit.region, unit.hours_per_year)
                     u_new = min(1.0, u_cpu * spec.vcpu / alt.vcpu)
                     options.append(("rightsize", {"target_instance_type": t}, state, u_new))
@@ -918,7 +904,8 @@ class Gate:
                 low = high = None
                 basis = p.basis
                 if p.basis == "assumed":
-                    # same assumption band on both sides (head and suggestion)
+                    # The band of the head's type on both sides: the work is the same.
+                    lo_u, _, hi_u = pj.assumed_loads(factors, unit.instance_type, gate_cfg)
                     low = pj.energy_kg(factors, state, lo_u, lo_u).kg - (
                         p.kg_co2e_yr_after_low or 0.0
                     )

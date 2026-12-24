@@ -3,8 +3,10 @@
 - existing resource with telemetry, unchanged shape: observed utilisation
 - capacity change: u_new = min(1, u_old × count_old / count_new)   (total work held constant)
 - instance type change: u_new = min(1, u_old × vcpu_old / vcpu_new)
-- new resource without telemetry: CPU at CCF's default (0.50), GPU at the policy's assumed value,
-  published as a central value plus the policy band (default 0.10–0.90): label `assumed`
+- new resource without telemetry: CPU at CCF's default (0.50), or a burstable type's baseline; GPU
+  at the policy's assumed value. Published as a central value plus the policy band (default
+  0.10–0.90, wider where the baseline is outside it): label `assumed`
+- existing resource without telemetry: the same, with the load of its present type on both sides
 - removed resource: its current energy becomes a negative delta
 Hours come from autoscaling-schedule recurrences (24×7 when none). Totals use the annual tier.
 """
@@ -136,6 +138,28 @@ def _type_ratio(factors: Factors, before: UnitState, after: UnitState) -> float:
     )
 
 
+def assumed_loads(factors: Factors, instance_type: str, gate: dict) -> tuple[float, float, float]:
+    """(lowest, central, highest) CPU load of a type nobody has measured. The policy's band is made
+    wider when a burstable type's baseline is outside it."""
+    low, high = (float(x) for x in gate["assumed_utilisation_band"])
+    cpu = factors.assumed_cpu(instance_type).value
+    return min(low, cpu), cpu, max(high, cpu)
+
+
+def _assumed(
+    factors: Factors, state: UnitState | None, loads: tuple[float, float, float], gate: dict
+) -> tuple[Energy | None, Energy | None, Energy | None]:
+    """(central, lowest, highest) energy of a resource nobody has measured."""
+    if state is None:
+        return None, None, None
+    low, cpu, high = loads
+    return (
+        energy_kg(factors, state, cpu, float(gate["assumed_gpu_utilisation"])),
+        energy_kg(factors, state, low, low),
+        energy_kg(factors, state, high, high),
+    )
+
+
 def project(
     address: str,
     before: UnitState | None,
@@ -145,19 +169,16 @@ def project(
     gate: dict,
     usd_per_hour: dict[str, float] | None = None,
 ) -> Projection:
-    low_u, high_u = (float(x) for x in gate["assumed_utilisation_band"])
     try:
         if before is None and after is None:
             raise ValueError("nothing to project")
         if observed is None:
-            central_cpu = factors.constant("default_cpu_utilization").value
-            central_gpu = float(gate["assumed_gpu_utilisation"])
-            b = energy_kg(factors, before, central_cpu, central_gpu) if before else None
-            a = energy_kg(factors, after, central_cpu, central_gpu) if after else None
-            lo = energy_kg(factors, after, low_u, low_u) if after else None
-            hi = energy_kg(factors, after, high_u, high_u) if after else None
-            b_lo = energy_kg(factors, before, low_u, low_u) if before else None
-            b_hi = energy_kg(factors, before, high_u, high_u) if before else None
+            # One load for both sides. A load for each type would show the change of assumption as
+            # if it were a change of the machine.
+            present = before or after
+            loads = assumed_loads(factors, present.instance_type, gate)  # type: ignore[union-attr]
+            b, b_lo, b_hi = _assumed(factors, before, loads, gate)
+            a, lo, hi = _assumed(factors, after, loads, gate)
             prov = (a or b).provenance  # type: ignore[union-attr]
             return Projection(
                 address=address,

@@ -92,17 +92,43 @@ def assumptions_differ(result: GateResult, gate_cfg: dict) -> bool:
     return assumed and tuple(map(float, now)) != tuple(map(float, _assumed(result, gate_cfg)))
 
 
+def _types(change: ResourceChange, factors: Factors) -> list[str]:
+    """The instance types of one change that have figures, the present one first."""
+    names = [side.get("instance_type") for side in (change.before, change.after)]
+    return [n for n in names if n and factors.has_instance(n)]
+
+
 def basis(
-    p: Projection, assumed: tuple[float, float, float], factors: Factors, lookback_days: int
+    p: Projection,
+    change: ResourceChange,
+    assumed: tuple[float, float, float],
+    factors: Factors,
+    lookback_days: int,
+) -> str:
+    text = _load(p, change, assumed, factors, lookback_days)
+    if all(factors.instance(t).value.rated for t in _types(change, factors)):
+        return text
+    return f"{text}; processor not rated by CCF, its average is used"
+
+
+def _load(
+    p: Projection,
+    change: ResourceChange,
+    assumed: tuple[float, float, float],
+    factors: Factors,
+    lookback_days: int,
 ) -> str:
     if ".aws_ebs_volume." in f".{p.address}":
         return "configuration (storage size and class; no utilisation needed)"
     if p.basis == "assumed":
         lo, hi, gpu = assumed
-        cpu = factors.constant("default_cpu_utilization").value
+        default = cpu = factors.constant("default_cpu_utilization").value
+        for present in _types(change, factors)[:1]:
+            cpu = factors.assumed_cpu(present).value
+        source = "CCF default" if cpu == default else "burstable baseline, CCF"
         return (
-            f"**assumed** (no telemetry): CPU {cpu:.0%} (CCF default), GPU {gpu:.0%}; "
-            f"range {lo:.0%}–{hi:.0%}"
+            f"**assumed** (no telemetry): CPU {cpu:.0%} ({source}), GPU {gpu:.0%}; "
+            f"range {min(lo, cpu):.0%}–{max(hi, cpu):.0%}"
         )
     if p.basis == "observed_projected":
         return "observed, projected (total work held constant)"
@@ -135,7 +161,7 @@ def gate_comment(
             {
                 "address": c.address,
                 "what": describe(c),
-                "basis": basis(p, _assumed(result, gate_cfg), factors, lookback_days),
+                "basis": basis(p, c, _assumed(result, gate_cfg), factors, lookback_days),
                 "p": p,
                 "delta": delta,
             }

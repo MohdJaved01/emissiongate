@@ -10,9 +10,9 @@ provide a savings function (METHODOLOGY §3), render a minimal diff against the 
 
 | Template | Applies to | Parameters (allowed values) | Rule-based default | Guard notes |
 |---|---|---|---|---|
-| `rightsize` | `ec2_asg`, `rds` | `target_instance_type` ∈ smaller sizes, same family and architecture, whose projected p95 ≤ `rightsize_target_p95_max` | smallest size that satisfies the p95 limit | blocked by `Role=DR`, `Criticality=prod-critical` |
+| `rightsize` | `ec2_asg`, `rds` | `target_instance_type` ∈ smaller sizes, same family and architecture, at least a quarter of the vCPUs, `m`/`c`/`r` families without local disks, whose projected p95 ≤ `rightsize_target_p95_max`; never a burstable type or bare metal | smallest size that satisfies the p95 limit | blocked by `Role=DR`, `Criticality=prod-critical` |
 | `schedule` | `ec2_asg` with a regular weekly activity mask | `on_cron`, `off_cron` from observed mask; `time_zone` ∈ {region default}; `min_on` ∈ {current desired} | on 30 min before first active hour, off 30 min after last, weekdays | requires `Environment` ∈ {dev, test, staging} **or** `ScheduleOk=true` |
-| `graviton` | `ec2_asg` on x86 with an arm64 equivalent in the factors file | `target_instance_type` ∈ arm64 equivalents of the same size; `image_param` ∈ {`ami_arm64`} | same size in the newest Graviton family available | PR body must state "requires arm64 build" |
+| `graviton` | `ec2_asg` on a general-purpose x86 family (`m`, `c`, `r`, `t`; also `a`, `i`, `-flex`) | `target_instance_type` ∈ the `m7g`, `c7g`, `r7g` or `t4g` type with the same size, vCPU and memory; `image_param` ∈ {`ami_arm64`} | that one type (`core/targets.py`, ADR-0036) | PR body must state "requires arm64 build" |
 | `storage_tier` | `s3` without lifecycle rules | `transition_days` ∈ {30, 90, 180}; `storage_class` ∈ {`GLACIER_IR`, `DEEP_ARCHIVE`} | 90, `GLACIER_IR` | `Retention=Regulatory` → allowed, but **no expiration block ever** |
 | `time_shift` | ASG with scheduled scale-up/down in a region with `live`/`snapshot` grid data | `start_cron` ∈ window starts within `allowed_window` that fit the job duration | lowest mean-intensity window from the 7-day snapshot | none beyond standard tags |
 

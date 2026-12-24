@@ -6,7 +6,9 @@ Applies to everything under `core/`. The root `AGENTS.md` still applies; this fi
   parameter, no randomness except through an injected seeded generator.
 - Allowed imports: standard library, `pydantic`, `yaml`, and `emissiongate.contracts`. Nothing else.
 - Every coefficient comes through `core/factors.py`, which returns the value **and** a `Provenance`.
-  Unknown instance type, processor or region raises `FactorNotFound`; never substitute a default.
+  Unknown instance type, processor or region raises `FactorNotFound`; never substitute a default. One
+  exception, which is CCF's own and is stated in the comment: a processor listed in the factors file as
+  unrated gets CCF's published average (METHODOLOGY §1).
 - Units in every name (`kwh_yr`, `g_per_kwh`, `watts`). Keep floats unrounded; rounding happens in `report/`.
 - Golden values in `docs/METHODOLOGY.md §6` are the contract. A change that moves a golden value needs a
   methodology change, a new ADR and the `methodology_auditor` review — not a test edit.

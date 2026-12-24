@@ -7,7 +7,6 @@ can only pick among allowed values; it never supplies a number.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -20,8 +19,8 @@ from emissiongate.contracts import (
     Resource,
     Utilisation,
 )
-from emissiongate.core import energy
-from emissiongate.core.factors import Factors, InstanceSpec
+from emissiongate.core import energy, targets
+from emissiongate.core.factors import Factors
 from emissiongate.core.grid import GridSnapshot
 from emissiongate.core.regions import region_time_zone
 
@@ -47,6 +46,10 @@ class Prices:
             dict(doc["instance_usd_per_hour_synthetic"]),
             dict(doc["storage_usd_per_gb_month_synthetic"]),
         )
+
+    def has_instance(self, instance_type: str) -> bool:
+        """The sweep values cost with every saving, so it proposes only a type with a price."""
+        return instance_type in self.instance_usd_per_hour
 
     def instance(self, instance_type: str) -> float:
         if instance_type not in self.instance_usd_per_hour:
@@ -149,18 +152,9 @@ def footprint(facts: ResourceFacts, factors: Factors) -> Footprint:
 # ---- rightsize and graviton ---------------------------------------------------------------------
 
 
-def _same_family_smaller(factors: Factors, spec: InstanceSpec) -> list[InstanceSpec]:
-    out = []
-    for t in factors.instance_types():
-        s = factors.instance(t).value
-        same_shape = s.family == spec.family and s.arch == spec.arch
-        same_gpu = s.gpu == spec.gpu and s.gpu_count == spec.gpu_count
-        if same_shape and same_gpu and s.vcpu < spec.vcpu:
-            out.append(s)
-    return sorted(out, key=lambda s: s.vcpu)
-
-
-def rightsize_options(facts: ResourceFacts, factors: Factors, max_p95: float) -> list[str]:
+def rightsize_options(
+    facts: ResourceFacts, factors: Factors, prices: Prices, max_p95: float
+) -> list[str]:
     r = facts.resource
     if r.kind not in ("ec2_asg", "rds") or not r.instance_type or not facts.util.sufficient:
         return []
@@ -168,9 +162,9 @@ def rightsize_options(facts: ResourceFacts, factors: Factors, max_p95: float) ->
         return []
     spec = factors.instance(r.instance_type).value
     allowed = []
-    for s in _same_family_smaller(factors, spec):
+    for s in targets.smaller_sizes(factors, spec):
         projected_p95 = facts.util.cpu_p95 * spec.vcpu / s.vcpu
-        if projected_p95 <= max_p95:
+        if projected_p95 <= max_p95 and prices.has_instance(s.instance_type):
             allowed.append(s.instance_type)
     return allowed  # smallest first: the rule-based default is allowed[0]
 
@@ -222,25 +216,13 @@ def value_rightsize(
     )
 
 
-def graviton_options(facts: ResourceFacts, factors: Factors) -> list[str]:
+def graviton_options(facts: ResourceFacts, factors: Factors, prices: Prices) -> list[str]:
     r = facts.resource
     if r.kind != "ec2_asg" or not r.instance_type or not facts.util.sufficient:
         return []
     spec = factors.instance(r.instance_type).value
-    if spec.arch != "x86_64" or spec.gpu_count:
-        return []
-    cls_letter = spec.family[0]
-    out = []
-    for t in factors.instance_types():
-        s = factors.instance(t).value
-        if s.arch == "arm64" and s.family[0] == cls_letter and s.size == spec.size:
-            out.append(s)
-
-    def generation(s: InstanceSpec) -> int:
-        m = re.search(r"(\d+)", s.family)
-        return int(m.group(1)) if m else 0
-
-    return [s.instance_type for s in sorted(out, key=generation, reverse=True)]
+    target = targets.graviton_equivalent(factors, spec)
+    return [target] if target and prices.has_instance(target) else []
 
 
 def value_graviton(

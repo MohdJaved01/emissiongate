@@ -97,8 +97,10 @@ instances policy, is "not quantified" too. A change that moves no figure, to a t
 - **Existing resource, telemetry available** → observed utilisation from the look-back window.
 - **Capacity change** → total work held constant: `u_new = min(1, u_old × count_old / count_new)`.
 - **Instance type change** → `u_new = min(1, u_old × vcpu_old / vcpu_new)` (same rule as `rightsize`).
-- **New resource, no telemetry** → CPU at CCF's default 50% (`default_cpu_utilization`), GPU at 50% (no
-  published default — stated as an assumption); shown as a range from 10% to 90%.
+- **New resource, no telemetry** → CPU at CCF's default 50% (`default_cpu_utilization`), or at the baseline of a
+  burstable type (`t3.medium` 20%); GPU at 50% (no published default — stated as an assumption); shown as a
+  range from 10% to 90%, or from the baseline when that is lower. A changed resource has the load of its
+  present type on both sides.
 - **Schedules** → hours on from `aws_autoscaling_schedule` recurrences; none means 24×7.
 - **Region** → annual tier (the same basis as sweep totals).
 - **Removed resource** → its current energy becomes a negative delta.
@@ -109,7 +111,7 @@ instances policy, is "not quantified" too. A change that moves no figure, to a t
 |---|---|---|
 | a given plan file is missing, refused or incomplete | comment "not evaluated" with the reason; nothing from the plan is quoted | ❌ fail (`gate.not_evaluated_conclusion`) |
 | plan fails on base or head | comment "not evaluated: plan failed", stderr tail in the ledger | pass (neutral) |
-| instance type or region not in the factors file | resource listed as "not quantified"; coverage shown | follows thresholds on what was quantified |
+| instance type or region not in the factors file, or an accelerator without power figures (`inf`, `trn`, …) | resource listed as "not quantified"; coverage shown | follows thresholds on what was quantified |
 | no telemetry for a changed resource | treated as new: assumption band | as computed |
 | provider mirror missing in CI | job fails loudly — a configuration error, not a carbon result | fail |
 | GitHub API error posting the comment | 2 retries, then the job log carries the full comment | job result unchanged |
