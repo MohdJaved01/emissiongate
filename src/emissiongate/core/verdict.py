@@ -66,7 +66,12 @@ def verdict(
     if not all(math.isfinite(x) for x in (t.net, t.low, t.high)):
         # NaN compares false with every threshold, which would read as a pass.
         raise ValueError("projection totals are not finite")
-    if prior != "pass" or not projections:
+    if prior != "pass":
+        # Of several projects some were not evaluated (GATE §3c). What the others add still needs a
+        # human: with a neutral `not_evaluated_conclusion` a broken project would hide it.
+        over = t.net >= float(gate_cfg["ack_kg_co2e_yr"])
+        return ("ack_required" if over else prior), None, t
+    if not projections:
         return prior, None, t
     if not any(p.quantified for p in projections):
         return "not_evaluated", "nothing quantifiable", t
@@ -75,6 +80,11 @@ def verdict(
     if t.net >= float(gate_cfg["warn_kg_co2e_yr"]):
         return "pass_with_warning", None, t
     return "pass", None, t
+
+
+def accepted_status(prior: str) -> str:
+    """The status once a human has accepted the increase. What was not evaluated is not accepted."""
+    return "accepted" if prior == "pass" else prior
 
 
 def conclusion(status: str, gate_cfg: dict) -> str:

@@ -7,7 +7,7 @@ import math
 import pytest
 
 from emissiongate.contracts import Projection
-from emissiongate.core.verdict import conclusion, totals, verdict
+from emissiongate.core.verdict import accepted_status, conclusion, totals, verdict
 
 GATE = {"warn_kg_co2e_yr": 25.0, "ack_kg_co2e_yr": 100.0}
 
@@ -65,7 +65,13 @@ def test_no_projections_passes() -> None:
 
 
 def test_not_evaluated_stays_not_evaluated() -> None:
-    assert verdict("not_evaluated", [_p(0, 500)], GATE)[0] == "not_evaluated"
+    assert verdict("not_evaluated", [_p(0, 50)], GATE)[0] == "not_evaluated"
+    # the other projects of the pull request already add too much
+    assert verdict("not_evaluated", [_p(0, 500)], GATE)[0] == "ack_required"
+    assert (accepted_status("pass"), accepted_status("not_evaluated")) == (
+        "accepted",
+        "not_evaluated",
+    )
 
 
 @pytest.mark.parametrize("prior", ["accepted", "ack_required", "pass_with_warning", "bogus"])
