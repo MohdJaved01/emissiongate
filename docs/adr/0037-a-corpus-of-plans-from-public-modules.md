@@ -36,7 +36,7 @@ variable, an output or a `dynamic` block, and a plan shows none of these. For a 
 
 ## Consequences
 
-- With the code before this change the gate gave a figure to 42% of the target types, and now to over 90%. What is
+- With the code before this change the gate gave a figure to 38% of the target types, and now to over 90%. What is
   left cannot be read from the plan: types chosen by requirements, serverless capacity, a size that AWS sets.
 - Hidden references are an inference, not a reading. It is wrong only where a module makes a template of one type
   for something else, is given another one in an argument whose name does not mention a template (`lt_id`), and hides
