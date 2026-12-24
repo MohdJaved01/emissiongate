@@ -1,7 +1,8 @@
 """Projections for proposed changes (METHODOLOGY §3b, GATE §4). Pure functions.
 
 - existing resource with telemetry, unchanged shape: observed utilisation
-- capacity change: u_new = min(1, u_old × count_old / count_new)   (total work held constant)
+- capacity change: u_new = min(1, u_old × count_old / count_new)   (total work held constant; a
+  standby is no capacity)
 - instance type change: u_new = min(1, u_old × vcpu_old / vcpu_new)
 - new resource without telemetry: CPU at CCF's default (0.50), or a burstable type's baseline; GPU
   at the policy's assumed value. Published as a central value plus the policy band (default
@@ -30,6 +31,7 @@ class UnitState:
     count: int
     region: str
     hours_per_year: float  # per instance
+    copies: int = 1  # a standby is a copy with the same load, so it takes no work from the others
 
 
 @dataclass(frozen=True)
@@ -220,8 +222,9 @@ def project(
         if after is not None:
             u = observed.u_cpu
             if before is not None:
-                if before.count != after.count and after.count > 0:
-                    u = min(1.0, u * before.count / after.count)
+                if after.count > 0:
+                    share = (before.count / before.copies) / (after.count / after.copies)
+                    u = min(1.0, u * share)
                 u = min(1.0, u * _type_ratio(factors, before, after))
             a = energy_kg(factors, after, u, observed.u_gpu)
         shape_changed = (

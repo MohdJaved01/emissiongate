@@ -80,3 +80,29 @@ def test_cost_is_the_mean_price_or_unknown(factors: Factors) -> None:
     assert p.usd_synthetic_yr_delta == pytest.approx(0.15 * 2 * 100)
     p = fleet.project("x", None, after, factors, GATE, {"m5.large": 0.2})
     assert p.quantified and p.usd_synthetic_yr_delta is None
+
+
+def test_reordering_a_list_changes_nothing(factors: Factors) -> None:
+    a = Fleet((Nodes((("m5.large", 2), ("m5a.large", 2))),), "eu-west-1")
+    b = Fleet((Nodes((("m5a.large", 2), ("m5.large", 2))),), "eu-west-1")
+    t = totals([fleet.project("x", a, b, factors, GATE)])
+    assert (t.net, t.low, t.high) == (pytest.approx(0.0), pytest.approx(0.0), pytest.approx(0.0))
+
+
+DATA = Nodes((("r6g.large.search", 3),), "data")
+
+
+def test_each_group_has_the_load_of_its_own_types(factors: Factors) -> None:
+    """One group's burstable type does not lower the load of the other group."""
+    masters = Nodes((("t3.small.search", 3),), "masters")
+    p = fleet.project("x", None, Fleet((DATA, masters), "eu-west-1"), factors, GATE)
+    assert p.kg_co2e_yr_after == pytest.approx(48.180 + 24.818, abs=2e-3)
+
+
+def test_a_new_group_beside_one_that_stays(factors: Factors) -> None:
+    """The nodes that stay are the same machines, so they add nothing to the range."""
+    masters = Nodes((("m6g.large.search", 3),), "masters")
+    sides = Fleet((DATA,), "eu-west-1"), Fleet((DATA, masters), "eu-west-1")
+    t = totals([fleet.project("x", *sides, factors, GATE)])
+    assert t.net == pytest.approx(19.651, abs=1e-3)
+    assert (t.low, t.high) == (pytest.approx(10.771, abs=1e-3), pytest.approx(28.530, abs=1e-3))

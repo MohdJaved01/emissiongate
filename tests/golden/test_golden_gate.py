@@ -245,3 +245,16 @@ def test_g15_a_week_with_three_sizes() -> None:
     assert pj.weekly_size(on_off) == (4, g(pj.hours_per_year(on_off)))
     with pytest.raises(ValueError, match="same time"):
         pj.weekly_size([("0 8 * * 1-5", "x", 4), ("0 8 * * MON", "x", 1)])
+
+
+def test_a_standby_takes_no_work_from_a_measured_database(factors: Factors) -> None:
+    """§3b: the standby has the same load, so the energy doubles; removing it halves it."""
+    obs = pj.Observed(u_cpu=0.40, u_gpu=None, p95_cpu=0.50)
+    alone = pj.UnitState("db.r5.large", 1, "eu-west-1", 8760.0)
+    pair = pj.UnitState("db.r5.large", 2, "eu-west-1", 8760.0, copies=2)
+    for sides, kg in (((alone, pair), (21.773, 43.547)), ((pair, alone), (43.547, 21.773))):
+        p = pj.project("x", *sides, obs, factors, GATE)
+        assert (p.kg_co2e_yr_before, p.kg_co2e_yr_after) == (
+            pytest.approx(kg[0], abs=2e-3),
+            pytest.approx(kg[1], abs=2e-3),
+        )

@@ -97,3 +97,35 @@ def test_the_basis_of_several_types_names_their_mean() -> None:
     text = basis(ASSUMED, change, (0.1, 0.9, 0.5), Factors.load(), 35)
     assert "CPU 28% (mean of its types, CCF)" in text and "range 5%–90%" in text
     assert "mean of the types it may run, the range covers each" in text
+
+
+@pytest.mark.parametrize(
+    ("after", "says"),
+    [
+        ({"nodes": "4*m5.large|4*t3.nano"}, "(several types or groups: telemetry is not used)"),
+        (
+            {"instance_type": "m5.large", "sizes": "several"},
+            "(several sizes: telemetry is not used)",
+        ),
+        ({"instance_type": "m5.large"}, "(no telemetry)"),
+        (
+            {"nodes": "data:3*r6g.large.search+masters:3*t3.small.search"},
+            "CPU 50% data, 20% masters (CCF default; burstable baseline, CCF)",
+        ),
+    ],
+)
+def test_the_basis_says_why_nothing_measured_is_used(after: dict, says: str) -> None:
+    change = ResourceChange(address="x", change="added", carbon_relevant=True, after=after)
+    assert says in basis(ASSUMED, change, (0.1, 0.9, 0.5), Factors.load(), 35)
+
+
+def test_a_new_group_does_not_change_the_load_of_the_one_there() -> None:
+    change = ResourceChange(
+        address="x",
+        change="changed",
+        carbon_relevant=True,
+        before={"instance_type": "r6g.large.search"},
+        after={"nodes": "data:3*r6g.large.search+masters:3*t3.small.search"},
+    )
+    text = basis(ASSUMED, change, (0.1, 0.9, 0.5), Factors.load(), 35)
+    assert "CPU 50% data, 20% masters" in text

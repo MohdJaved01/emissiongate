@@ -28,6 +28,7 @@ class Runs:
     hours_per_year: float = HOURS_PER_YEAR
     schedules: tuple[tuple[str, str, int], ...] = ()
     read: tuple[Instance, ...] = ()  # the other resources its figure comes from
+    copies: int = 1  # how many of the instances do the same work twice: a database and its standby
     first_version: bool = False  # its type is right only if the group is new (planjson.FIRST)
 
 
@@ -293,7 +294,8 @@ def _database(i: Instance, side: Side) -> Runs:
         if not omitted:
             out.gaps.append("whether it has a Multi-AZ standby")
         standby = False
-    out.nodes = tuple(g.times(STANDBY) for g in out.nodes) if standby else out.nodes
+    if standby:
+        out.nodes, out.copies = tuple(g.times(STANDBY) for g in out.nodes), STANDBY
     return out
 
 
@@ -345,8 +347,6 @@ def _search(i: Instance, side: Side) -> Runs:
         found = _one(c.get(f"{name}_type"), c.get(f"{name}_count"), f"{name}_type", f"{name}_count")
         gaps += found.gaps
         nodes += [Nodes(g.options, role) for g in found.nodes]
-    if len(nodes) == 1:
-        nodes = [Nodes(nodes[0].options)]
     return Runs(() if gaps else tuple(nodes), gaps)
 
 
@@ -383,8 +383,6 @@ def _endpoint(i: Instance, side: Side) -> Runs:
         )
         gaps += one.gaps
         nodes += [Nodes(g.options, f"v{'abcdefghijklmnopqrstuvwxyz'[n % 26]}") for g in one.nodes]
-    if len(nodes) == 1:
-        nodes = [Nodes(nodes[0].options)]
     if len({g.role for g in nodes}) != len(nodes) or not (nodes or gaps):
         gaps.append("production variants")
     return Runs(tuple(nodes) if not gaps else (), sorted(set(gaps)), read=(found,))

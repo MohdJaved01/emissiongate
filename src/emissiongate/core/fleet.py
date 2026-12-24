@@ -68,28 +68,32 @@ def parse(value: str) -> tuple[Nodes, ...] | None:
     return tuple(out)
 
 
+Loads = tuple[float, float, float]  # lowest, central, highest
+
+
 def assumed_loads(
-    factors: Factors, nodes: tuple[Nodes, ...], gate: dict
-) -> tuple[float, float, float]:
-    """(lowest, central, highest) CPU load where nobody has measured one: the mean over the types,
-    and the policy's band, wider when a type's own load is outside it."""
-    found = [pj.assumed_loads(factors, t, gate) for g in nodes for t in g.types]
-    if not found:
-        raise ValueError("no instance type")
-    return (
-        min(low for low, _, _ in found),
-        sum(cpu for _, cpu, _ in found) / len(found),
-        max(high for _, _, high in found),
-    )
+    factors: Factors, before: tuple[Nodes, ...], after: tuple[Nodes, ...], gate: dict
+) -> dict[str, Loads]:
+    """CPU load of each group, by role, where nobody has measured one: the mean over its present
+    types, for both sides; and the policy's band, wider when a type's own load is outside it."""
+    out = {}
+    for g in (*after, *before):  # the present side last, so it is the one that holds
+        found = [pj.assumed_loads(factors, t, gate) for t in g.types]
+        out[g.role] = (
+            min(low for low, _, _ in found),
+            sum(cpu for _, cpu, _ in found) / len(found),
+            max(high for _, _, high in found),
+        )
+    return out
 
 
 def _spread(before: Nodes | None, after: Nodes | None) -> list[tuple[int | None, int | None]]:
-    """Which options can stand beside each other. A group that keeps its list of types keeps the
-    type it runs; with another list it may run any of the new ones."""
+    """Which options can stand beside each other. A group that keeps its types, in any order, keeps
+    the one it runs; with others it may run any of the new ones."""
     b = range(len(before.options)) if before else [None]
     a = range(len(after.options)) if after else [None]
-    if before and after and before.types == after.types:
-        return [(n, n) for n in b]
+    if before and after and sorted(before.types) == sorted(after.types):
+        return [(n, after.types.index(t)) for n, t in enumerate(before.types)]
     return list(product(b, a))
 
 
@@ -108,19 +112,16 @@ def project(
     change is over every pair of types that can stand before and after.
     """
     try:
-        present = before or after
-        if present is None:
-            raise ValueError("nothing to project")
-        low, central, high = assumed_loads(factors, present.nodes, gate)
-        loads = (
-            (low, low),
-            (central, float(gate["assumed_gpu_utilisation"])),
-            (high, high),
+        cpu = assumed_loads(
+            factors, before.nodes if before else (), after.nodes if after else (), gate
         )
-        roles = list(dict.fromkeys(g.role for f in (before, after) if f for g in f.nodes))
+        if not cpu:
+            raise ValueError("no instance type")
         sums = {k: 0.0 for k in ("b", "b_lo", "b_hi", "a", "a_lo", "a_hi", "d_lo", "d_hi", "kwh")}
         provenance: dict = {}
-        for role in roles:
+        for role in sorted(cpu):
+            low, central, high = cpu[role]
+            loads = ((low, low), (central, float(gate["assumed_gpu_utilisation"])), (high, high))
             sides: list[Nodes | None] = []
             energies: list[list[tuple[pj.Energy, ...]]] = []
             for name, fleet in (("b", before), ("a", after)):

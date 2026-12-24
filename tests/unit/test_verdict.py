@@ -107,3 +107,13 @@ def test_not_evaluated_follows_policy_and_fails_closed_when_unset() -> None:
     assert conclusion("not_evaluated", GATE) == "failure"
     with pytest.raises(ValueError):
         conclusion("not_evaluated", {**GATE, "not_evaluated_conclusion": "success"})
+
+
+def test_the_net_of_several_rows_is_inside_their_range() -> None:
+    """A row that saves more at a high load and one that adds more at a high load do not cancel."""
+    removed = _p(20, 0, low=0, high=0).model_copy(
+        update={"kg_co2e_yr_before_low": 10.0, "kg_co2e_yr_before_high": 30.0}
+    )
+    t = totals([removed, _p(0, 14, low=9, high=29)])
+    assert t.net == pytest.approx(-6.0)
+    assert (t.low, t.high) == (pytest.approx(-30.0 + 9), pytest.approx(-10.0 + 29))

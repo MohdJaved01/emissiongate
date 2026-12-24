@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 
 from emissiongate.contracts import GateResult, Projection, ResourceChange, SourceBlock
 from emissiongate.core import fleet, locate
@@ -128,11 +129,13 @@ def assumptions_differ(result: GateResult, gate_cfg: dict) -> bool:
     return assumed and tuple(map(float, now)) != tuple(map(float, _assumed(result, gate_cfg)))
 
 
-def _types(side: dict[str, str], factors: Factors) -> list[str]:
-    """The types one side of a change may run, those with figures."""
-    groups = fleet.parse(side["nodes"]) or () if "nodes" in side else ()
-    names = [t for g in groups for t in g.types] or [side.get("instance_type", "")]
-    return [n for n in names if factors.has_instance(n)]
+def _groups(side: dict[str, str], factors: Factors) -> tuple[fleet.Nodes, ...]:
+    """What one side of a change runs, if all of it has figures."""
+    if "nodes" in side:
+        groups = fleet.parse(side["nodes"]) or ()
+    else:
+        groups = (fleet.Nodes(((side.get("instance_type", ""), 1),)),)
+    return groups if all(factors.has_instance(t) for g in groups for t in g.types) else ()
 
 
 def basis(
@@ -143,7 +146,8 @@ def basis(
     lookback_days: int,
 ) -> str:
     text = _load(p, change, assumed, factors, lookback_days)
-    types = _types(change.before, factors) + _types(change.after, factors)
+    sides = (_groups(change.before, factors), _groups(change.after, factors))
+    types = [t for groups in sides for g in groups for t in g.types]
     if any("|" in side.get("nodes", "") for side in (change.before, change.after)):
         text += "; mean of the types it may run, the range covers each"
     if all(factors.instance(t).value.rated for t in types):
@@ -163,14 +167,31 @@ def _load(
     if p.basis == "assumed":
         lo, hi, gpu = assumed
         default = factors.constant("default_cpu_utilization").value
-        present = _types(change.before, factors) or _types(change.after, factors)
-        loads = [factors.assumed_cpu(t).value for t in present] or [default]
-        cpu = sum(loads) / len(loads)
-        source = "burstable baseline, CCF" if len(set(loads)) == 1 else "mean of its types, CCF"
-        source = "CCF default" if set(loads) == {default} else source
+        band = {"assumed_utilisation_band": [lo, hi]}
+        sides = (_groups(change.before, factors), _groups(change.after, factors))
+        if any(len(s) > 1 for s in sides) and any(len(s) == 1 and not s[0].role for s in sides):
+            # one side is a group beside which there was none: its role is the other side's first
+            named = next(s[0].role for s in sides if len(s) > 1)
+            sides = tuple((replace(s[0], role=named),) if len(s) == 1 else s for s in sides)  # type: ignore[assignment]
+        loads = fleet.assumed_loads(factors, *sides, band) or {"": (lo, default, hi)}
+        cpus = {cpu for _, cpu, _ in loads.values()}
+        single = all(len(set(g.types)) == 1 for s in sides for g in s)
+        source = "burstable baseline, CCF" if single else "mean of its types, CCF"
+        if default in cpus:
+            source = "CCF default" if len(cpus) == 1 else f"CCF default; {source}"
+        shown = (
+            f"{cpus.pop():.0%}"
+            if len(cpus) == 1
+            else ", ".join(
+                f"{cpu:.0%}{f' {role}' if role else ''}" for role, (_, cpu, _) in loads.items()
+            )
+        )
+        several = [x for x in ("nodes", "sizes") if x in change.before or x in change.after]
+        why = {"nodes": "several types or groups", "sizes": "several sizes"}
+        why_text = f"{why[several[0]]}: telemetry is not used" if several else "no telemetry"
         return (
-            f"**assumed** (no telemetry): CPU {cpu:.0%} ({source}), GPU {gpu:.0%}; "
-            f"range {min(lo, *loads):.0%}–{max(hi, *loads):.0%}"
+            f"**assumed** ({why_text}): CPU {shown} ({source}), GPU {gpu:.0%}; "
+            f"range {min(x[0] for x in loads.values()):.0%}–{max(x[2] for x in loads.values()):.0%}"
         )
     if p.basis == "observed_projected":
         return "observed, projected (total work held constant)"

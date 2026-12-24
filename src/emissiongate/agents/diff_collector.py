@@ -28,6 +28,8 @@ class Unit:
     instance_type: str | None = None
     count: int = 1
     nodes: tuple[fleet.Nodes, ...] = ()  # what it runs, if not just `count` of `instance_type`
+    role: str = ""  # of those `count`, if there could be other groups beside them
+    copies: int = 1  # of which this many do the same work (projection.UnitState)
     hours_per_year: float = 8760.0
     schedules: tuple[tuple[str, str, int], ...] = ()
     tags: dict[str, str] = field(default_factory=dict)
@@ -45,6 +47,12 @@ class Unit:
         """One resource of the root module: its name alone says which one it is."""
         return not self.module and self.address == self.group
 
+    @property
+    def several_sizes(self) -> bool:
+        """Its schedules give it more than one size while it is on. A measured load is then of a
+        size nobody knows, so it is not used."""
+        return len({size for _, _, size in self.schedules if size}) > 1
+
     def attrs(self) -> dict[str, str]:
         out = {"region": self.region or "unknown"}
         if self.nodes:
@@ -58,6 +66,8 @@ class Unit:
                 "count": str(self.count),
                 "hours_per_year": f"{self.hours_per_year:.1f}",
             }
+        if self.several_sizes:
+            out["sizes"] = "several"
         if self.storage_gb is not None:
             out |= {
                 "size_gb": f"{self.storage_gb:g}",
@@ -139,6 +149,8 @@ def view(side: planjson.Side) -> PlanView:
                 instance_type=simple[0] if simple else None,
                 count=simple[1] if simple else 0,
                 nodes=() if simple else found.nodes,
+                role=only.role if only else "",
+                copies=found.copies,
                 hours_per_year=found.hours_per_year,
                 schedules=found.schedules,
                 raw=(i.raw, *(r.raw for r in found.read)),
