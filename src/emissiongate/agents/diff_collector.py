@@ -142,7 +142,7 @@ def view(side: planjson.Side) -> PlanView:
         )
         found = runs.read(i, side)
         if found and found.gaps == [runs.ELSEWHERE]:
-            elsewhere |= {i.address, i.group}
+            elsewhere.add(i.address)
             found = None
         if found:
             gaps += found.gaps
@@ -185,13 +185,23 @@ def _alike(units: list[Unit]) -> bool:
     return all((u.attrs(), u.missing) == (units[0].attrs(), units[0].missing) for u in units)
 
 
-def _rows(base: PlanView, head: PlanView) -> tuple[dict[str, Unit], dict[str, Unit]]:
+def _moved(units: dict[str, Unit], other: PlanView) -> dict[str, Unit]:
+    """`other`'s units, and those of `units` that run elsewhere there. An ECS service that moves
+    between Fargate and EC2 still runs: on EC2 it adds to the load of instances that are counted
+    themselves, by nobody knows how much."""
+    gone = {a: u for a, u in units.items() if a in other.elsewhere}
+    return other.units | {a: replace(u, missing=(runs.ELSEWHERE,)) for a, u in gone.items()}
+
+
+def _rows(
+    before: dict[str, Unit], after: dict[str, Unit]
+) -> tuple[dict[str, Unit], dict[str, Unit]]:
     """One unit per resource, with its count, where all its instances are alike on both sides;
     otherwise one unit per instance."""
     out: tuple[dict[str, Unit], dict[str, Unit]] = ({}, {})
     groups: dict[str, tuple[list[Unit], list[Unit]]] = {}
-    for n, side in enumerate((base, head)):
-        for u in side.units.values():
+    for n, side in enumerate((before, after)):
+        for u in side.values():
             groups.setdefault(u.group, ([], []))[n].append(u)
     for group, sides in groups.items():
         together = all(_alike(units) for units in sides)
@@ -223,16 +233,11 @@ def _untagged(raw: Any) -> Any:
 
 
 def compare(base: PlanView, head: PlanView) -> Comparison:
-    before, after = _rows(base, head)
+    units = _moved(head.units, base), _moved(base.units, head)
+    before, after = _rows(*units)
     changes: list[ResourceChange] = []
     for addr in sorted(set(before) | set(after)):
         b, h = before.get(addr), after.get(addr)
-        # An ECS service that moves between Fargate and EC2 still runs. On EC2 it adds to the load
-        # of instances that are counted themselves, by nobody knows how much.
-        if b and h is None and addr in head.elsewhere:
-            h = after[addr] = replace(b, missing=(runs.ELSEWHERE,))
-        elif h and b is None and addr in base.elsewhere:
-            b = before[addr] = replace(h, missing=(runs.ELSEWHERE,))
         if b and h and b.instance_type != h.instance_type and (b.first_version or h.first_version):
             h = after[addr] = replace(h, missing=(*h.missing, "launch template version"))
         if b is None:
@@ -259,14 +264,19 @@ def compare(base: PlanView, head: PlanView) -> Comparison:
                 )
             )
     # A launch template or schedule that a unit above accounts for is not listed again.
-    used = base.used | head.used
-    listed = {u.group for u in (*before.values(), *after.values())}
-    for group in sorted((set(base.other) | set(head.other)) - listed):
+    used = base.used | head.used | set(units[0]) | set(units[1])
+    for group in sorted(set(base.other) | set(head.other)):
         old, new = (
             {a: v for a, v in side.other.get(group, {}).items() if a not in used}
             for side in (base, head)
         )
-        if old != new:
-            kind = "added" if not old else ("removed" if not new else "changed")
-            changes.append(ResourceChange(address=group, change=kind, carbon_relevant=False))
+        if old == new:
+            continue
+        rows = [(group, old, new)]
+        if group in before or group in after:  # other instances of it have a row of that name
+            each = sorted(a for a in old.keys() | new.keys() if old.get(a) != new.get(a))
+            rows = [(a, old.get(a), new.get(a)) for a in each]
+        for address, was, now in rows:
+            kind = "added" if not was else ("removed" if not now else "changed")
+            changes.append(ResourceChange(address=address, change=kind, carbon_relevant=False))
     return Comparison(before, after, changes, head.config)

@@ -206,6 +206,46 @@ def test_a_service_that_moves_between_fargate_and_ec2_is_no_saving(turned: bool)
     assert there.missing == (runs.ELSEWHERE,)
 
 
+def _services(before: dict[str, dict], after: dict[str, dict]) -> tuple[dict, dict]:
+    """(rows, changes) for the instances of one `for_each` service."""
+    task = service({})[1]["change"]["after"] | {"arn": "task:1"}
+    rows = [d.change("aws_ecs_task_definition.t", "no-op", task, task)]
+    for key in sorted(before | after):
+        sides = [
+            service({}, task_definition="task:1", arn=d.arn("ecs", "eu-west-1", "s"), **x[key])[0]
+            if key in x
+            else None
+            for x in (before, after)
+        ]
+        kind = "create" if sides[0] is None else "update"
+        rows.append(d.change(f'aws_ecs_service.s["{key}"]', kind, *sides))
+    both = planjson.changes(planjson.load(d.raw(d.plan(rows, configs=[SERVICE]))))
+    c = compare(view(both.before), view(both.after))
+    return c.after, {x.address: (x.change, x.carbon_relevant) for x in c.changes}
+
+
+FARGATE, EC2 = {"launch_type": "FARGATE"}, {"launch_type": "EC2"}
+A_, B_ = 'aws_ecs_service.s["a"]', 'aws_ecs_service.s["b"]'
+
+
+def test_one_of_several_services_moves_to_ec2() -> None:
+    after, changes = _services({"a": FARGATE, "b": FARGATE}, {"a": EC2, "b": FARGATE})
+    assert after[A_].missing == (runs.ELSEWHERE,) and not after[B_].missing
+    assert changes == {A_: ("changed", True), B_: ("unchanged", False)}
+
+
+def test_a_change_to_one_that_has_no_figure_is_listed_beside_one_that_has() -> None:
+    more = EC2 | {"desired_count": 200}
+    _, changes = _services({"a": FARGATE, "b": EC2}, {"a": FARGATE, "b": more})
+    assert changes[B_] == ("changed", False)
+
+
+def test_a_new_service_beside_one_on_ec2_has_a_figure() -> None:
+    after, changes = _services({"a": EC2}, {"a": EC2, "b": FARGATE})
+    assert [u.missing for u in after.values()] == [()]
+    assert ("added", True) in changes.values()
+
+
 def test_a_task_from_elsewhere_is_missing() -> None:
     v = {"desired_count": 2, "launch_type": "FARGATE", "task_definition": "other:7"}
     assert said(unit("aws_ecs_service.s", v)) == "task definition"
@@ -273,8 +313,17 @@ def coordinators(**node: object) -> dict:
         ("aws_opensearch_domain", {}, "cluster_config"),
         (
             "aws_opensearch_domain",
-            {"cluster_config": [DOMAIN | OFF | coordinators(count=20, type="m6g.large.search")]},
+            {
+                "cluster_config": [
+                    DOMAIN | OFF | coordinators(enabled=True, count=20, type="m6g.large.search")
+                ]
+            },
             "data:3*r6g.large.search+coordinators:20*m6g.large.search",
+        ),
+        (
+            "aws_opensearch_domain",
+            {"cluster_config": [DOMAIN | OFF | coordinators(count=20, type="m6g.large.search")]},
+            "coordinator enabled",
         ),
         (
             "aws_opensearch_domain",
@@ -283,7 +332,7 @@ def coordinators(**node: object) -> dict:
         ),
         (
             "aws_opensearch_domain",
-            {"cluster_config": [DOMAIN | OFF | coordinators(count=20)]},
+            {"cluster_config": [DOMAIN | OFF | coordinators(enabled=True, count=20)]},
             "coordinator type",
         ),
         (
@@ -344,6 +393,11 @@ def test_a_cache_group_has_the_number_its_code_sets(written: tuple, says: str) -
     address = "aws_elasticache_replication_group.a"
     config = d.config(address, {k: {"constant_value": values[k]} for k in written})
     assert said(unit(address, values, configs=[config])) == says
+
+
+def test_half_of_a_new_number_of_nodes_is_not_the_old_one() -> None:
+    values = {"node_type": "cache.r7g.large", "num_cache_clusters": 4, "num_node_groups": 20}
+    assert said(unit("aws_elasticache_replication_group.a", values)) == "number of nodes"
 
 
 def test_an_aurora_cluster_runs_nothing_itself() -> None:

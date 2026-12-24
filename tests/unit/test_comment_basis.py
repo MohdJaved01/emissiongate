@@ -79,6 +79,11 @@ def test_the_basis_names_the_load(before: str | None, after: str, says: str) -> 
             "→ 5 × r5.large.search (data) + 3 × m5.large.search (masters)",
         ),
         ({}, {"nodes": "4*<img src=x>"}, "added: (invalid value),"),
+        (
+            {"instance_type": "m5.large", "count": "8"},
+            {"instance_type": "m5.large", "count": "8", "sizes": "several"},
+            "changed: the sizes its schedules set",
+        ),
         ({"nodes": "4*m5.large|4*m5a.large"}, {}, "removed: 4 × m5.large or m5a.large, eu-west-1"),
     ],
 )
