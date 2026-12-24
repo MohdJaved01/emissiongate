@@ -305,6 +305,9 @@ class Config:
     providers: dict = field(repr=False)
     modules: dict[tuple[str, ...], Any] = field(default_factory=dict, repr=False)  # path -> source
     calls: dict[tuple[str, ...], dict] = field(default_factory=dict, repr=False)  # path -> call
+    variables: dict[str, Any] = field(default_factory=dict, repr=False)  # the root module's values
+    # Regions of providers that are a variable, for those the code confirms (`locate.regions`).
+    regions: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def of(cls, plan: dict) -> Config:
@@ -327,7 +330,9 @@ class Config:
                 inner = call.get("module") or {}
                 stack.append(((*path, name), _object(inner, "a module")))
         providers = _object(doc.get("provider_config") or {}, "provider_config")
-        return cls(resources, providers, sources, written)
+        given = _object(plan.get("variables") or {}, "variables")
+        values = {k: v.get("value") for k, v in given.items() if isinstance(v, dict)}
+        return cls(resources, providers, sources, written, values)
 
     @staticmethod
     def _path(module: str) -> tuple[str, ...] | None:
@@ -414,17 +419,17 @@ class Config:
 # ---- questions about an instance ----
 
 
-def _is_region(value: Any) -> bool:
+def is_region(value: Any) -> bool:
     return isinstance(value, str) and REGION.fullmatch(value) is not None
 
 
 def _own_region(i: Instance) -> str | None:
     """The region an instance states itself: its attribute (AWS provider 6) or its ARN."""
     own, arn = i.values.get("region"), i.values.get("arn")
-    if _is_region(own):
+    if is_region(own):
         return own
     found = ARN.match(arn) if isinstance(arn, str) else None
-    return found.group(1) if found and _is_region(found.group(1)) else None
+    return found.group(1) if found and is_region(found.group(1)) else None
 
 
 def _zone_region(i: Instance) -> str | None:
@@ -438,7 +443,8 @@ def region(i: Instance, side: Side) -> str | None:
 
     In order: the instance itself; its provider's region when that is a constant; the one region the
     provider's other resources are in; its zone, when nothing is written about the provider's
-    region. A variable is no source: a plan shows `var.x` and a condition on it in the same way.
+    region. A plan shows `var.x` and a condition on it in the same way, so a variable counts only
+    where the code says that the region is that variable and nothing else.
     """
     own = _own_region(i)
     key = side.config.provider_key(i) if side.config else None
@@ -447,7 +453,9 @@ def region(i: Instance, side: Side) -> str | None:
     expression = side.config.provider_region(key)
     constant = expression.get("constant_value") if isinstance(expression, dict) else None
     if constant is not None:
-        return constant if _is_region(constant) else None
+        return constant if is_region(constant) else None
+    if key in side.config.regions:
+        return side.config.regions[key]
     names = _references(expression)
     if any(n.startswith("each.") for n in names):  # one provider block, several regions
         return None

@@ -302,7 +302,7 @@ def test_without_the_commit_there_are_no_locations_and_the_figure_is_the_same(
     ev, _, _ = load_evaluation(run.run_dir / "evaluation.json")
     assert ev.sources == {} and run.result.net_kg_co2e_yr > 0
     (skipped,) = [e for e in events(run) if e.tool == "git.export_tree"]
-    assert skipped.kind == "fallback" and skipped.detail["no_annotations"] is True
+    assert skipped.kind == "fallback" and skipped.detail["code_not_read"] is True
 
 
 def test_the_token_warning_is_only_for_a_run_that_plans(

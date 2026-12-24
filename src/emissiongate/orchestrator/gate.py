@@ -165,6 +165,7 @@ class _Ctx:
     prices: dict
     notes: list[str] = field(default_factory=list)
     head_files: dict[str, str | None] = field(default_factory=dict)  # the code, by path
+    base_files: dict[str, str | None] = field(default_factory=dict)
     sources: dict[str, list[SourceBlock]] = field(default_factory=dict)
     # Telemetry and suggestions find a resource by its name. In several projects the same name can
     # be two resources, and one file can be the code of several.
@@ -708,7 +709,8 @@ class Gate:
                     )
                     return refuse(_short(side, error or "plan failed"))
                 try:
-                    views[side] = diff_collector.view(planjson.planned(plan))
+                    state = locate.with_regions(planjson.planned(plan), texts[side], project.dir)
+                    views[side] = diff_collector.view(state)
                 except (planjson.PlanError, RecursionError) as exc:
                     return self._unreadable(c, project, side, exc)
             found = diff_collector.compare(views["base"], views["head"])
@@ -720,7 +722,7 @@ class Gate:
                         c, project, spaces["head"], trees["head"][0], found.after, ps, observed
                     )
 
-            return self._quantify(c, s, project, found, suggest)
+            return self._quantify(c, s, project, found, suggest, project.dir)
 
     # ---- plans made elsewhere (ADR-0031) -----------------------------------------------------
 
@@ -787,15 +789,41 @@ class Gate:
             sets = plans.each()
         except (planjson.PlanError, OSError) as exc:
             return finish([self._unreadable(c, Project(), plans.files()[0][0], exc)])
-        c.alone = len(sets) == 1
-        c.head_files = self._read_head(c)
+        several = bool(sets[0][0])  # a directory, also with one plan in it
+        c.alone = not several
+        c.head_files = self._read_code(c, "head", self.head_ref)
+        if plans.base is not None or (several and s.projects):
+            c.base_files = self._read_code(c, "base", self.base_ref)
         digests: set[str] = set()
-        return finish([self._from_plan(c, s, Project(name=n), x, digests) for n, x in sets])
+        listed = {p.name: p for p in s.projects} if several else {}
+        outcomes = [
+            self._from_plan(c, s, listed.get(n, Project(name=n)), x, digests) for n, x in sets
+        ]
+        return finish(outcomes + (self._without_plan(c, s, {n for n, _ in sets}) if listed else []))
+
+    def _without_plan(self, c: _Ctx, s: Settings, given: set[str]) -> list[Outcome]:
+        """The configured projects that the pull request changes and that have no plan file: the job
+        that makes them may have failed, and the comment must not look complete."""
+        assert self.estate_dir is not None  # the configuration was read from it
+        try:
+            names = gitrefs.changed(self.estate_dir, self.base_ref, self.head_ref)
+        except gitrefs.GitError:
+            names = None
+        if names is None or not c.base_files or not c.head_files:
+            c.notes.append(
+                "the commits are not in the checkout, so it is not known whether every changed "
+                "project has a plan"
+            )
+            return []
+        found = projects.select(s.projects, c.base_files, c.head_files, names).projects
+        return [Outcome(p, reason="there is no plan for it") for p in found if p.name not in given]
 
     def _from_plan(
         self, c: _Ctx, s: Settings, project: Project, plans: PlanFiles, digests: set[str]
     ) -> Outcome:
         views, drifted = [], frozenset[str]()
+        # A plan does not say which directory it is of; a project of the configuration does.
+        planned = project.dir if project in s.projects else None
         for side, path in plans.files():
             try:
                 c.budget.check()
@@ -808,10 +836,13 @@ class Gate:
                 digests.add(digest)
                 if side == "plan":
                     sides = planjson.changes(doc)
-                    views = [diff_collector.view(x) for x in (sides.before, sides.after)]
+                    after = locate.with_regions(sides.after, c.head_files, planned)
+                    views = [diff_collector.view(x) for x in (sides.before, after)]
                     drifted = sides.drifted
                 else:
-                    views.append(diff_collector.view(planjson.planned(doc)))
+                    code = c.head_files if side == "head" else c.base_files
+                    state = locate.with_regions(planjson.planned(doc), code, planned)
+                    views.append(diff_collector.view(state))
             except BudgetExceeded as exc:
                 return Outcome(project, reason=f"ceiling {exc.ceiling}")
             except (planjson.PlanError, OSError, RecursionError) as exc:
@@ -830,16 +861,17 @@ class Gate:
             )
         # A suggestion needs a plan of the suggested change (invariant 7), which only sandbox mode
         # can make. The comment says so.
-        return self._quantify(c, s, project, found, None)
+        return self._quantify(c, s, project, found, None, planned)
 
-    def _read_head(self, c: _Ctx) -> dict[str, str | None]:
-        """The pull request's files, only read, to say where a resource is written. Without them,
-        as in a shallow checkout of another commit, the check has no annotations."""
+    def _read_code(self, c: _Ctx, side: str, ref: str) -> dict[str, str | None]:
+        """One side's files, only read: to say where a resource is written, and to confirm a region
+        that is a variable. Without them, as in a shallow checkout of another commit, the check has
+        no annotations and such a region is not known."""
         if self.estate_dir is None:
             return {}
         with tempfile.TemporaryDirectory(prefix="eg-head-") as tmp:
             try:
-                tree = gitrefs.export_tree(self.estate_dir, self.head_ref, Path(tmp))
+                tree = gitrefs.export_tree(self.estate_dir, ref, Path(tmp))
                 files = {f: _screen_text(Path(tmp) / f) for f in tree.files}
             except (gitrefs.GitError, OSError) as exc:
                 c.ledger.append(
@@ -847,7 +879,7 @@ class Gate:
                     kind="fallback",
                     agent="diff_collector",
                     tool="git.export_tree",
-                    detail={"side": "head", "reason": str(exc)[:200], "no_annotations": True},
+                    detail={"side": side, "reason": str(exc)[:200], "code_not_read": True},
                 )
                 return {}
         c.ledger.append(
@@ -855,7 +887,7 @@ class Gate:
             kind="tool_call",
             agent="diff_collector",
             tool="git.export_tree",
-            detail={"side": "head", "sha": tree.sha, "files": len(files)},
+            detail={"side": side, "sha": tree.sha, "files": len(files)},
         )
         return files
 
@@ -868,7 +900,9 @@ class Gate:
         project: Project,
         found: diff_collector.Comparison,
         suggest: Callable[..., list[GateSuggestion]] | None,
+        planned: str | None,
     ) -> Outcome:
+        """`planned` is the directory of the plan, if it is known."""
         changes = found.changes
         relevant = [ch for ch in changes if ch.carbon_relevant]
         nowhere = sum(not u.region for u in found.after.values())
@@ -883,8 +917,7 @@ class Gate:
             # could have changed unseen.
             seen = nowhere or any(ch.change != "unchanged" for ch in changes)
             return Outcome(project, changes, nothing=not seen)
-        # A plan made elsewhere does not say which directory it planned.
-        written = locate.Sources(c.head_files, found.config, None if self.plans else project.dir)
+        written = locate.Sources(c.head_files, found.config, planned)
         for ch in relevant:
             parts = found.after[ch.address].parts if ch.address in found.after else ()
             blocks = [b for b in map(written.block, dict.fromkeys(parts)) if b is not None]
