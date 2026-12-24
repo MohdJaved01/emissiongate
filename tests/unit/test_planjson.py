@@ -433,6 +433,124 @@ def test_the_first_version_is_right_for_a_new_group_only(version: str) -> None:
     assert sides["after"][WEB].missing == ("launch template version",)
 
 
+# --- templates a group reaches through locals, variables and outputs ----
+
+T, G = "aws_launch_template.t", "aws_autoscaling_group.web"
+HIDDEN = d.config(G)  # a `dynamic` block, which a plan does not show
+LOCAL = d.config(G, {"launch_template": [{"id": d.refs("local.template_id")}]})
+NEW = d.asg(3, launch_template=[{}], name="web", arn=None)
+
+
+def _called(name: str, configs: list[dict], source: str = "./m", **more: object) -> dict:
+    """One module call; `more` has its arguments, `outputs` and `calls`."""
+    inner = {"resources": configs} | {
+        k: more.pop(k) for k in ("outputs", "module_calls") if k in more
+    }
+    return {name: {"source": source, "expressions": more, "module": inner}}
+
+
+def _through(resources: dict[str, str | None], root: list[dict], calls: dict) -> object:
+    """The unit of the one group; `resources` are new templates by address, with their types."""
+    group = next(a for a in resources if "autoscaling_group" in a)
+    made = [
+        d.change(a, "create", None, NEW if t is None else {"instance_type": t})
+        for a, t in resources.items()
+    ]
+    doc = d.plan(made, configs=root)
+    doc["configuration"]["root_module"]["module_calls"] = calls
+    return one(doc)[0]["after"][group]
+
+
+@pytest.mark.parametrize("group", [HIDDEN, LOCAL])
+def test_a_module_that_hides_its_reference_uses_the_template_it_makes(group: dict) -> None:
+    """How terraform-aws-modules/autoscaling is written."""
+    made = {
+        f"module.a.{G}": None,
+        f"module.a.{T}": "m5.large",
+        f"module.b.{T}": "m5.4xlarge",
+        T: "c5.large",
+    }
+    unit = _through(
+        made, [d.config(T)], _called("a", [group, d.config(T)]) | _called("b", [d.config(T)])
+    )
+    assert unit.instance_type == "m5.large" and not unit.missing
+
+
+def test_two_different_templates_it_could_use_are_missing() -> None:
+    made = {
+        f"module.a.{G}": None,
+        f"module.a.{T}": "m5.large",
+        "module.a.aws_launch_template.u": "m5.xlarge",
+    }
+    unit = _through(made, [], _called("a", [HIDDEN, d.config(T)]))
+    assert unit.instance_type is None and unit.missing == ("instance_type",)
+
+
+def test_a_template_given_to_the_module() -> None:
+    made = {f"module.a.{G}": None, T: "m5.large", "aws_launch_template.other": "m5.xlarge"}
+    given = d.refs(f"{T}.id", T)
+    calls = _called("a", [HIDDEN], launch_template_id=given)
+    assert _through(made, [d.config(T)], calls).instance_type == "m5.large"
+    written = d.config(G, {"launch_template": [{"id": d.refs("var.lt")}]})
+    assert (
+        _through(made, [d.config(T)], _called("a", [written], lt=given)).instance_type == "m5.large"
+    )
+    # an argument that says nothing about a template is no reason to take one
+    unit = _through(made, [d.config(T)], _called("a", [HIDDEN], label=d.refs("local.name")))
+    assert unit.missing == ("instance_type",)
+
+
+def test_a_template_from_another_modules_output() -> None:
+    made = {f"module.a.{G}": None, f"module.lt.{T}": "m5.large", T: "m5.xlarge"}
+    out = {"id": {"expression": d.refs(f"{T}.id", T)}}
+    calls = _called("lt", [d.config(T)], outputs=out) | _called(
+        "a", [HIDDEN], launch_template_id=d.refs("module.lt.id", "module.lt")
+    )
+    assert _through(made, [d.config(T)], calls).instance_type == "m5.large"
+
+
+def test_a_template_that_may_already_exist_is_missing() -> None:
+    """The module looks one up. Which of the two it uses is not in the plan."""
+    data = d.config(T) | {"mode": "data"}
+    made = {f"module.a.{G}": None, "module.a.aws_launch_template.n": "m5.large"}
+    calls = _called("a", [HIDDEN, d.config("aws_launch_template.n"), data])
+    assert _through(made, [], calls).missing == ("instance_type",)
+
+
+def test_references_that_go_in_a_circle_end() -> None:
+    made = {f"module.a.{G}": None, T: "m5.large"}
+    out = {"x": {"expression": d.refs("var.template")}}
+    calls = _called("a", [HIDDEN], outputs=out, template=d.refs("module.a.x", "module.a"))
+    assert _through(made, [d.config(T)], calls).missing == ("instance_type",)
+
+
+def test_one_of_two_groups_exists() -> None:
+    """`a ? group.one.name : group.two.name`: a module makes one of the two."""
+    schedule = d.config(
+        "aws_autoscaling_schedule.s",
+        {"autoscaling_group_name": d.refs("aws_autoscaling_group.two.name", f"{G}.name")},
+    )
+    v = {"recurrence": "0 8 * * MON-FRI", "time_zone": "UTC", "min_size": 3, "max_size": 3}
+    off = {"recurrence": "0 20 * * MON-FRI", "min_size": 0, "max_size": 0, "desired_capacity": 0}
+    s = "aws_autoscaling_schedule.s"
+    changes = [
+        d.change(G, "create", None, {k: x for k, x in d.asg(3).items() if k != "name"}),
+        d.change(T, "no-op", d.template(), d.template()),
+        d.change(f'{s}["on"]', "create", None, v | {"desired_capacity": 3}),
+        d.change(f'{s}["off"]', "create", None, v | off),
+    ]
+    sides, _ = one(d.plan(changes, configs=[d.ASG_CONFIG, d.TEMPLATE_CONFIG, schedule]))
+    unit = sides["after"][G]
+    assert not unit.missing and unit.hours_per_year < 8760
+
+
+def test_a_data_source_does_not_hide_the_resource_beside_it() -> None:
+    """`data.aws_launch_template.t` and `aws_launch_template.t` are two things."""
+    made = {G: None, T: "m5.large"}
+    data = d.config(T) | {"mode": "data"}
+    assert _through(made, [d.ASG_CONFIG, d.TEMPLATE_CONFIG, data], {}).instance_type == "m5.large"
+
+
 def test_a_template_outside_the_plan_is_missing() -> None:
     sides, _ = one(d.plan([d.change(WEB, "create", None, d.asg(6))]))
     assert sides["after"][WEB].missing == ("instance_type",)

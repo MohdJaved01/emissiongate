@@ -153,7 +153,7 @@ def prepare(example: Path) -> tuple[str | None, list[str], dict[str, str]]:
 
 def _short(raw: bytes) -> str:
     text = re.sub(r"\x1b\[[0-9;]*m", "", raw.decode("utf-8", "replace"))
-    return " ".join(text.replace("│", " ").split())[:400]
+    return " ".join(text.replace("│", " ").split())[:200]
 
 
 def plan(example: Path, args: list[str]) -> tuple[dict | None, str]:
@@ -166,7 +166,7 @@ def plan(example: Path, args: list[str]) -> tuple[dict | None, str]:
         if diagnostic.get("severity") == "error":
             errors.append(f"{diagnostic['summary']}: {diagnostic.get('detail', '')}")
     if done.returncode or found is None:
-        return None, "plan: " + " | ".join(" ".join(e.split()) for e in errors)[:400]
+        return None, "plan: " + " | ".join(" ".join(e.split()) for e in errors)[:200]
     return found, ""
 
 
@@ -217,8 +217,8 @@ def main() -> int:
         os.environ.setdefault("TF_PLUGIN_CACHE_DIR", str(Path(tmp) / "plugins"))
         Path(os.environ["TF_PLUGIN_CACHE_DIR"]).mkdir(exist_ok=True)
         for n, repository in enumerate(sources["repositories"]):
-            short = repository["name"].split("/")[1]
-            if (wanted != "*" and short not in wanted) or (args.only or "") not in short:
+            full, short = repository["name"], repository["name"].split("/")[1]
+            if (wanted != "*" and full not in wanted) or (args.only or "") not in short:
                 continue
             into = Path(tmp) / str(n)
             into.mkdir()
