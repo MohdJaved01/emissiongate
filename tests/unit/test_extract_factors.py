@@ -89,6 +89,14 @@ def test_what_is_left_out_has_a_reason() -> None:
     assert set(excluded) == {"inf1.xlarge", "z9.large", "db.q1.large"}
 
 
+def test_another_commits_files_are_refused(tmp_path: Path) -> None:
+    """They would be published under the pinned commit's name."""
+    for name in ef.FILES:
+        (tmp_path / Path(name).name).write_text("export const X = {}", encoding="utf-8")
+    with pytest.raises(ef.ExtractError, match="not the files of commit"):
+        ef.extract(tmp_path)
+
+
 @pytest.mark.parametrize(
     "tables",
     [

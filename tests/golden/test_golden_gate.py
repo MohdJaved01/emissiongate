@@ -1,4 +1,4 @@
-"""Golden values G5–G9, METHODOLOGY §6 (PR gate projections). 3 decimal places."""
+"""Golden values G5–G10, METHODOLOGY §6 (PR gate projections). 3 decimal places."""
 
 import pytest
 
@@ -72,6 +72,30 @@ def test_g8_g9_assumed_loads(
     assert p.basis == "assumed"
     assert (p.kwh_yr_delta, p.kg_co2e_yr_after) == (g(kwh), g(kg))
     assert (p.kg_co2e_yr_after_low, p.kg_co2e_yr_after_high) == (g(low), g(high))
+
+
+def test_g10_type_change_nobody_measured_has_one_load(factors: Factors) -> None:
+    before, after = (pj.UnitState(t, 1, "eu-west-1", 8760.0) for t in ("m5.large", "t3.large"))
+    p = pj.project("aws_instance.a", before, after, None, factors, GATE)
+    assert (p.kg_co2e_yr_before, p.kg_co2e_yr_after) == (g(14.283), g(14.404))
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("t2.2xlarge", "m5.2xlarge"),
+        ("m5.large", "t3.large"),
+        ("t3.medium", "t3.large"),
+        ("t3.nano", "m6i.large"),
+        ("m5.2xlarge", "m5.large"),
+    ],
+)
+def test_the_net_change_is_inside_its_range(factors: Factors, old: str, new: str) -> None:
+    before, after = (pj.UnitState(t, 4, "us-east-1", 8760.0) for t in (old, new))
+    p = pj.project("aws_instance.a", before, after, None, factors, GATE)
+    low = p.kg_co2e_yr_after_low - p.kg_co2e_yr_before_low
+    high = p.kg_co2e_yr_after_high - p.kg_co2e_yr_before_high
+    assert min(low, high) <= p.kg_co2e_yr_after - p.kg_co2e_yr_before <= max(low, high)
 
 
 def test_the_band_covers_a_baseline_outside_it(factors: Factors) -> None:

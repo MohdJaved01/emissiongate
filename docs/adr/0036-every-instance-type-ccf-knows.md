@@ -14,20 +14,24 @@ script that made the file was not in the repository.
 ## Decision
 
 - **`scripts/extract_factors.py` makes the file** from the same Cloud Carbon Footprint commit as before. It
-  reads the TypeScript as text, stops at anything it does not know, and records the checksum of every source.
-  The result has 1,178 EC2 types and 304 RDS classes. Every value of the first file is the same
+  reads the TypeScript as text, stops at anything it does not know, and refuses files whose checksums are not that commit's.
+  The result has 1,172 EC2 types and 304 RDS classes. Every value of the first file is the same
   (`test_factors.py` compares them), so the golden values G1–G7 did not move.
-- **A managed service's node is the EC2 type in its name**, as CCF reads usage reports. This covers RDS,
-  ElastiCache, OpenSearch, SageMaker and MSK.
-- **A processor that CCF does not rate gets CCF's average.** That is CCF's own rule, and `m6i` needs it.
+- **A managed service's node is the EC2 type in its name**: RDS, ElastiCache, OpenSearch, SageMaker and MSK.
+  CCF does the same, except that it uses average watts for SageMaker and MSK Express.
+- **A processor that CCF does not rate gets CCF's average.** That is CCF's own rule, and `m6i` needs it. The
+  comment says so.
 - **An accelerator that CCF does not rate means no figure.** CCF would count only the CPU of an `inf2` or
-  `trn1`. That number would look like the whole machine, so we refuse it.
+  `trn1`. That number would look like the whole machine, so we refuse it. We also
+  refuse Apple types: CCF's watts for them look like a whole machine's, not one vCPU's.
 - **A burstable type nobody has measured is assumed at its baseline** (20% for `t3.medium`), not at 50%,
-  which it cannot keep up. The baselines are CCF's.
+  which it cannot keep up. The baselines are CCF's. A resource that exists has one load on both sides of a
+  change, its present type's: two loads would publish a saving that is only a change of assumption.
 - **What may be proposed is decided in `core/targets.py`, not by what is in the file.** Graviton
   suggestions go to one family per class (`m7g`, `c7g`, `r7g`, `t4g`), only from general-purpose x86 families, and only
   to the same vCPU and memory. Rightsizing stays in the family, goes down to a quarter of the vCPUs at
-  most, because memory use is not measured, and never touches burstable types. The sweep proposes only types that have a price.
+  most, because memory use is not measured. It is offered only in general, compute and memory families
+  without local disks, and never for burstable types or bare metal. The sweep proposes only types that have a price.
 
 ## Consequences
 

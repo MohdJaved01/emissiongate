@@ -42,9 +42,15 @@ def test_graviton_equivalent(factors: Factors, name: str, arm: str | None) -> No
         ("m5.2xlarge", ["m5.large", "m5.xlarge"]),
         ("m5.24xlarge", ["m5.8xlarge", "m5.12xlarge", "m5.16xlarge"]),  # a quarter at least
         ("db.r5.4xlarge", ["db.r5.xlarge", "db.r5.2xlarge"]),
-        ("m5.metal", ["m5.8xlarge", "m5.12xlarge", "m5.16xlarge"]),
-        ("g5.4xlarge", ["g5.xlarge", "g5.2xlarge"]),
-        ("g5.12xlarge", []),  # four GPUs: the smaller sizes have one
+        ("db.r6i.2xlarge", ["db.r6i.large", "db.r6i.xlarge"]),
+        ("m7i-flex.xlarge", ["m7i-flex.large"]),
+        ("m5.metal", []),  # chosen for the machine itself
+        ("i3.4xlarge", []),  # these lose local disks too
+        ("d2.8xlarge", []),
+        ("m5d.4xlarge", []),
+        ("db.r5d.4xlarge", []),
+        ("m3.2xlarge", []),
+        ("g5.4xlarge", []),
         ("m5.large", []),
         ("t3.2xlarge", []),  # credits limit the load, not the size
         ("db.t3.2xlarge", []),

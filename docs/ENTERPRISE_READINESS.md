@@ -27,7 +27,7 @@ a phase only when its **Done when** criteria are shown with a command or test ou
 |---|---|---|
 | Data | billing, metrics and prices must be labelled synthetic (`tools/metrics.py`, `agents/collector.py`, `core/interventions.py`); the telemetry window is hard-coded (`orchestrator/machine.py`) | real billing and utilisation from the customer's own stores, with data origin in provenance (E11) |
 | Packaging | factors, policy and `tofu/versions.tf` are found relative to the repo root (`config.py`, editable install); the wheel ships only prompts and templates | a self-contained wheel, a signed image and a GitHub Action (E2) |
-| Coverage | 18 instance types vendored; the gate reads root-module resources only (`agents/diff_collector.py`) | full factor extraction, modules, monorepos and more resource types (E3, E4) |
+| Coverage | 18 instance types vendored (every type CCF rates since 24 Dec, ADR-0036); the gate reads root-module resources only (`agents/diff_collector.py`) | full factor extraction, modules, monorepos and more resource types (E3, E4) |
 | Untrusted input | the gate plans pull-request code after a regex-based screen | parser-based screening, sandboxing and trusted configuration (E1) |
 | Delivery | live PRs, `sync-feedback`, calibration, `--resume` and the bake-off are designed, not built | built and tested (E11) |
 | Repository hygiene | no `LICENSE`, `NOTICE`, `SECURITY.md`, `CONTRIBUTING.md`, `CODEOWNERS` or Dependabot config; workflow actions pinned by tag | E7, E8 |
@@ -343,7 +343,7 @@ sections.
   - Pin the upstream commit and record checksums.
   - Extract every instance type and region. Today there are 18 instance types, enough for the synthetic
     estate only.
-  *(24 Dec, brought forward because the E3 target needs it: `scripts/extract_factors.py`, 1,178 EC2 types and 304
+  *(24 Dec, brought forward because the E3 target needs it: `scripts/extract_factors.py`, 1,172 EC2 types and 304
   RDS classes, ADR-0036.)*
 - [ ] **Update process.** A scheduled job opens a PR when upstream changes. Each upstream version gets a
   new file, an ADR, a golden re-run and a methodology-auditor review. Every figure keeps its version

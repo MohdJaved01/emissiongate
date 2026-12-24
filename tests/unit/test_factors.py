@@ -112,6 +112,7 @@ def test_a_processor_ccf_does_not_rate_gets_ccf_average(factors: Factors) -> Non
     spec = factors.instance("m6i.xlarge").value
     assert spec.processors == ("Unknown",)
     assert (spec.min_watts_per_vcpu, spec.max_watts_per_vcpu) == (0.74, 3.5)
+    assert not spec.rated and factors.instance("m5.large").value.rated
     with pytest.raises(FactorNotFound):  # but not one that CCF does not know at all
         factors.processor_watts(["Pentium"])
 
@@ -143,8 +144,17 @@ def test_an_accelerator_without_figures_is_refused_with_the_reason(
         factors.instance(name)
 
 
+@pytest.mark.parametrize(
+    ("name", "why"),
+    [("db.x2g.large", "no EC2 type x2g.large in CCF"), ("mac2.metal", "are a whole machine's")],
+)
+def test_what_is_left_out_says_why(factors: Factors, name: str, why: str) -> None:
+    with pytest.raises(FactorNotFound, match=why):
+        factors.instance(name)
+
+
 def test_arm_types(factors: Factors) -> None:
-    arm = ("a1.large", "t4g.micro", "g5g.xlarge", "mac2.metal")
+    arm = ("a1.large", "t4g.micro", "g5g.xlarge", "t4g.large")
     assert {factors.instance(t).value.arch for t in arm} == {"arm64"}
     assert factors.instance("mac1.metal").value.arch == "x86_64"
 

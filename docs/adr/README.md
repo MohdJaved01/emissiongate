@@ -38,4 +38,5 @@ Short, immutable records. To change a decision, add a new ADR that supersedes th
 | [0032](0032-one-scm-interface-and-annotations.md) | One SCM interface, GitHub Enterprise, and annotations on changed lines | accepted |
 | [0033](0033-consumer-configuration.md) | A strict configuration file that says only what differs | accepted |
 | [0034](0034-local-use.md) | The gate before a push: same check, trusted inputs, informs by default | accepted |
+| [0035](0035-release-pipeline.md) | Releases: one tested image, signed by the workflow that built it | accepted |
 | [0036](0036-every-instance-type-ccf-knows.md) | Every instance type CCF knows, and a separate rule for what may be proposed | accepted |

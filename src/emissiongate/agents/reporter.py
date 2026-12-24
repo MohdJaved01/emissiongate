@@ -92,15 +92,26 @@ def assumptions_differ(result: GateResult, gate_cfg: dict) -> bool:
     return assumed and tuple(map(float, now)) != tuple(map(float, _assumed(result, gate_cfg)))
 
 
-def _assumed_cpu(change: ResourceChange, factors: Factors) -> list[float]:
-    """The CPU loads assumed for the types of one change: a burstable type has its own."""
-    names = [side.get("instance_type") for side in (change.before, change.after) if side]
-    known = [n for n in names if n and factors.has_instance(n)]
-    loads = [factors.assumed_cpu(n).value for n in known]
-    return list(dict.fromkeys(loads)) or [factors.constant("default_cpu_utilization").value]
+def _types(change: ResourceChange, factors: Factors) -> list[str]:
+    """The instance types of one change that have figures, the present one first."""
+    names = [side.get("instance_type") for side in (change.before, change.after)]
+    return [n for n in names if n and factors.has_instance(n)]
 
 
 def basis(
+    p: Projection,
+    change: ResourceChange,
+    assumed: tuple[float, float, float],
+    factors: Factors,
+    lookback_days: int,
+) -> str:
+    text = _load(p, change, assumed, factors, lookback_days)
+    if all(factors.instance(t).value.rated for t in _types(change, factors)):
+        return text
+    return f"{text}; processor not rated by CCF, its average is used"
+
+
+def _load(
     p: Projection,
     change: ResourceChange,
     assumed: tuple[float, float, float],
@@ -111,15 +122,13 @@ def basis(
         return "configuration (storage size and class; no utilisation needed)"
     if p.basis == "assumed":
         lo, hi, gpu = assumed
-        loads = _assumed_cpu(change, factors)
-        default = factors.constant("default_cpu_utilization").value
-        cpu = " → ".join(
-            f"{x:.0%} ({'CCF default' if x == default else 'burstable baseline, CCF'})"
-            for x in loads
-        )
+        default = cpu = factors.constant("default_cpu_utilization").value
+        for present in _types(change, factors)[:1]:
+            cpu = factors.assumed_cpu(present).value
+        source = "CCF default" if cpu == default else "burstable baseline, CCF"
         return (
-            f"**assumed** (no telemetry): CPU {cpu}, GPU {gpu:.0%}; "
-            f"range {min(lo, *loads):.0%}–{max(hi, *loads):.0%}"
+            f"**assumed** (no telemetry): CPU {cpu:.0%} ({source}), GPU {gpu:.0%}; "
+            f"range {min(lo, cpu):.0%}–{max(hi, cpu):.0%}"
         )
     if p.basis == "observed_projected":
         return "observed, projected (total work held constant)"

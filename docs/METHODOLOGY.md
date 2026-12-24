@@ -27,15 +27,18 @@ network_kwh  = gb_transferred × 0.001 × pue
 
 When an instance maps to several processors (e.g. Cascade Lake + Skylake), average their min and max
 watts, as CCF does. For a processor that CCF names but does not rate (`m6i`, `i3`, `a1` among others), CCF
-uses its average over all processors, 0.74 and 3.5 W per vCPU; so does this engine.
+uses its average over all processors, 0.74 and 3.5 W per vCPU; so does this engine, and the comment says it.
 
-A node of a managed service is counted as the EC2 type in its name, again as in CCF: `db.r5.large`,
-`cache.r5.large`, `ml.r5.large`, `r5.large.search` and `kafka.m5.large` have the vCPU, memory and processor
-of `r5.large` or `m5.large`.
+A node of a managed service is counted as the EC2 type in its name: `db.r5.large`, `cache.r5.large`,
+`ml.r5.large`, `r5.large.search`, `kafka.m5.large` and `express.m7g.large` have the vCPU, memory and
+processor of `r5.large`, `m5.large` or `m7g.large`. CCF reads RDS, ElastiCache and Kafka usage the same way. For
+SageMaker and MSK Express it takes the same vCPU but does not recognise the processor or GPU, and uses its
+average; the type's own watts are used here.
 
 Some types that CCF lists have an accelerator that CCF does not rate (`inf`, `trn`, `dl`, `f`, `vt` and the
 fractional `g6f`). Their CPU alone would look like the whole machine, so they have no figure:
-"not quantified".
+"not quantified". So do the Apple types (`mac2` and later): CCF's 6.8 to 39 W for them looks like a whole
+machine's power, and per vCPU it would be counted 8 times or more.
 
 Annualisation: `kwh_yr = kwh_window × 8760 / window_hours` for steady patterns. For patterns with a
 schedule, use the observed hourly activity mask over the look-back window (35 days).
@@ -91,6 +94,7 @@ The gate compares two configurations, so for some resources there is no utilisat
 | instance type change | `u_new = min(1, u_old × vcpu_old / vcpu_new)` | `observed, projected` |
 | new resource, no telemetry | CPU `default_cpu_utilization` = 0.50 (CCF's `AVG_CPU_UTILIZATION_2020`); GPU 0.50 (no published default); band 0.10–0.90 | `assumed` |
 | the same, burstable type (`t2`, `t3`, `t3a`, `t4g`) | CPU at the type's baseline from CCF (for example `t3.medium` 0.20), the load its credits can sustain; the band is made wider when the baseline is outside it | `assumed` |
+| existing resource, no telemetry | the load of its present type, as above, for both sides, whatever changes: a load for each type would show a change of assumption as a change of the machine | `assumed` |
 | removed resource | current observed energy, as a negative delta | `observed` |
 
 Hours come from `aws_autoscaling_schedule` recurrences (24×7 when none), one weekly on time and one weekly
@@ -183,6 +187,9 @@ base `kwh 1290.470`, `kg 393.593`; head `kwh 1484.549`, `kg 452.788`; delta **+5
 
 **G9 — gate, unrated processor (assumed).** 1 × `m6i.xlarge` (4 vCPU at CCF's average 0.74–3.5 W), eu-west-1,
 24×7: 0.10 → `kg 12.324`; 0.50 → `it 8.480`, `wall 9.6248`, `kwh 84.313`, `kg 25.716`; 0.90 → `kg 39.107`.
+
+**G10 — gate, type change without telemetry (assumed).** 1 × `m5.large` → `t3.large`, eu-west-1, 24×7, both at
+the present type's 0.50: `kg 14.283` → `kg 14.404`; delta **+0.121**.
 
 ### Scale check
 

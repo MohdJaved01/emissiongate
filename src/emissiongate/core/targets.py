@@ -15,6 +15,9 @@ from emissiongate.core.factors import Factors, InstanceSpec
 GRAVITON_FAMILY = {"m": "m7g", "c": "c7g", "r": "r7g", "t": "t4g"}
 # General families only: no local disks (d), no extra network (n), no special memory (b, z).
 _X86_GENERAL = re.compile(r"(?P<cls>[mcrt])\d[ai]?(?:-flex)?")
+# Families where a smaller size is the same machine with less CPU, memory and bandwidth. The others
+# also lose local disks (i, d, h, g, every d in a name), or were chosen for one special property.
+_SAME_BUT_SMALLER = re.compile(r"(?:db\.)?[mcr](?:[4-9]|\d\d)[abgin]*(?:-flex)?")
 # CPU load is measured, memory use is not, and memory shrinks with the size.
 MAX_VCPU_RATIO = 4
 
@@ -32,9 +35,9 @@ def graviton_equivalent(factors: Factors, spec: InstanceSpec) -> str | None:
 
 
 def smaller_sizes(factors: Factors, spec: InstanceSpec) -> list[InstanceSpec]:
-    """Smaller sizes of the same family, smallest first. None for burstable types: their load is
-    limited by CPU credits, so the ratio of vCPUs says nothing."""
-    if spec.burstable:
+    """Smaller sizes of the same family, smallest first. None for bare metal, which no virtual size
+    replaces, and none for burstable types, whose load is limited by CPU credits."""
+    if not _SAME_BUT_SMALLER.fullmatch(spec.family) or "metal" in spec.size:
         return []
     found = []
     for name in factors.instance_types():

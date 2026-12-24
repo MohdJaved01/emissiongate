@@ -27,7 +27,15 @@ NERC = "packages/core/src/FootprintEstimationConstants.ts"
 TYPES = "packages/aws/src/lib/AWSInstanceTypes.ts"
 PROCESSORS = "packages/core/src/compute/ComputeProcessorTypes.ts"
 REGIONS = "packages/aws/src/lib/AWSRegions.ts"
-FILES = (CONSTANTS, NERC, TYPES, PROCESSORS, REGIONS)
+# The files at COMMIT. Another commit's files must not be published under this one's name.
+SHA256 = {
+    CONSTANTS: "1a734462130929d412d2e6f29478029a2730fc2104dfce2b0c2ad13d399c4dc8",
+    NERC: "9e06ffda61f6a0dbecfa2addf95c876c8fcb8c4db3227e39fd870401edbb0570",
+    TYPES: "b656b4bd6bf6a22192509ccbed3f088b3a5f2c9ce476c626088957464a9340b7",
+    PROCESSORS: "72f89f32544745a2974e34ddb90e773b2fa6a1e5af5369a4853b84a3cafaabcf",
+    REGIONS: "a11de66daa6ae16b8aab9ec1c969eb4ab1e1b0dd8087d0b5f12070ff4d7c4fbb",
+}
+FILES = tuple(SHA256)
 
 # EC2 families with an accelerator. CCF rates GPUs only: a type of these families without a GPU
 # entry has an accelerator nobody rated, and its CPU alone would look like the whole machine.
@@ -213,6 +221,8 @@ def _instance_types(text: str, names: dict[str, object]) -> tuple[dict, list[str
             excluded[name] = "no processor in CCF"
         elif ACCELERATED.match(name) and name not in gpu:
             excluded[name] = "its accelerator has no power figure in CCF"
+        elif "Apple" in cpu[name]:
+            excluded[name] = "CCF's watts for it are a whole machine's, not one vCPU's"
         else:
             types[name] = {
                 "vcpu": _whole(vcpu, f"vCPU of {name}"),
@@ -236,6 +246,9 @@ def _instance_types(text: str, names: dict[str, object]) -> tuple[dict, list[str
 
 def extract(source: Path) -> dict:
     raw = {name: (source / Path(name).name).read_bytes() for name in FILES}
+    found = {name: hashlib.sha256(data).hexdigest() for name, data in raw.items()}
+    if wrong := sorted(name for name in FILES if found[name] != SHA256[name]):
+        raise ExtractError(f"not the files of commit {COMMIT[:7]}: {', '.join(wrong)}")
     text = {name: data.decode("utf-8") for name, data in raw.items()}
     names = _enum(text[PROCESSORS], "COMPUTE_PROCESSOR_TYPES")
     for name, items in re.findall(r"export const (\w+) = \[(.*?)\]", text[PROCESSORS], re.S):
@@ -281,7 +294,7 @@ def extract(source: Path) -> dict:
             "repository": REPOSITORY,
             "commit": COMMIT,
             "files": list(FILES),
-            "sha256": {name: hashlib.sha256(raw[name]).hexdigest() for name in FILES},
+            "sha256": found,
             "extracted_by": "scripts/extract_factors.py, not hand-typed; see factors/README.md",
             "synthetic": False,
         },

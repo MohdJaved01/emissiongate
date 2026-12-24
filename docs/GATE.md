@@ -99,7 +99,8 @@ instances policy, is "not quantified" too. A change that moves no figure, to a t
 - **Instance type change** → `u_new = min(1, u_old × vcpu_old / vcpu_new)` (same rule as `rightsize`).
 - **New resource, no telemetry** → CPU at CCF's default 50% (`default_cpu_utilization`), or at the baseline of a
   burstable type (`t3.medium` 20%); GPU at 50% (no published default — stated as an assumption); shown as a
-  range from 10% to 90%.
+  range from 10% to 90%, or from the baseline when that is lower. A changed resource has the load of its
+  present type on both sides.
 - **Schedules** → hours on from `aws_autoscaling_schedule` recurrences; none means 24×7.
 - **Region** → annual tier (the same basis as sweep totals).
 - **Removed resource** → its current energy becomes a negative delta.

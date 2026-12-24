@@ -6,6 +6,7 @@
 - new resource without telemetry: CPU at CCF's default (0.50), or a burstable type's baseline; GPU
   at the policy's assumed value. Published as a central value plus the policy band (default
   0.10–0.90, wider where the baseline is outside it): label `assumed`
+- existing resource without telemetry: the same, with the load of its present type on both sides
 - removed resource: its current energy becomes a negative delta
 Hours come from autoscaling-schedule recurrences (24×7 when none). Totals use the annual tier.
 """
@@ -146,12 +147,12 @@ def assumed_loads(factors: Factors, instance_type: str, gate: dict) -> tuple[flo
 
 
 def _assumed(
-    factors: Factors, state: UnitState | None, gate: dict
+    factors: Factors, state: UnitState | None, loads: tuple[float, float, float], gate: dict
 ) -> tuple[Energy | None, Energy | None, Energy | None]:
     """(central, lowest, highest) energy of a resource nobody has measured."""
     if state is None:
         return None, None, None
-    low, cpu, high = assumed_loads(factors, state.instance_type, gate)
+    low, cpu, high = loads
     return (
         energy_kg(factors, state, cpu, float(gate["assumed_gpu_utilisation"])),
         energy_kg(factors, state, low, low),
@@ -172,8 +173,12 @@ def project(
         if before is None and after is None:
             raise ValueError("nothing to project")
         if observed is None:
-            b, b_lo, b_hi = _assumed(factors, before, gate)
-            a, lo, hi = _assumed(factors, after, gate)
+            # One load for both sides. A load for each type would show the change of assumption as
+            # if it were a change of the machine.
+            present = before or after
+            loads = assumed_loads(factors, present.instance_type, gate)  # type: ignore[union-attr]
+            b, b_lo, b_hi = _assumed(factors, before, loads, gate)
+            a, lo, hi = _assumed(factors, after, loads, gate)
             prov = (a or b).provenance  # type: ignore[union-attr]
             return Projection(
                 address=address,

@@ -120,7 +120,7 @@ emissiongate gate --estate-dir . --base <main commit> --head <PR commit> \
 11. **Work out energy and carbon before and after** with the same engine as the sweep: Cloud Carbon
     Footprint watts per vCPU and GPU, memory, data-centre overhead (PUE), then the region's grid
     intensity. Existing resources use their observed utilisation. New resources have no history, so
-    they are **assumed** to run at 50% (CCF's default; a burstable `t` type at its baseline), shown as a 10–90% range.
+    they are **assumed** to run at 50% (CCF's default; a burstable `t` type at its baseline, which can also lower the range), shown as a 10–90% range.
     *PR #1: 0 → +683.5 kgCO2e/yr (range 263.1–1,103.9, assumed), +1,872 kWh/yr.*
 12. **Suggest lower-carbon alternatives and prove them.** The sweep's fix templates (schedule, rightsize,
     Graviton) are applied to the PR's own code. A suggestion is kept only if `tofu plan` passes on it; one

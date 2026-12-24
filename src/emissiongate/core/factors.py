@@ -1,7 +1,9 @@
 """Vendored Cloud Carbon Footprint coefficients, each returned with its provenance.
 
 Every coefficient used anywhere in EmissionGate comes through this module (AGENTS.md invariant 5).
-Unknown instance types, processors or regions raise `FactorNotFound`; nothing is defaulted.
+Unknown instance types, processors or regions raise `FactorNotFound`; nothing is defaulted. A
+processor that the file lists as unrated gets CCF's published average, `InstanceSpec.rated` says so,
+and so does the comment (METHODOLOGY §1).
 """
 
 from __future__ import annotations
@@ -17,9 +19,8 @@ from typing import Literal
 from emissiongate.contracts import Provenance
 
 FACTORS_FILE = "ccf_aws_f584c54_all.json"
-ARM_PREFIXES = ("AWS Graviton", "Apple", "Nvidia Grace")
-# How a managed service names the EC2 type its node runs on. CCF's usage reports read them the same
-# way (`CostAndUsageReportsRow.ts`): the processor, vCPU and memory are the EC2 type's.
+ARM_PREFIXES = ("AWS Graviton", "Nvidia Grace")
+# How a managed service names the EC2 type its node runs on (METHODOLOGY §1).
 _SERVICE_NAME = re.compile(
     r"(?:(?:db|cache|ml|kafka|express)\.)?(?P<ec2>[^.]+\.[^.]+?)(?:\.(?:search|elasticsearch))?"
 )
@@ -48,6 +49,7 @@ class InstanceSpec:
     gpu_min_watts: float
     gpu_max_watts: float
     arch: Literal["x86_64", "arm64"]
+    rated: bool = True  # False: a processor CCF does not rate, so the watts are CCF's average
     baseline_cpu: float | None = None  # share of a burstable type's vCPUs it can use for good
 
     @property
@@ -159,7 +161,8 @@ class Factors:
         try:
             raw = self._data["instance_types"][ec2]
         except KeyError as exc:
-            why = self._data["excluded_instance_types"].get(ec2)
+            excluded = self._data["excluded_instance_types"]
+            why = excluded.get(instance_type) or excluded.get(ec2)
             raise FactorNotFound(
                 f"instance type {instance_type!r}: {why}"
                 if why
@@ -191,6 +194,7 @@ class Factors:
             gpu_min_watts=gpu_lo,
             gpu_max_watts=gpu_hi,
             arch=arch,
+            rated=not set(processors) & set(self._data["unrated_processors"]),
             baseline_cpu=self._data["burstable_baseline"].get(ec2),
         )
         return Sourced(spec, self.provenance())
