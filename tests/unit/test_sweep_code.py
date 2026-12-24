@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +11,7 @@ import plandocs as d
 import pytest
 
 from emissiongate.agents.collector import scan_terraform
+from emissiongate.agents.diff_collector import UNCLEAR, PlanView, Unit
 from emissiongate.agents.validator import _edits_only_it, _guarded, _has_effect, validate
 from emissiongate.config import load_settings
 from emissiongate.contracts import PatchDecision, Resource
@@ -388,3 +390,19 @@ def test_no_plan_is_made_after_the_ceiling(tmp_path: Path, left: int) -> None:
     with pytest.raises(BudgetExceeded):
         validate(ctx, Space(), facts, candidate, decision, (), None, 3)  # type: ignore[arg-type]
     assert done == ["baseline"] * left
+
+
+def many(different: bool) -> tuple[PlanView, Unit]:
+    """A group and its launch template, each with 300 instances: 27 million sets of tags."""
+    t = "aws_launch_template.web"
+    sets = [({"Name": str(n)} if different else {}, frozenset()) for n in range(300)]
+    one = Unit("g", "aws_autoscaling_group", "web", "eu-west-1", "g", templates=(t,))
+    units = tuple(replace(one, tags=tags) for tags, _ in sets)
+    return PlanView({}, {}, template_tags={t: sets}), replace(one, instances=units)
+
+
+def test_a_large_count_does_not_stall_the_guardrails() -> None:
+    view, unit = many(different=False)
+    assert view.tags_of(unit) == [({}, frozenset())] * 2  # alone, and with the template's
+    view, unit = many(different=True)
+    assert view.tags_of(unit) == [UNCLEAR]  # refused, as whatever is not known

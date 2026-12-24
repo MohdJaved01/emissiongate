@@ -1109,8 +1109,7 @@ class Gate:
                 tf_address=unit.address,
             )
             # The same guardrails as a sweep's pull request (invariant 6).
-            tags = [(u.tags, u.unclear_tags) for u in unit.instances or (unit,)]
-            tags += [(a | b, x | y) for a, x in tags for b, y in view.tags_of_templates(unit)]
+            tags = view.tags_of(unit)
             allowed, blocked, suppressed = self._guardrails(c, resource, tags)
             template_name = _own_template(unit, head, files_here)
             template_address = f"{locate.TEMPLATE}.{template_name}"

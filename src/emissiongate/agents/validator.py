@@ -106,11 +106,7 @@ def _guarded(
         address = f"{locate.TEMPLATE}.{tf_name(resource)}"
         names.append(resource.model_copy(update={"tf_address": address}))
     forbid: list[str] = []
-    written = [(u.tags, u.unclear_tags) for u in units]
-    written += [
-        (u.tags | b, u.unclear_tags | y) for u in units for b, y in view.tags_of_templates(u)
-    ]
-    for known, unclear in written:
+    for known, unclear in [t for u in units for t in view.tags_of(u)]:
         tags = resource.tags | known
         for r in names:
             found = ctx.policy.evaluate(r.model_copy(update={"tags": tags}), ctx.today, unclear)

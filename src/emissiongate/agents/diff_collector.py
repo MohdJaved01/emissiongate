@@ -17,6 +17,11 @@ from emissiongate.core import fleet, locate, planjson, runs
 STORAGE_TYPES = ("aws_ebs_volume",)
 
 
+TagSet = tuple[dict[str, str], frozenset[str]]  # tags, and the keys of those that are not clear
+UNCLEAR: TagSet = ({}, frozenset("*"))
+MAX_TAG_SETS = 10_000  # a pull request chooses how many there are; more are not clear
+
+
 @dataclass(frozen=True)
 class Unit:
     address: str
@@ -87,17 +92,20 @@ class PlanView:
     used: set[str] = field(default_factory=set)  # addresses of templates and schedules in a unit
     elsewhere: set[str] = field(default_factory=set)  # addresses that run on instances of others
     # by launch template: its tags, and those it gives to what it starts, each with the unclear ones
-    template_tags: dict[str, list[tuple[dict[str, str], frozenset[str]]]] = field(
-        default_factory=dict
-    )
+    template_tags: dict[str, list[TagSet]] = field(default_factory=dict)
 
-    def tags_of_templates(self, unit: Unit) -> list[tuple[dict[str, str], frozenset[str]]]:
-        """Of every launch template a group is started from: they protect what it runs too."""
-        out: list[tuple[dict[str, str], frozenset[str]]] = []
-        for u in unit.instances or (unit,):
-            for x in ("",) if u.templates is None else u.templates:
-                out += self.template_tags.get(x) or [({}, frozenset("*"))]
-        return out
+    def tags_of(self, unit: Unit) -> list[TagSet]:
+        """Every set of tags a guardrail must allow: of each instance the unit stands for, alone and
+        with those of each launch template it starts from, which protect what it runs too."""
+        units = unit.instances or (unit,)
+        own = _distinct([(u.tags, u.unclear_tags) for u in units])
+        names = {x for u in units for x in (("",) if u.templates is None else u.templates)}
+        given = _distinct(
+            [t for x in sorted(names) for t in self.template_tags.get(x) or [UNCLEAR]]
+        )
+        if len(own) * len(given) > MAX_TAG_SETS:
+            return [UNCLEAR]
+        return own + [(a | b, x | y) for a, x in own for b, y in given]
 
 
 @dataclass
@@ -106,6 +114,11 @@ class Comparison:
     after: dict[str, Unit]
     changes: list[ResourceChange]
     config: planjson.Config | None = field(default=None, repr=False)  # the pull request's
+
+
+def _distinct(found: list[TagSet]) -> list[TagSet]:
+    """Without repetition: the instances of a large `count` usually have the same tags."""
+    return list({(frozenset(t.items()), unclear): (t, unclear) for t, unclear in found}.values())
 
 
 def _tags(values: dict) -> dict[str, str]:
@@ -143,9 +156,7 @@ def _unclear_tags(values: dict, raw: dict, unknown: dict, defaults: bool) -> fro
     return frozenset("*" if k is None else str(k) for k, v in pairs if k is None or v is None)
 
 
-def _template_tags(
-    i: planjson.Instance, defaults: bool
-) -> list[tuple[dict[str, str], frozenset[str]]]:
+def _template_tags(i: planjson.Instance, defaults: bool) -> list[TagSet]:
     """The tags of a launch template, and those it gives to what it starts."""
     key = "tag_specifications"
     out = [(_tags(i.values), _unclear_tags(i.values, i.raw, i.unknown, defaults))]
@@ -153,7 +164,7 @@ def _template_tags(
     if given is None and raw is None and key in i.values:
         return out
     if not isinstance(given, list) or not all(isinstance(x, dict) for x in [*given, *(raw or [])]):
-        return [*out, ({}, frozenset("*"))]
+        return [*out, UNCLEAR]
     if not isinstance(later, list) or len(later) != len(given):
         later = [{}] * len(given)
     return out + [
@@ -167,7 +178,7 @@ def view(side: planjson.Side) -> PlanView:
     other: dict[str, dict[str, dict]] = {}
     used: set[str] = set()
     elsewhere: set[str] = set()
-    template_tags: dict[str, list[tuple[dict[str, str], frozenset[str]]]] = {}
+    template_tags: dict[str, list[TagSet]] = {}
     defaults = side.config is None or side.config.default_tags
     for i in side.instances:
         v = i.values
