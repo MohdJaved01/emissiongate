@@ -8,6 +8,7 @@ planned (THREAT_MODEL B1). Symlinks and submodules are never written; they are r
 from __future__ import annotations
 
 import os
+import posixpath
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -19,11 +20,24 @@ class GitError(RuntimeError):
     pass
 
 
+class Refused(str):
+    """An entry that is not exported, as text for people: `path: reason`."""
+
+    path: str | None = None  # None if the name is not text
+    target: str | None = None  # what a symlink points to, from the top, if it stays inside
+
+    @classmethod
+    def entry(cls, path: str, reason: str, target: str | None = None) -> Refused:
+        out = cls(f"{path}: {reason}")
+        out.path, out.target = path, target
+        return out
+
+
 @dataclass
 class ExportedTree:
     sha: str
     files: list[str] = field(default_factory=list)  # posix paths relative to the export root
-    refused: list[str] = field(default_factory=list)  # entries not exported, with the reason
+    refused: list[Refused] = field(default_factory=list)  # entries not exported, with the reason
 
 
 # A pull request can commit a directory laid out as a bare repository, with a config of its own. If
@@ -132,6 +146,13 @@ def _safe_rel(name: str) -> PurePosixPath | None:
     return p
 
 
+def _link(name: str, content: bytes) -> str | None:
+    """Where the symlink `name` points, from the top of the repository. Only ever compared."""
+    text = content[:4096].decode("utf-8", errors="replace")
+    path = posixpath.normpath(posixpath.join(posixpath.dirname(name), text))
+    return None if text.startswith("/") or path.split("/")[0] in ("..", ".") else path
+
+
 def export_tree(repo: Path, ref: str, dest: Path) -> ExportedTree:
     """Write the blobs of the tree at `ref` into `dest`; return the SHA, files and refusals."""
     sha = rev_parse(repo, ref)
@@ -145,19 +166,20 @@ def export_tree(repo: Path, ref: str, dest: Path) -> ExportedTree:
         try:
             name = name_b.decode("utf-8")
         except UnicodeDecodeError:
-            out.refused.append(f"{name_b!r}: path is not UTF-8")
+            out.refused.append(Refused(f"{name_b!r}: path is not UTF-8"))
             continue
         rel = _safe_rel(name)
         if rel is None:
-            out.refused.append(f"{name}: unsafe path")
+            out.refused.append(Refused.entry(name, "unsafe path"))
         elif mode == "120000":
-            out.refused.append(f"{name}: symlink (never followed)")
+            target = _link(name, _git(repo, "cat-file", "blob", obj))
+            out.refused.append(Refused.entry(name, "symlink (never followed)", target))
         elif kind == "commit":
-            out.refused.append(f"{name}: submodule (not exported)")
+            out.refused.append(Refused.entry(name, "submodule (not exported)"))
         elif kind == "blob" and mode in BLOB_MODES:
             blobs.append((rel, obj))
         else:
-            out.refused.append(f"{name}: unsupported tree entry mode {mode}")
+            out.refused.append(Refused.entry(name, f"unsupported tree entry mode {mode}"))
     dest.mkdir(parents=True, exist_ok=True)
     if blobs:
         batch = _git(

@@ -91,8 +91,8 @@ projects:
 | `workspace` | the workspace to plan with, for code that uses `terraform.workspace` |
 | `var_files` | variable files (`.tfvars`, `.tfvars.json`), in order, as paths from `dir` |
 
-Only listed projects are evaluated, so a new directory must be added. The comment names changed code that is in none of them.
-A pull request that adds a project to the list is checked with the list as it was before.
+The comment names changed code that is in none of the listed projects. A pull request is checked with the list as it was
+before, plus any new directory it adds that is a project by the rule above.
 The comment has a section per changed project, and the thresholds apply to the total. Details: [GATE.md](GATE.md), section 3c.
 
 ## An organisation's defaults

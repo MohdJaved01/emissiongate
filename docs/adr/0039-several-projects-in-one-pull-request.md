@@ -28,12 +28,18 @@ directory per environment, or one directory with a workspace and a variable file
   files. It no longer refuses a project for code in a directory that its plan never opens. A module directory must exist
   exactly as written, because Windows and macOS would open `net` for `./Net`.
 - **Changed code that belongs to no project is never left out in silence.** Without a list the result is "not evaluated" and the
-  comment says how to list projects. With a list it is a note, because the list was a decision.
+  comment says how to list projects. With a list it is a note, because the list was a decision. That covers configuration,
+  variable files, Terragrunt files, files that such code reads, and links or submodules that can bring code.
+- **A project that the pull request adds is evaluated although the list does not have it yet.** The list comes from the
+  base commit, so otherwise a new directory would pass unseen.
+- **A project whose files become symlinks or a submodule cannot be evaluated.** It is not a project removed.
 - **With plans made elsewhere, a directory holds one JSON file for each project.** The file name is the project's name. If the
-  configuration lists projects, one that is changed and has no plan is "not evaluated".
+  configuration lists projects, one that is changed and has no plan is "not evaluated", and one plan file is not enough
+  when several have changed. Anything in the directory that is not a plan is refused.
 - **A provider's region may be a variable.** The plan gives the variables' values but only names what the region refers to, and
   `replace(var.region, …)` refers to the same variable as `var.region`. So the code decides: the region is taken only if
-  every block of that provider says exactly `var.NAME` or `"${var.NAME}"`.
+  every block of that provider says exactly `var.NAME` or `"${var.NAME}"`. If it is not known which directory was planned,
+  and one directory cannot be read, no region is taken from the code.
 
 ## Alternatives
 

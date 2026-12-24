@@ -82,3 +82,20 @@ def test_a_side_without_its_code_says_nothing() -> None:
     for files, region in ((code, "eu-west-1"), ({}, None), ({"other.tf": aws("var.region")}, None)):
         there = locate.with_regions(side, files, None)
         assert planjson.region(there.instances[0], there) == region
+
+
+def test_a_sibling_directory_does_not_stand_in_for_one_that_cannot_be_read() -> None:
+    v = {"instance_type": "m5.large"}
+    doc = d.plan(
+        [d.change("aws_instance.a", "create", None, v)],
+        configs=[d.config("aws_instance.a")],
+        region=d.refs("var.region"),
+        variables=VALUES,
+    )
+    side = planjson.changes(doc).after
+    dev = {"dev/main.tf": aws("var.region") + 'resource "aws_instance" "a" {}\n'}
+    for prod in ({"prod/main.tf": "{{"}, {"prod/main.tf": None}, {"prod/main.tf.json": "{}"}):
+        there = locate.with_regions(side, dev | prod, None)
+        assert planjson.region(there.instances[0], there) is None, prod
+        known = locate.with_regions(side, dev | prod, "dev")
+        assert planjson.region(known.instances[0], known) == "eu-west-1"

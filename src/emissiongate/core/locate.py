@@ -60,6 +60,10 @@ class Sources:
         self.config = config
         self.declared = _declared(files)
         self.root = root
+        # Every directory with configuration could be read, so none fits without being seen.
+        self.whole = all(
+            posixpath.dirname(f) in self.declared for f in files if f.endswith((*NATIVE, *JSON))
+        )
         if root is None and config is not None:
             wanted = config.declares(())
             fits = [d for d, names in self.declared.items() if wanted and wanted <= set(names)]
@@ -141,8 +145,9 @@ def with_regions(side: Side, files: Mapping[str, str | None], root: str | None) 
     planned directory; None finds it, as `Sources` does."""
     if side.config is None or not files:
         return side
-    where = Sources(files, side.config, root).root
-    if where is None:
+    sources = Sources(files, side.config, root)
+    where = sources.root
+    if where is None or (root is None and not sources.whole):  # a figure depends on it
         return side
     known = regions(files, side.config, where)
     return replace(side, config=replace(side.config, regions=known))
