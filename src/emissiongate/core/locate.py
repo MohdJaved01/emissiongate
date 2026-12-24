@@ -79,6 +79,12 @@ class Sources:
         return found[0] if len(found) == 1 else None
 
 
+def declares(files: Mapping[str, str | None], config: Config | None, root: str) -> bool:
+    """Whether the code in `root` has everything that the plan's root module has."""
+    there = _declared(files).get(root)
+    return config is not None and there is not None and config.declares(()) <= set(there)
+
+
 def _variable(tokens: tuple[hclparse.Token, ...]) -> str | None:
     """`x` for an expression that is `var.x` or `"${var.x}"` and nothing else."""
     toks = [t for t in tokens if t.kind != "newline"]

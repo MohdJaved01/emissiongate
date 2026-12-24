@@ -147,7 +147,7 @@ def select(
     every = {*sides[0], *sides[1]}
     if configured:
         old = {p.dir for p in configured} | {*discover(sides[0])}
-        new = [d for d in discover(sides[1]) if d not in old and d not in sides[0]]
+        new = [d for d in discover(sides[1]) if d not in old]
         known = (*configured, *(Project(d, label(Project(d))) for d in new))
     else:
         known = tuple(Project(d) for d in sorted({x for s in sides for x in discover(s)}))
@@ -171,7 +171,11 @@ def select(
         mine = {p for p in paths if owners[p] in reach and not (_loose(p) and p in named)}
         # OpenTofu loads these only from the directory it plans.
         mine -= {p for p in mine if is_var_file(p) and posixpath.dirname(p) != project.dir}
-        ours = {e: to for e, to in links.items() if touches(e, reach) or e in project.var_files}
+        ours = {
+            e: to
+            for e, to in links.items()
+            if touches(e, reach) or _owner(e, every) in reach or e in project.var_files
+        }
         mine |= {p for p in paths if p in ours}
         mine |= {p for p in paths for to in ours.values() if to and f"{p}/".startswith(f"{to}/")}
         mine |= {p for p in paths if p in project.var_files}
@@ -185,7 +189,8 @@ def select(
         seen |= {p for p in mine if not _loose(p) or p in project.var_files}
         if mine:
             out.append(project)
-    unused = "\n".join(text for d, text in code.items() if d not in users)
+    unused = [text for d, text in code.items() if d not in users]
+    unused += [t for side in (base, head) for f, t in side.items() if t and _terragrunt(f, (side,))]
     orphans = tuple(
         p
         for p in paths
@@ -195,7 +200,7 @@ def select(
             or _loose(p)
             or _terragrunt(p, (base, head))
             or (p in links and _may_hold_code(links[p], every))
-            or posixpath.basename(p) in unused
+            or any(_named_in(p, text) for text in unused)
         )
     )
     shared = frozenset(d for d, n in users.items() if n > 1)
@@ -203,6 +208,12 @@ def select(
     if len(out) == 1 and len(known) == 1 and out[0].plain and not out[0].name:
         return Selection(tuple(out), orphans, 1, shared)
     return Selection(tuple(_named(out)), orphans, len(known), shared, absent)
+
+
+def _named_in(path: str, code: str) -> bool:
+    """Whether a string of the code ends in the file's name, as in `"${path.module}/x.yaml"`."""
+    name = posixpath.basename(path)
+    return any(f'{before}{name}"' in code for before in ('"', "/", "}"))
 
 
 def _may_hold_code(target: str | None, folders: Iterable[str]) -> bool:

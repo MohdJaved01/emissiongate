@@ -15,7 +15,7 @@ import json
 import re
 import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -836,8 +836,10 @@ class Gate:
         else:
             listed = {p.stem: p for p in (*need, *s.projects)}
         digests: set[str] = set()
+        # A single file does not say whose plan it is, so then the code has to.
+        others = [p.dir for p in s.projects if p != listed.get("")] if not several else []
         outcomes = [
-            self._from_plan(c, s, listed.get(n) or Project(name=n), n in listed, x, digests)
+            self._from_plan(c, s, listed.get(n) or Project(name=n), n in listed, x, digests, others)
             for n, x in sets
         ]
         if several:
@@ -845,6 +847,9 @@ class Gate:
             missing = [p for p in need if p.stem not in given]
             outcomes += [Outcome(p, reason="there is no plan for it") for p in missing]
         return finish(outcomes, told=c.left_out)
+
+    def _is_of(self, c: _Ctx, found: diff_collector.Comparison, folder: str) -> bool:
+        return any(locate.declares(f, found.config, folder) for f in (c.head_files, c.base_files))
 
     def _need_plans(self, c: _Ctx, s: Settings) -> tuple[Project, ...]:
         """The projects that the pull request changes, in a repository that lists them."""
@@ -874,7 +879,9 @@ class Gate:
         listed: bool,
         plans: PlanFiles,
         digests: set[str],
+        others: Sequence[str] = (),
     ) -> Outcome:
+        """`others`: directories of other projects that this could be the plan of instead."""
         views, drifted = [], frozenset[str]()
         # A plan does not say which directory it is of; a project of the configuration does.
         planned = project.dir if listed else None
@@ -905,6 +912,11 @@ class Gate:
             found = diff_collector.compare(*views)
         except RecursionError as exc:
             return self._unreadable(c, project, plans.files()[-1][0], exc)
+        if listed and others:
+            fits = [d for d in (project.dir, *others) if self._is_of(c, found, d)]
+            if fits != [project.dir]:
+                why = "it is not certain that this is its plan"
+                return Outcome(project, reason=f"{why}; give a directory with {project.stem}.json")
         units = found.before | found.after
         moved = {units[ch.address].group for ch in found.changes if ch.carbon_relevant} & drifted
         if moved:

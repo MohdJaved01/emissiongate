@@ -36,7 +36,8 @@ tofu plan -out=plan.bin && tofu show -json plan.bin > plan.json
 - **If one project's plan fails, stop the job.** The gate sees only the files in the directory, and cannot know that one is missing.
   It can if your [configuration](CONFIGURATION.md#several-projects) lists the projects: name each file after its project, with `-` for
   `/`, and a changed project without a plan is "not evaluated". The top directory then needs a `name`.
-  With such a list, a single plan file is refused when more than one project has changed.
+  With such a list, a single plan file is used only if one project has changed and the plan has the resources of that one
+  alone. Otherwise give a directory.
 - **Plan everything, never with `-target`.** The gate refuses a plan that ended in an error, and a Terraform
   1.8 or later plan that says it is incomplete. An OpenTofu plan made with `-target` does not say so, and the
   gate cannot tell: what was left out is missing from the result.
