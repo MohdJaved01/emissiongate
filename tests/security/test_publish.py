@@ -202,7 +202,7 @@ def test_status_and_net_are_rederived_from_projections(tmp_path: Path) -> None:
 def test_not_evaluated_fails_by_default(tmp_path: Path) -> None:
     """GitHub counts neutral as passing a required check, so the shipped policy fails closed."""
     api = Api()
-    doc = _evaluation(status="not_evaluated")
+    doc = _evaluation(after=0.0, status="not_evaluated")
     doc["reason"] = "configuration not planned for safety"
     run = _publish(tmp_path, _artefact(tmp_path, doc))
     assert (run.status, run.conclusion, run.exit_code) == ("not_evaluated", "failure", 1)
@@ -216,7 +216,9 @@ def test_not_evaluated_can_be_neutral_by_policy(tmp_path: Path) -> None:
         tmp_path, "not_evaluated_conclusion: failure", "not_evaluated_conclusion: neutral"
     )
     run = _publish(
-        tmp_path, _artefact(tmp_path, _evaluation(status="not_evaluated")), config_repo=repo
+        tmp_path,
+        _artefact(tmp_path, _evaluation(after=0.0, status="not_evaluated")),
+        config_repo=repo,
     )
     assert (run.status, run.conclusion, run.exit_code) == ("not_evaluated", "neutral", 0)
     assert "passes as neutral" in api.comments[0]
@@ -376,7 +378,7 @@ def test_pr_that_can_rewrite_its_evaluate_job_fails_closed(tmp_path: Path, files
 def test_policy_without_the_key_fails_not_evaluated(tmp_path: Path) -> None:
     api = Api()
     repo = _policy_repo(tmp_path, "  not_evaluated_conclusion: failure", "")
-    doc = _evaluation(status="not_evaluated")
+    doc = _evaluation(after=0.0, status="not_evaluated")
     run = _publish(tmp_path, _artefact(tmp_path, doc), config_repo=repo)
     assert (run.status, run.conclusion, run.exit_code) == ("not_evaluated", "failure", 1)
     assert "fails until it can be evaluated" in api.comments[0]
@@ -479,7 +481,7 @@ def test_check_summary_carries_provenance(tmp_path: Path) -> None:
 @respx.mock
 def test_untrusted_text_in_the_evaluation_is_escaped(tmp_path: Path) -> None:
     api = Api()
-    doc = _evaluation(status="not_evaluated")
+    doc = _evaluation(after=0.0, status="not_evaluated")
     doc["reason"] = "@org/admins <img src=x onerror=alert(1)> [click](https://evil.example)"
     doc["notes"] = ["<script>alert(1)</script>"]
     _publish(tmp_path, _artefact(tmp_path, doc))
