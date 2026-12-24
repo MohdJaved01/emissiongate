@@ -335,7 +335,7 @@ class GateEvaluation(Frozen):
     reason: str | None = None  # why not evaluated
     notes: list[str] = Field(default_factory=list)
     comment: bool  # False only when the plan had no resource changes at all
-    sources: dict[str, list[SourceBlock]] = Field(default_factory=dict)  # by address, or "project: address" (`in_project`)
+    sources: dict[str, list[SourceBlock]] = Field(default_factory=dict)  # by `in_project`
     runtime_s: float
     energy_wh: float | None = None
     energy_label: Literal["measured", "estimated"] | None = None
