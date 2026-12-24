@@ -123,13 +123,13 @@ class _Ctx:
 def _state(u: Unit | None) -> pj.UnitState | None:
     if u is None or not u.instance_type or not u.region:
         return None
-    return pj.UnitState(u.instance_type, u.count, u.region, u.hours_per_year)
+    return pj.UnitState(u.instance_type, u.count, u.region, u.hours_per_year, u.copies)
 
 
 def _fleet(u: Unit | None) -> fleet.Fleet | None:
     if u is None or not u.region:
         return None
-    one = (fleet.Nodes(((u.instance_type, u.count),)),) if u.instance_type else ()
+    one = (fleet.Nodes(((u.instance_type, u.count),), u.role),) if u.instance_type else ()
     return fleet.Fleet(u.nodes or one, u.region, u.hours_per_year)
 
 
@@ -772,7 +772,8 @@ class Gate:
                     )
                 )
                 continue
-            obs = _observed(c, s.data_dir, unit) if b is not None else None
+            sized = any(u is not None and u.several_sizes for u in (b, h))
+            obs = _observed(c, s.data_dir, unit) if b is not None and not sized else None
             observed[ch.address] = obs
             projections.append(
                 pj.project(

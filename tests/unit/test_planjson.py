@@ -266,7 +266,7 @@ def test_a_capacity_that_is_not_a_plain_count_is_missing(bad: object) -> None:
 @pytest.mark.parametrize(
     ("extra", "reason"),
     [
-        ({"mixed_instances_policy": [{"x": 1}]}, "instance_type"),
+        ({"mixed_instances_policy": [{"x": 1}]}, "mixed instances policy"),
         ({"launch_configuration": "lc-1"}, "launch configuration"),
     ],
 )
@@ -517,6 +517,101 @@ def test_a_template_that_may_already_exist_is_missing() -> None:
     made = {f"module.a.{G}": None, "module.a.aws_launch_template.n": "m5.large"}
     calls = _called("a", [HIDDEN, d.config("aws_launch_template.n"), data])
     assert _through(made, [], calls).missing == ("instance_type",)
+
+
+@pytest.mark.parametrize(
+    "leads_to",
+    [
+        ("aws_ssm_parameter.p.value", "aws_ssm_parameter.p"),
+        ("data.aws_ssm_parameter.p.value", "data.aws_ssm_parameter.p"),
+        ("module.lookup.id", "module.lookup"),  # a module that makes nothing
+        ("module.lookup.gone", "module.lookup"),
+        ("module.lookup",),
+        ("each.value.id", "each.value"),
+    ],
+)
+def test_a_template_from_something_that_cannot_be_followed_is_missing(leads_to: tuple) -> None:
+    """The module makes a template too. It is not said that the group uses that one."""
+    made = {f"module.a.{G}": None, f"module.a.{T}": "m5.large"}
+    data = d.config("aws_launch_template.x") | {"mode": "data"}
+    out = {"id": {"expression": d.refs("data.aws_launch_template.x.id")}}
+    calls = _called("lookup", [data], outputs=out)
+    given = _called("a", [HIDDEN, d.config(T)], launch_template_id=d.refs(*leads_to))
+    assert _through(made, [], calls | given).missing == ("instance_type",)
+    direct = d.config(G, {"launch_template": [{"id": d.refs(*leads_to)}]})
+    inside = _called("a", [direct, d.config(T)], module_calls=calls)
+    assert _through(made, [], inside).missing == ("instance_type",)
+
+
+@pytest.mark.parametrize("over", ["var.groups", "module.lt.all"])
+def test_a_template_in_what_for_each_goes_over(over: str) -> None:
+    """How terraform-aws-modules/eks is written: one object holds everything about a group. The
+    template in it is one the group may use, and its other parts say nothing about templates."""
+    made = {f'module.a["x"].{G}': None, f'module.a["x"].{T}': "m5.large"}
+    given = _called(
+        "a", [HIDDEN, d.config(T)], launch_template_id=d.refs("each.value.id", "each.value")
+    )
+    given["a"]["for_each_expression"] = d.refs(over)
+
+    def unit(*parts: str, templates: dict) -> object:
+        out = {"all": {"expression": d.refs(*parts)}}
+        calls = _called("lt", [d.config(T)], outputs=out) if over != "var.groups" else {}
+        outer = _called("m", [d.config(T)], module_calls=given | calls, groups=d.refs(*parts))
+        names = {f"module.m.{a}": t for a, t in made.items()} | templates
+        return _through(names, [d.config(T)], outer)
+
+    place = T if over == "var.groups" else f"module.m.module.lt.{T}"
+    assert unit(f"{T}.id", T, templates={place: "m5.24xlarge"}).missing == ("instance_type",)
+    assert unit(f"{T}.id", T, templates={place: "m5.large"}).instance_type == "m5.large"
+    if over == "var.groups":
+        assert unit("aws_iam_policy.p.arn", templates={}).instance_type == "m5.large"
+
+
+@pytest.mark.parametrize(
+    ("kind", "own", "template"),
+    [
+        ("aws_instance", "instance_type", {"launch_template": [{"version": "1"}]}),
+        (
+            "aws_eks_node_group",
+            "instance_types",
+            {"launch_template": [{"version": "1"}], "scaling_config": [{"desired_size": 3}]},
+        ),
+    ],
+)
+def test_a_server_on_the_first_version_does_not_get_a_second(
+    kind: str, own: str, template: dict
+) -> None:
+    address = f"{kind}.a"
+    config = d.config(address, {"launch_template": [{"id": d.refs(f"{T}.id", T)}]})
+
+    def doc(itype: str, **more: object) -> dict:
+        made = [d.resource(address, template | more), d.resource(T, {"instance_type": itype})]
+        return d.plan(resources=made, configs=[config, d.config(T)])
+
+    sides, _ = two(doc("m5.large"), doc("m5.24xlarge"))
+    assert sides["after"][address].missing == ("launch template version",)
+    sides, _ = two(doc("m5.large"), doc("m5.large"))
+    assert not sides["after"][address].missing
+
+
+@pytest.mark.parametrize(
+    ("written", "missing"),
+    [
+        (d.refs("var.type"), ()),  # nobody gave the module one
+        (d.refs("aws_ssm_parameter.t.value"), ("instance_type",)),
+        (d.refs("local.type"), ("instance_type",)),
+    ],
+)
+def test_an_own_type_that_is_not_known_is_missing(written: dict, missing: tuple) -> None:
+    """A plan leaves out a type that was not given and one that is only known later."""
+    server = "aws_instance.a"
+    block = [{"id": d.refs(f"{T}.id", T)}]
+    configs = [d.config(server, {"launch_template": block, "instance_type": written}), d.config(T)]
+    made = [
+        d.change(server, "create", None, {"launch_template": [{}]}),
+        d.change(T, "create", None, {"instance_type": "m5.large"}),
+    ]
+    assert one(d.plan(made, configs=configs))[0]["after"][server].missing == missing
 
 
 def test_references_that_go_in_a_circle_end() -> None:

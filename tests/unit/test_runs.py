@@ -6,7 +6,7 @@ import plandocs as d
 import pytest
 
 from emissiongate.agents.diff_collector import Unit, compare, view
-from emissiongate.core import fleet, planjson
+from emissiongate.core import fleet, planjson, runs
 
 
 def unit(address: str, values: dict, *more: dict, configs: list | None = None) -> Unit:
@@ -34,8 +34,8 @@ def mixed(*overrides: dict, size: int = 4, **group: object) -> dict:
     return d.asg(size, launch_template=[], mixed_instances_policy=policy, **group)
 
 
-T = {"instance_type": "m5.large"}
-A = {"instance_type": "m5a.large"}
+T = {"instance_type": "m5.large", "weighted_capacity": ""}
+A = {"instance_type": "m5a.large", "weighted_capacity": ""}
 
 
 @pytest.mark.parametrize(
@@ -52,11 +52,12 @@ A = {"instance_type": "m5a.large"}
             "4*m5.large|2*c5.2xlarge",
         ),
         (
-            mixed(T, {"instance_requirements": [{"vcpu_count": [{"min": 2}]}]}),
+            mixed(T, T | {"instance_requirements": [{"vcpu_count": [{"min": 2}]}]}),
             "instance types: they are chosen by requirements, not listed",
         ),
         (mixed(T, {"instance_type": None}), "mixed instances policy"),
         (mixed(T | {"weighted_capacity": "x"}), "mixed instances policy"),
+        (mixed({"instance_type": "m5.large"}), "mixed instances policy"),  # the weight is unknown
         (mixed(T | {"weighted_capacity": "2"}, desired_capacity_type="vcpu"), "weighted capacity"),
     ],
 )
@@ -183,6 +184,28 @@ def test_tasks_on_ec2_are_counted_with_their_instances(task: dict, values: dict)
     }
 
 
+@pytest.mark.parametrize("turned", [False, True])
+def test_a_service_that_moves_between_fargate_and_ec2_is_no_saving(turned: bool) -> None:
+    """It still runs. On EC2 it adds to the load of instances that are counted themselves."""
+    sides = [service({}, launch_type=kind)[0] for kind in ("FARGATE", "EC2")][
+        :: -1 if turned else 1
+    ]
+    task = service({})[1]["change"]["after"]
+    doc = d.plan(
+        [
+            d.change("aws_ecs_service.s", "delete/create", *sides),
+            d.change("aws_ecs_task_definition.t", "no-op", task, task),
+        ],
+        configs=[SERVICE],
+    )
+    both = planjson.changes(planjson.load(d.raw(doc)))
+    c = compare(view(both.before), view(both.after))
+    (change,) = [x for x in c.changes if x.address == "aws_ecs_service.s"]
+    assert (change.change, change.carbon_relevant) == ("changed", True)
+    there = (c.after if not turned else c.before)["aws_ecs_service.s"]
+    assert there.missing == (runs.ELSEWHERE,)
+
+
 def test_a_task_from_elsewhere_is_missing() -> None:
     v = {"desired_count": 2, "launch_type": "FARGATE", "task_definition": "other:7"}
     assert said(unit("aws_ecs_service.s", v)) == "task definition"
@@ -197,6 +220,10 @@ MASTERS = {
     "dedicated_master_count": 3,
 }
 OFF = {"dedicated_master_enabled": False, "warm_enabled": None}
+
+
+def coordinators(**node: object) -> dict:
+    return {"node_options": [{"node_type": "coordinator", "node_config": [node]}]}
 
 
 @pytest.mark.parametrize(
@@ -245,6 +272,35 @@ OFF = {"dedicated_master_enabled": False, "warm_enabled": None}
         ),
         ("aws_opensearch_domain", {}, "cluster_config"),
         (
+            "aws_opensearch_domain",
+            {"cluster_config": [DOMAIN | OFF | coordinators(count=20, type="m6g.large.search")]},
+            "data:3*r6g.large.search+coordinators:20*m6g.large.search",
+        ),
+        (
+            "aws_opensearch_domain",
+            {"cluster_config": [DOMAIN | OFF | coordinators(enabled=False)]},
+            "3*r6g.large.search",
+        ),
+        (
+            "aws_opensearch_domain",
+            {"cluster_config": [DOMAIN | OFF | coordinators(count=20)]},
+            "coordinator type",
+        ),
+        (
+            "aws_opensearch_domain",
+            {"cluster_config": [DOMAIN | OFF | {"node_options": [{"node_type": "new"}]}]},
+            "node_options",
+        ),
+        (
+            "aws_elasticache_cluster",
+            {
+                "node_type": "cache.t4g.small",
+                "num_cache_nodes": 1,
+                "replication_group_id": "sessions",
+            },
+            "whether its replication group counts it",
+        ),
+        (
             "aws_msk_cluster",
             {
                 "number_of_broker_nodes": 3,
@@ -268,14 +324,39 @@ def test_managed_services(tf_type: str, values: dict, runs: str) -> None:
     assert said(unit(f"{tf_type}.a", values)) == runs
 
 
+@pytest.mark.parametrize(
+    ("written", "says"),
+    [
+        (("num_node_groups", "replicas_per_node_group"), "40*cache.r7g.large"),
+        (("num_cache_clusters",), "4*cache.r7g.large"),
+        ((), "number of nodes"),
+        (("num_cache_clusters", "num_node_groups"), "number of nodes"),
+    ],
+)
+def test_a_cache_group_has_the_number_its_code_sets(written: tuple, says: str) -> None:
+    """20 shards with a replica are 40 nodes, but the plan still has the 4 of before beside them."""
+    values = {
+        "node_type": "cache.r7g.large",
+        "num_cache_clusters": 4,
+        "num_node_groups": 20,
+        "replicas_per_node_group": 1,
+    }
+    address = "aws_elasticache_replication_group.a"
+    config = d.config(address, {k: {"constant_value": values[k]} for k in written})
+    assert said(unit(address, values, configs=[config])) == says
+
+
 def test_an_aurora_cluster_runs_nothing_itself() -> None:
     doc = d.plan([made("aws_rds_cluster.a", {"db_cluster_instance_class": None})])
     sides = planjson.changes(planjson.load(d.raw(doc)))
     assert not view(sides.after).units
 
 
+VARIANT = {"instance_type": "ml.g5.xlarge", "initial_instance_count": 2}
+
+
 @pytest.mark.parametrize(
-    ("variants", "runs"),
+    ("variants", "expected"),
     [
         ([{"instance_type": "ml.g5.xlarge", "initial_instance_count": 2}], "2*ml.g5.xlarge"),
         (
@@ -289,8 +370,20 @@ def test_an_aurora_cluster_runs_nothing_itself() -> None:
         ([], "production variants"),
     ],
 )
-def test_a_sagemaker_endpoint(variants: list, runs: str) -> None:
+def test_a_sagemaker_endpoint(variants: list, expected: str) -> None:
     more = made(
-        "aws_sagemaker_endpoint_configuration.c", {"name": "c", "production_variants": variants}
+        "aws_sagemaker_endpoint_configuration.c",
+        {"name": "c", "production_variants": variants, "shadow_production_variants": []},
     )
-    assert said(unit("aws_sagemaker_endpoint.e", {"endpoint_config_name": "c"}, more)) == runs
+    assert said(unit("aws_sagemaker_endpoint.e", {"endpoint_config_name": "c"}, more)) == expected
+
+
+def test_a_variant_that_is_not_known_is_missing() -> None:
+    values = {"name": "c", "production_variants": [VARIANT]}
+    more = made("aws_sagemaker_endpoint_configuration.c", values)
+    u = unit("aws_sagemaker_endpoint.e", {"endpoint_config_name": "c"}, more)
+    assert u.missing == ("shadow production variants",)
+
+
+def test_a_long_number_is_read_quickly() -> None:
+    assert runs._units("9" * 1_000_000 + "x") is None

@@ -36,7 +36,8 @@ SageMaker and MSK Express it takes the same vCPU but does not recognise the proc
 average; the type's own watts are used here.
 
 Two kinds of node have no EC2 type. A Fargate task has the vCPU and memory of its task definition, and CCF's
-average processor, as in CCF; so has a Redshift node, with the vCPU and memory of CCF's table (ADR-0038).
+average processor, as in CCF; so has a Redshift node, with the vCPU and memory of CCF's table (ADR-0038). Fargate's
+memory uses the coefficient for memory here; CCF counts those gigabyte-hours as SSD storage, which is far less.
 
 Some types that CCF lists have an accelerator that CCF does not rate (`inf`, `trn`, `dl`, `f`, `vt` and the
 fractional `g6f`). Their CPU alone would look like the whole machine, so they have no figure:
@@ -110,17 +111,24 @@ u          = mean over T of the assumed load of t      # one load for both sides
 delta range= min … max of kg(after) − kg(before), over u_low, u, u_high and every pair of types
 ```
 
-Where both sides have the same list of types, a pair is one type with itself. `n_t` is the group's size, divided by
+Where both sides have the same types, in any order, a pair is one type with itself. `n_t` is the group's size, divided by
 the type's weight and rounded up if the policy has weights. A resource with several groups of nodes, such as data and
-master nodes, is the sum of its groups. All of it is `assumed`.
+master nodes, is the sum of its groups, each with the load of its own types. All of it is `assumed`, and telemetry
+is not used: it would be the load of nodes whose type is not known.
 
-**How many.** A Multi-AZ database counts twice, as in CCF, and a Multi-AZ DB cluster three times. An ElastiCache
+**The range of a pull request** is the sum of each row's lowest and of each row's highest change. The rows need not
+have the same load, so the range can be wide, but the net is always inside it.
+
+**How many.** A Multi-AZ database counts twice, as in CCF, and a Multi-AZ DB cluster three times. A standby has the
+load of the database it copies and takes no work from it: adding one to a measured database doubles its energy. An ElastiCache
 replication group has `shards × (1 + replicas)` nodes.
 
 Hours come from `aws_autoscaling_schedule` recurrences (24×7 when none). Each weekly time sets a size that holds until
 the next one. Over one week, `instance hours = Σ size × (next time − this time)`; the count is the largest size, and
 `hours = instance hours / count`, scaled by 8760 / 168. Example: 4 on Monday 08:00, 0 on Friday 20:00 is 108 hours a
-week, 5,631 a year. An action without a recurrence happens once and is no part of a year. Anything else (monthly, two
+week, 5,631 a year. With several sizes besides 0, a measured load is not used (the figure is `assumed`): it does not
+say at which size it was measured. An action without a recurrence happens once and is no part of a year; a group with
+only such actions is "not quantified". Anything else (monthly, two
 time zones, two sizes at one time, an end time) has no known hours, so the group is "not quantified". So is a
 scheduled size outside the bounds that hold at that time: the action's own `min_size` and `max_size`, or the
 group's when no action changes them. A `start_time` in the future is ignored: the figure is for a full year

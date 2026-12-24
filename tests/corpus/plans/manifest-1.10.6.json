@@ -1,0 +1,46 @@
+[
+ {
+  "commit": "0ea40fa3592093c588fffec1cada3ada9b99bce9",
+  "example": "complete",
+  "file": "cloudposse--terraform-aws-rds--complete--tofu-1.10.6.json.gz",
+  "modules": {
+   "registry.opentofu.org/cloudposse/dynamic-subnets/aws": "2.4.1",
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/route53-cluster-hostname/aws": "0.12.2",
+   "registry.opentofu.org/cloudposse/utils/aws": "1.3.0",
+   "registry.opentofu.org/cloudposse/vpc/aws": "2.1.1"
+  },
+  "repository": "cloudposse/terraform-aws-rds",
+  "tag": "v1.3.0",
+  "tofu": "1.10.6"
+ },
+ {
+  "commit": "0ea40fa3592093c588fffec1cada3ada9b99bce9",
+  "error": "plan: Reference to undeclared module: No module call named \"this\" is declared in the root module. | Reference to undeclared module: No module call named \"this\" is declared in the root module.",
+  "example": "mssql",
+  "modules": {
+   "registry.opentofu.org/cloudposse/dynamic-subnets/aws": "2.4.1",
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/route53-cluster-hostname/aws": "0.12.2",
+   "registry.opentofu.org/cloudposse/utils/aws": "1.3.0",
+   "registry.opentofu.org/cloudposse/vpc/aws": "2.1.1"
+  },
+  "repository": "cloudposse/terraform-aws-rds",
+  "tag": "v1.3.0",
+  "tofu": "1.10.6"
+ },
+ {
+  "commit": "f90a581bcca0bab571022a021db155f2860e9b32",
+  "example": "complete",
+  "file": "terraform-aws-modules--terraform-aws-autoscaling--complete--tofu-1.10.6.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/alb/aws": "9.17.0",
+   "registry.opentofu.org/terraform-aws-modules/cloudwatch/aws//modules/metric-alarm": "4.5.0",
+   "registry.opentofu.org/terraform-aws-modules/security-group/aws": "5.3.1",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-autoscaling",
+  "tag": "v9.3.2",
+  "tofu": "1.10.6"
+ }
+]

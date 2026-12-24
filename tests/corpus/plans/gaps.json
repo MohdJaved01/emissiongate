@@ -1,0 +1,17 @@
+{
+ "terraform-aws-autoscaling/complete: module.complete.aws_autoscaling_group.idc": "schedule",
+ "terraform-aws-autoscaling/complete: module.instance_requirements.aws_autoscaling_group.this": "instance types: they are chosen by requirements, not listed",
+ "terraform-aws-ec2-autoscale-group/complete: module.autoscale_group.aws_autoscaling_group.default": "desired_capacity",
+ "terraform-aws-ecs/managed-instances: module.ecs_service.aws_ecs_service.this": "the instances ECS manages",
+ "terraform-aws-elasticache/redis-global-replication-group: module.elasticache_primary.aws_elasticache_replication_group.global": "number of nodes",
+ "terraform-aws-elasticache/redis-global-replication-group: module.elasticache_secondary.aws_elasticache_replication_group.global": "node_type, number of nodes",
+ "terraform-aws-elasticache/redis-replication-group-with-cluster-replica: module.cluster_replica.aws_elasticache_cluster.this": "whether its replication group counts it",
+ "terraform-aws-elasticache/redis-replication-group-with-cluster-replica: module.replication_group.aws_elasticache_replication_group.this": "number of nodes",
+ "terraform-aws-elasticache/redis-replication-group-with-cluster-replica: module.replication_group_with_cluster_replica.aws_elasticache_cluster.this": "whether its replication group counts it",
+ "terraform-aws-elasticache/redis-replication-group-with-cluster-replica: module.replication_group_with_cluster_replica.aws_elasticache_replication_group.this": "number of nodes",
+ "terraform-aws-elasticache/redis-replication-group: module.elasticache.aws_elasticache_replication_group.this": "number of nodes",
+ "terraform-aws-elasticache/valkey-replication-group: module.elasticache.aws_elasticache_replication_group.this": "number of nodes",
+ "terraform-aws-rds-aurora/serverless: module.aurora_mysql.aws_rds_cluster_instance.this": "a serverless capacity, which follows the load",
+ "terraform-aws-rds-aurora/serverless: module.aurora_postgresql.aws_rds_cluster_instance.this": "a serverless capacity, which follows the load",
+ "terraform-aws-rds-cluster/serverlessv2_postgres: module.rds_cluster_aurora_serverlessv2_postgres_13.aws_rds_cluster_instance.default": "a serverless capacity, which follows the load"
+}

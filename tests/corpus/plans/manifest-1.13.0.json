@@ -1,0 +1,1002 @@
+[
+ {
+  "commit": "387ac59a65a6a1296984b76512d7edf3ee0d6630",
+  "example": "complete",
+  "file": "cloudposse--terraform-aws-ec2-autoscale-group--complete.json.gz",
+  "modules": {
+   "registry.opentofu.org/cloudposse/dynamic-subnets/aws": "2.4.2",
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/utils/aws": "1.4.0",
+   "registry.opentofu.org/cloudposse/vpc/aws": "2.2.0"
+  },
+  "repository": "cloudposse/terraform-aws-ec2-autoscale-group",
+  "tag": "v0.43.1",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "ef5ea52c1760435d7cd4cfa4cd4ac2999ffb67ca",
+  "example": "complete",
+  "file": "cloudposse--terraform-aws-ec2-bastion-server--complete.json.gz",
+  "modules": {
+   "registry.opentofu.org/cloudposse/dynamic-subnets/aws": "2.4.2",
+   "registry.opentofu.org/cloudposse/key-pair/aws": "0.20.0",
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/route53-cluster-hostname/aws": "0.12.2",
+   "registry.opentofu.org/cloudposse/security-group/aws": "2.2.0",
+   "registry.opentofu.org/cloudposse/utils/aws": "1.4.0",
+   "registry.opentofu.org/cloudposse/vpc/aws": "2.1.1"
+  },
+  "repository": "cloudposse/terraform-aws-ec2-bastion-server",
+  "tag": "v1.0.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "d7377b603324512df22aba9420c8058f32e7d16d",
+  "example": "complete",
+  "file": "cloudposse--terraform-aws-ec2-instance--complete.json.gz",
+  "modules": {
+   "registry.opentofu.org/cloudposse/dynamic-subnets/aws": "2.4.2",
+   "registry.opentofu.org/cloudposse/key-pair/aws": "0.18.3",
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/security-group/aws": "0.3.3",
+   "registry.opentofu.org/cloudposse/utils/aws": "1.4.0",
+   "registry.opentofu.org/cloudposse/vpc/aws": "2.1.0"
+  },
+  "repository": "cloudposse/terraform-aws-ec2-instance",
+  "tag": "v2.0.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "d7377b603324512df22aba9420c8058f32e7d16d",
+  "error": "plan: Unsupported argument: An argument named \"vpc\" is not expected here.",
+  "example": "external-eni",
+  "modules": {
+   "registry.opentofu.org/cloudposse/dynamic-subnets/aws": "2.3.0",
+   "registry.opentofu.org/cloudposse/key-pair/aws": "0.18.3",
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/security-group/aws": "0.3.3",
+   "registry.opentofu.org/cloudposse/utils/aws": "1.1.0",
+   "registry.opentofu.org/cloudposse/vpc/aws": "2.1.0"
+  },
+  "repository": "cloudposse/terraform-aws-ec2-instance",
+  "tag": "v2.0.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "b9feda8cb09f85cb1f171fef58c3f32170b4db3e",
+  "example": "complete",
+  "file": "cloudposse--terraform-aws-eks-node-group--complete.json.gz",
+  "modules": {
+   "registry.opentofu.org/cloudposse/dynamic-subnets/aws": "2.4.2",
+   "registry.opentofu.org/cloudposse/eks-cluster/aws": "4.6.0",
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/security-group/aws": "2.2.0",
+   "registry.opentofu.org/cloudposse/utils/aws": "1.4.0",
+   "registry.opentofu.org/cloudposse/vpc/aws": "2.2.0"
+  },
+  "repository": "cloudposse/terraform-aws-eks-node-group",
+  "tag": "v3.4.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "3cd8ecd3efc9f84420af61c526a1e3c74ab968d3",
+  "example": "complete",
+  "file": "cloudposse--terraform-aws-elasticache-redis--complete.json.gz",
+  "modules": {
+   "registry.opentofu.org/cloudposse/cloudwatch-logs/aws": "0.6.9",
+   "registry.opentofu.org/cloudposse/dynamic-subnets/aws": "2.4.2",
+   "registry.opentofu.org/cloudposse/iam-role/aws": "0.19.0",
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/route53-cluster-hostname/aws": "0.13.0",
+   "registry.opentofu.org/cloudposse/security-group/aws": "2.2.0",
+   "registry.opentofu.org/cloudposse/utils/aws": "1.4.0",
+   "registry.opentofu.org/cloudposse/vpc/aws": "2.2.0"
+  },
+  "repository": "cloudposse/terraform-aws-elasticache-redis",
+  "tag": "v2.1.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "3cd8ecd3efc9f84420af61c526a1e3c74ab968d3",
+  "example": "serverless",
+  "file": "cloudposse--terraform-aws-elasticache-redis--serverless.json.gz",
+  "modules": {
+   "registry.opentofu.org/cloudposse/cloudwatch-logs/aws": "0.6.9",
+   "registry.opentofu.org/cloudposse/dynamic-subnets/aws": "2.4.2",
+   "registry.opentofu.org/cloudposse/iam-role/aws": "0.19.0",
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/route53-cluster-hostname/aws": "0.13.0",
+   "registry.opentofu.org/cloudposse/security-group/aws": "2.2.0",
+   "registry.opentofu.org/cloudposse/utils/aws": "1.4.0",
+   "registry.opentofu.org/cloudposse/vpc/aws": "2.2.0"
+  },
+  "repository": "cloudposse/terraform-aws-elasticache-redis",
+  "tag": "v2.1.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "0fedd88334c54a67eb73fe7059b6c556ca25060d",
+  "example": "basic",
+  "file": "cloudposse--terraform-aws-elasticsearch--basic.json.gz",
+  "modules": {
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/route53-cluster-hostname/aws": "0.13.0"
+  },
+  "repository": "cloudposse/terraform-aws-elasticsearch",
+  "tag": "v2.1.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "0fedd88334c54a67eb73fe7059b6c556ca25060d",
+  "example": "complete",
+  "file": "cloudposse--terraform-aws-elasticsearch--complete.json.gz",
+  "modules": {
+   "registry.opentofu.org/cloudposse/dynamic-subnets/aws": "2.4.2",
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/route53-cluster-hostname/aws": "0.13.0",
+   "registry.opentofu.org/cloudposse/utils/aws": "1.4.0",
+   "registry.opentofu.org/cloudposse/vpc/aws": "2.2.0"
+  },
+  "repository": "cloudposse/terraform-aws-elasticsearch",
+  "tag": "v2.1.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "0fedd88334c54a67eb73fe7059b6c556ca25060d",
+  "error": "init: FileNotFoundError",
+  "example": "docs",
+  "modules": {},
+  "repository": "cloudposse/terraform-aws-elasticsearch",
+  "tag": "v2.1.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "0fedd88334c54a67eb73fe7059b6c556ca25060d",
+  "example": "non_vpc",
+  "file": "cloudposse--terraform-aws-elasticsearch--non_vpc.json.gz",
+  "modules": {
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/route53-cluster-hostname/aws": "0.13.0"
+  },
+  "repository": "cloudposse/terraform-aws-elasticsearch",
+  "tag": "v2.1.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "0fedd88334c54a67eb73fe7059b6c556ca25060d",
+  "example": "opensearch_basic",
+  "file": "cloudposse--terraform-aws-elasticsearch--opensearch_basic.json.gz",
+  "modules": {
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/route53-cluster-hostname/aws": "0.13.0"
+  },
+  "repository": "cloudposse/terraform-aws-elasticsearch",
+  "tag": "v2.1.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "0ea40fa3592093c588fffec1cada3ada9b99bce9",
+  "example": "complete",
+  "file": "cloudposse--terraform-aws-rds--complete.json.gz",
+  "modules": {
+   "registry.opentofu.org/cloudposse/dynamic-subnets/aws": "2.4.1",
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/route53-cluster-hostname/aws": "0.12.2",
+   "registry.opentofu.org/cloudposse/utils/aws": "1.3.0",
+   "registry.opentofu.org/cloudposse/vpc/aws": "2.1.1"
+  },
+  "repository": "cloudposse/terraform-aws-rds",
+  "tag": "v1.3.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "0ea40fa3592093c588fffec1cada3ada9b99bce9",
+  "error": "plan: Reference to undeclared module: No module call named \"this\" is declared in the root module. | Reference to undeclared module: No module call named \"this\" is declared in the root module.",
+  "example": "mssql",
+  "modules": {
+   "registry.opentofu.org/cloudposse/dynamic-subnets/aws": "2.4.1",
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/route53-cluster-hostname/aws": "0.12.2",
+   "registry.opentofu.org/cloudposse/utils/aws": "1.3.0",
+   "registry.opentofu.org/cloudposse/vpc/aws": "2.1.1"
+  },
+  "repository": "cloudposse/terraform-aws-rds",
+  "tag": "v1.3.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "03c1ad7f1a8d5c9fa3268913dfcc3fb2a5210391",
+  "example": "basic",
+  "file": "cloudposse--terraform-aws-rds-cluster--basic.json.gz",
+  "modules": {
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/route53-cluster-hostname/aws": "0.13.0"
+  },
+  "repository": "cloudposse/terraform-aws-rds-cluster",
+  "tag": "v2.6.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "03c1ad7f1a8d5c9fa3268913dfcc3fb2a5210391",
+  "example": "complete",
+  "file": "cloudposse--terraform-aws-rds-cluster--complete.json.gz",
+  "modules": {
+   "registry.opentofu.org/cloudposse/dynamic-subnets/aws": "2.4.2",
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/route53-cluster-hostname/aws": "0.13.0",
+   "registry.opentofu.org/cloudposse/utils/aws": "1.4.0",
+   "registry.opentofu.org/cloudposse/vpc/aws": "2.2.0"
+  },
+  "repository": "cloudposse/terraform-aws-rds-cluster",
+  "tag": "v2.6.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "03c1ad7f1a8d5c9fa3268913dfcc3fb2a5210391",
+  "example": "enhanced_monitoring",
+  "file": "cloudposse--terraform-aws-rds-cluster--enhanced_monitoring.json.gz",
+  "modules": {
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/route53-cluster-hostname/aws": "0.13.0"
+  },
+  "repository": "cloudposse/terraform-aws-rds-cluster",
+  "tag": "v2.6.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "03c1ad7f1a8d5c9fa3268913dfcc3fb2a5210391",
+  "example": "postgres",
+  "file": "cloudposse--terraform-aws-rds-cluster--postgres.json.gz",
+  "modules": {
+   "registry.opentofu.org/cloudposse/dynamic-subnets/aws": "2.4.2",
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/route53-cluster-hostname/aws": "0.13.0",
+   "registry.opentofu.org/cloudposse/utils/aws": "1.4.0",
+   "registry.opentofu.org/cloudposse/vpc/aws": "2.2.0"
+  },
+  "repository": "cloudposse/terraform-aws-rds-cluster",
+  "tag": "v2.6.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "03c1ad7f1a8d5c9fa3268913dfcc3fb2a5210391",
+  "error": "plan: Invalid value for input variable: The given value is not suitable for module.rds_cluster_aurora_mysql_serverless.var.scaling_configuration declared at ../../variables.tf:212,1-33: element 0: attribute",
+  "example": "serverless_mysql",
+  "modules": {
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/route53-cluster-hostname/aws": "0.13.0"
+  },
+  "repository": "cloudposse/terraform-aws-rds-cluster",
+  "tag": "v2.6.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "03c1ad7f1a8d5c9fa3268913dfcc3fb2a5210391",
+  "example": "serverless_mysql57",
+  "file": "cloudposse--terraform-aws-rds-cluster--serverless_mysql57.json.gz",
+  "modules": {
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/route53-cluster-hostname/aws": "0.13.0"
+  },
+  "repository": "cloudposse/terraform-aws-rds-cluster",
+  "tag": "v2.6.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "03c1ad7f1a8d5c9fa3268913dfcc3fb2a5210391",
+  "example": "serverlessv2_postgres",
+  "file": "cloudposse--terraform-aws-rds-cluster--serverlessv2_postgres.json.gz",
+  "modules": {
+   "registry.opentofu.org/cloudposse/dynamic-subnets/aws": "2.4.2",
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/route53-cluster-hostname/aws": "0.13.0",
+   "registry.opentofu.org/cloudposse/utils/aws": "1.4.0",
+   "registry.opentofu.org/cloudposse/vpc/aws": "2.2.0"
+  },
+  "repository": "cloudposse/terraform-aws-rds-cluster",
+  "tag": "v2.6.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "03c1ad7f1a8d5c9fa3268913dfcc3fb2a5210391",
+  "example": "with_cluster_parameters",
+  "file": "cloudposse--terraform-aws-rds-cluster--with_cluster_parameters.json.gz",
+  "modules": {
+   "registry.opentofu.org/cloudposse/label/null": "0.25.0",
+   "registry.opentofu.org/cloudposse/route53-cluster-hostname/aws": "0.13.0"
+  },
+  "repository": "cloudposse/terraform-aws-rds-cluster",
+  "tag": "v2.6.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "f90a581bcca0bab571022a021db155f2860e9b32",
+  "example": "complete",
+  "file": "terraform-aws-modules--terraform-aws-autoscaling--complete.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/alb/aws": "9.17.0",
+   "registry.opentofu.org/terraform-aws-modules/cloudwatch/aws//modules/metric-alarm": "4.5.0",
+   "registry.opentofu.org/terraform-aws-modules/security-group/aws": "5.3.1",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-autoscaling",
+  "tag": "v9.3.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "294fb8928bc0f7e0d9ba5bea41a8236c9a7a95d9",
+  "example": "complete",
+  "file": "terraform-aws-modules--terraform-aws-ec2-instance--complete.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/security-group/aws": "5.3.1",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-ec2-instance",
+  "tag": "v6.4.1",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "294fb8928bc0f7e0d9ba5bea41a8236c9a7a95d9",
+  "example": "session-manager",
+  "file": "terraform-aws-modules--terraform-aws-ec2-instance--session-manager.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws//modules/vpc-endpoints": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-ec2-instance",
+  "tag": "v6.4.1",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "19e7a5dec5a2f5d052c7896654c9fd512e4ea0c8",
+  "example": "complete",
+  "file": "terraform-aws-modules--terraform-aws-ecs--complete.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/alb/aws": "10.5.1",
+   "registry.opentofu.org/terraform-aws-modules/autoscaling/aws": "9.3.2",
+   "registry.opentofu.org/terraform-aws-modules/security-group/aws": "5.3.1",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-ecs",
+  "tag": "v7.9.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "19e7a5dec5a2f5d052c7896654c9fd512e4ea0c8",
+  "example": "container-definition",
+  "file": "terraform-aws-modules--terraform-aws-ecs--container-definition.json.gz",
+  "modules": {},
+  "repository": "terraform-aws-modules/terraform-aws-ecs",
+  "tag": "v7.9.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "19e7a5dec5a2f5d052c7896654c9fd512e4ea0c8",
+  "example": "ec2-autoscaling",
+  "file": "terraform-aws-modules--terraform-aws-ecs--ec2-autoscaling.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/alb/aws": "10.5.1",
+   "registry.opentofu.org/terraform-aws-modules/autoscaling/aws": "9.3.2",
+   "registry.opentofu.org/terraform-aws-modules/security-group/aws": "5.3.1",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-ecs",
+  "tag": "v7.9.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "19e7a5dec5a2f5d052c7896654c9fd512e4ea0c8",
+  "example": "express-service",
+  "file": "terraform-aws-modules--terraform-aws-ecs--express-service.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-ecs",
+  "tag": "v7.9.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "19e7a5dec5a2f5d052c7896654c9fd512e4ea0c8",
+  "example": "fargate",
+  "file": "terraform-aws-modules--terraform-aws-ecs--fargate.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/alb/aws": "10.5.1",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-ecs",
+  "tag": "v7.9.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "19e7a5dec5a2f5d052c7896654c9fd512e4ea0c8",
+  "example": "managed-instances",
+  "file": "terraform-aws-modules--terraform-aws-ecs--managed-instances.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/alb/aws": "10.5.1",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-ecs",
+  "tag": "v7.9.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "f057d60777dce405957db9afe9a22cac1783a365",
+  "example": "eks-auto-mode",
+  "file": "terraform-aws-modules--terraform-aws-eks--eks-auto-mode.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/kms/aws": "4.0.0",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-eks",
+  "tag": "v21.31.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "f057d60777dce405957db9afe9a22cac1783a365",
+  "error": "plan: Missing required argument: The argument \"identity_store_id\" is required, but no definition was found.",
+  "example": "eks-capabilities",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/kms/aws": "4.0.0",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-eks",
+  "tag": "v21.31.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "f057d60777dce405957db9afe9a22cac1783a365",
+  "example": "eks-hybrid-nodes",
+  "file": "terraform-aws-modules--terraform-aws-eks--eks-hybrid-nodes.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/key-pair/aws": "2.1.1",
+   "registry.opentofu.org/terraform-aws-modules/kms/aws": "4.0.0",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-eks",
+  "tag": "v21.31.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "f057d60777dce405957db9afe9a22cac1783a365",
+  "example": "eks-managed-node-group",
+  "file": "terraform-aws-modules--terraform-aws-eks--eks-managed-node-group.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/eks/aws": "21.31.0",
+   "registry.opentofu.org/terraform-aws-modules/kms/aws": "4.0.0",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-eks",
+  "tag": "v21.31.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "f057d60777dce405957db9afe9a22cac1783a365",
+  "error": "plan: OCI Registry Login Failed: Failed to log in to OCI registry \"oci://public.ecr.aws/karpenter\": could not login to OCI registry \"public.ecr.aws\": authenticating to \"public.ecr.aws\": GET \"https://public.",
+  "example": "karpenter",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/kms/aws": "4.0.0",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-eks",
+  "tag": "v21.31.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "f057d60777dce405957db9afe9a22cac1783a365",
+  "example": "self-managed-node-group",
+  "file": "terraform-aws-modules--terraform-aws-eks--self-managed-node-group.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/eks/aws": "21.31.0",
+   "registry.opentofu.org/terraform-aws-modules/kms/aws": "4.0.0",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-eks",
+  "tag": "v21.31.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "41a277b73b9d375a2856886ab8469fd3f8b6d0ef",
+  "example": "memcached-cluster",
+  "file": "terraform-aws-modules--terraform-aws-elasticache--memcached-cluster.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "5.21.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-elasticache",
+  "tag": "v1.11.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "41a277b73b9d375a2856886ab8469fd3f8b6d0ef",
+  "example": "redis-cluster",
+  "file": "terraform-aws-modules--terraform-aws-elasticache--redis-cluster.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "5.21.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-elasticache",
+  "tag": "v1.11.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "41a277b73b9d375a2856886ab8469fd3f8b6d0ef",
+  "example": "redis-cluster-mode",
+  "file": "terraform-aws-modules--terraform-aws-elasticache--redis-cluster-mode.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "5.21.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-elasticache",
+  "tag": "v1.11.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "41a277b73b9d375a2856886ab8469fd3f8b6d0ef",
+  "example": "redis-global-replication-group",
+  "file": "terraform-aws-modules--terraform-aws-elasticache--redis-global-replication-group.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "5.21.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-elasticache",
+  "tag": "v1.11.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "41a277b73b9d375a2856886ab8469fd3f8b6d0ef",
+  "example": "redis-replication-group",
+  "file": "terraform-aws-modules--terraform-aws-elasticache--redis-replication-group.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "5.21.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-elasticache",
+  "tag": "v1.11.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "41a277b73b9d375a2856886ab8469fd3f8b6d0ef",
+  "example": "redis-replication-group-with-cluster-replica",
+  "file": "terraform-aws-modules--terraform-aws-elasticache--redis-replication-group-with-cluster-replica.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "5.21.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-elasticache",
+  "tag": "v1.11.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "41a277b73b9d375a2856886ab8469fd3f8b6d0ef",
+  "example": "serverless-cache",
+  "file": "terraform-aws-modules--terraform-aws-elasticache--serverless-cache.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/security-group/aws": "5.3.1",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "5.21.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-elasticache",
+  "tag": "v1.11.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "41a277b73b9d375a2856886ab8469fd3f8b6d0ef",
+  "example": "valkey-replication-group",
+  "file": "terraform-aws-modules--terraform-aws-elasticache--valkey-replication-group.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "5.21.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-elasticache",
+  "tag": "v1.11.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "370988b1bd771fd26037e8b1471ddd0ae651c602",
+  "example": "collection",
+  "file": "terraform-aws-modules--terraform-aws-opensearch--collection.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-opensearch",
+  "tag": "v2.11.1",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "370988b1bd771fd26037e8b1471ddd0ae651c602",
+  "example": "complete",
+  "file": "terraform-aws-modules--terraform-aws-opensearch--complete.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/kms/aws": "4.2.2",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-opensearch",
+  "tag": "v2.11.1",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "175da043429cbbe41c512f976105719f6d0e538c",
+  "example": "blue-green-deployment",
+  "file": "terraform-aws-modules--terraform-aws-rds--blue-green-deployment.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/security-group/aws": "5.3.1",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-rds",
+  "tag": "v7.2.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "175da043429cbbe41c512f976105719f6d0e538c",
+  "example": "complete-mssql",
+  "file": "terraform-aws-modules--terraform-aws-rds--complete-mssql.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/security-group/aws": "5.3.1",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-rds",
+  "tag": "v7.2.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "175da043429cbbe41c512f976105719f6d0e538c",
+  "example": "complete-mysql",
+  "file": "terraform-aws-modules--terraform-aws-rds--complete-mysql.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/security-group/aws": "5.3.1",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-rds",
+  "tag": "v7.2.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "175da043429cbbe41c512f976105719f6d0e538c",
+  "example": "complete-oracle",
+  "file": "terraform-aws-modules--terraform-aws-rds--complete-oracle.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/kms/aws": "1.5.0",
+   "registry.opentofu.org/terraform-aws-modules/security-group/aws": "5.3.1",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-rds",
+  "tag": "v7.2.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "175da043429cbbe41c512f976105719f6d0e538c",
+  "example": "complete-postgres",
+  "file": "terraform-aws-modules--terraform-aws-rds--complete-postgres.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/kms/aws": "1.5.0",
+   "registry.opentofu.org/terraform-aws-modules/security-group/aws": "5.3.1",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-rds",
+  "tag": "v7.2.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "175da043429cbbe41c512f976105719f6d0e538c",
+  "example": "cross-region-replica-postgres",
+  "file": "terraform-aws-modules--terraform-aws-rds--cross-region-replica-postgres.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/kms/aws": "1.5.0",
+   "registry.opentofu.org/terraform-aws-modules/security-group/aws": "5.3.1",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-rds",
+  "tag": "v7.2.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "175da043429cbbe41c512f976105719f6d0e538c",
+  "example": "enhanced-monitoring",
+  "file": "terraform-aws-modules--terraform-aws-rds--enhanced-monitoring.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/security-group/aws": "5.3.1",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-rds",
+  "tag": "v7.2.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "175da043429cbbe41c512f976105719f6d0e538c",
+  "example": "groups",
+  "file": "terraform-aws-modules--terraform-aws-rds--groups.json.gz",
+  "modules": {},
+  "repository": "terraform-aws-modules/terraform-aws-rds",
+  "tag": "v7.2.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "175da043429cbbe41c512f976105719f6d0e538c",
+  "example": "replica-mysql",
+  "file": "terraform-aws-modules--terraform-aws-rds--replica-mysql.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/security-group/aws": "5.3.1",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-rds",
+  "tag": "v7.2.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "175da043429cbbe41c512f976105719f6d0e538c",
+  "example": "replica-postgres",
+  "file": "terraform-aws-modules--terraform-aws-rds--replica-postgres.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/security-group/aws": "5.3.1",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-rds",
+  "tag": "v7.2.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "175da043429cbbe41c512f976105719f6d0e538c",
+  "example": "role-association-postgres",
+  "file": "terraform-aws-modules--terraform-aws-rds--role-association-postgres.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/iam/aws//modules/iam-assumable-role": "5.28.0",
+   "registry.opentofu.org/terraform-aws-modules/iam/aws//modules/iam-policy": "5.28.0",
+   "registry.opentofu.org/terraform-aws-modules/lambda/aws": "8.13.4",
+   "registry.opentofu.org/terraform-aws-modules/security-group/aws": "4.17.2",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-rds",
+  "tag": "v7.2.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "175da043429cbbe41c512f976105719f6d0e538c",
+  "example": "s3-import-mysql",
+  "file": "terraform-aws-modules--terraform-aws-rds--s3-import-mysql.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/s3-bucket/aws": "5.18.0",
+   "registry.opentofu.org/terraform-aws-modules/security-group/aws": "5.3.1",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-rds",
+  "tag": "v7.2.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "652c0648a304e04bb53b5411874f519ace3585b6",
+  "example": "autoscaling",
+  "file": "terraform-aws-modules--terraform-aws-rds-aurora--autoscaling.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-rds-aurora",
+  "tag": "v10.4.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "652c0648a304e04bb53b5411874f519ace3585b6",
+  "example": "dsql",
+  "file": "terraform-aws-modules--terraform-aws-rds-aurora--dsql.json.gz",
+  "modules": {},
+  "repository": "terraform-aws-modules/terraform-aws-rds-aurora",
+  "tag": "v10.4.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "652c0648a304e04bb53b5411874f519ace3585b6",
+  "example": "global-cluster",
+  "file": "terraform-aws-modules--terraform-aws-rds-aurora--global-cluster.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-rds-aurora",
+  "tag": "v10.4.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "652c0648a304e04bb53b5411874f519ace3585b6",
+  "example": "limitless",
+  "file": "terraform-aws-modules--terraform-aws-rds-aurora--limitless.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-rds-aurora",
+  "tag": "v10.4.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "652c0648a304e04bb53b5411874f519ace3585b6",
+  "example": "multi-az",
+  "file": "terraform-aws-modules--terraform-aws-rds-aurora--multi-az.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-rds-aurora",
+  "tag": "v10.4.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "652c0648a304e04bb53b5411874f519ace3585b6",
+  "example": "mysql",
+  "file": "terraform-aws-modules--terraform-aws-rds-aurora--mysql.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/kms/aws": "4.2.2",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws//modules/vpc-endpoints": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-rds-aurora",
+  "tag": "v10.4.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "652c0648a304e04bb53b5411874f519ace3585b6",
+  "example": "postgresql",
+  "file": "terraform-aws-modules--terraform-aws-rds-aurora--postgresql.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/kms/aws": "4.2.2",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-rds-aurora",
+  "tag": "v10.4.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "652c0648a304e04bb53b5411874f519ace3585b6",
+  "example": "s3-import",
+  "file": "terraform-aws-modules--terraform-aws-rds-aurora--s3-import.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/s3-bucket/aws": "5.18.0",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-rds-aurora",
+  "tag": "v10.4.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "652c0648a304e04bb53b5411874f519ace3585b6",
+  "example": "serverless",
+  "file": "terraform-aws-modules--terraform-aws-rds-aurora--serverless.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-rds-aurora",
+  "tag": "v10.4.2",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "20863dab73fd48244752522fd131eef3a4318c9c",
+  "example": "complete",
+  "file": "terraform-aws-modules--terraform-aws-redshift--complete.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/s3-bucket/aws": "5.18.0",
+   "registry.opentofu.org/terraform-aws-modules/security-group/aws//modules/redshift": "5.3.1",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-redshift",
+  "tag": "v7.1.1",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "65413ddedcd584e8e7601bc72792a827ec773c23",
+  "example": "account-public-access",
+  "file": "terraform-aws-modules--terraform-aws-s3-bucket--account-public-access.json.gz",
+  "modules": {},
+  "repository": "terraform-aws-modules/terraform-aws-s3-bucket",
+  "tag": "v5.18.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "65413ddedcd584e8e7601bc72792a827ec773c23",
+  "example": "acl",
+  "file": "terraform-aws-modules--terraform-aws-s3-bucket--acl.json.gz",
+  "modules": {},
+  "repository": "terraform-aws-modules/terraform-aws-s3-bucket",
+  "tag": "v5.18.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "65413ddedcd584e8e7601bc72792a827ec773c23",
+  "example": "bucket-policies",
+  "file": "terraform-aws-modules--terraform-aws-s3-bucket--bucket-policies.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/kms/aws": "4.2.2"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-s3-bucket",
+  "tag": "v5.18.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "65413ddedcd584e8e7601bc72792a827ec773c23",
+  "example": "complete",
+  "file": "terraform-aws-modules--terraform-aws-s3-bucket--complete.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/kms/aws": "4.2.2"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-s3-bucket",
+  "tag": "v5.18.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "65413ddedcd584e8e7601bc72792a827ec773c23",
+  "error": "plan: Invalid Attribute Value Match: Attribute bucket must be in the format [bucket_name]--[azid]--x-s3. Use the aws_s3_bucket resource to manage general purpose buckets, got: ex-directory-bucket--az1--x-s3",
+  "example": "directory-bucket",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/kms/aws": "4.2.2"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-s3-bucket",
+  "tag": "v5.18.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "65413ddedcd584e8e7601bc72792a827ec773c23",
+  "example": "file-system",
+  "file": "terraform-aws-modules--terraform-aws-s3-bucket--file-system.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/iam/aws//modules/iam-role": "6.12.0",
+   "registry.opentofu.org/terraform-aws-modules/security-group/aws": "6.0.0",
+   "registry.opentofu.org/terraform-aws-modules/vpc/aws": "6.9.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-s3-bucket",
+  "tag": "v5.18.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "65413ddedcd584e8e7601bc72792a827ec773c23",
+  "example": "inventory-and-analytics",
+  "file": "terraform-aws-modules--terraform-aws-s3-bucket--inventory-and-analytics.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/kms/aws": "4.2.2"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-s3-bucket",
+  "tag": "v5.18.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "65413ddedcd584e8e7601bc72792a827ec773c23",
+  "example": "notification",
+  "file": "terraform-aws-modules--terraform-aws-s3-bucket--notification.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/lambda/aws": "8.13.4",
+   "registry.opentofu.org/terraform-aws-modules/sns/aws": "7.2.0"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-s3-bucket",
+  "tag": "v5.18.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "65413ddedcd584e8e7601bc72792a827ec773c23",
+  "example": "object",
+  "file": "terraform-aws-modules--terraform-aws-s3-bucket--object.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/kms/aws": "4.2.2"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-s3-bucket",
+  "tag": "v5.18.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "65413ddedcd584e8e7601bc72792a827ec773c23",
+  "example": "s3-replication",
+  "file": "terraform-aws-modules--terraform-aws-s3-bucket--s3-replication.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/kms/aws": "4.2.2"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-s3-bucket",
+  "tag": "v5.18.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "65413ddedcd584e8e7601bc72792a827ec773c23",
+  "example": "table-bucket",
+  "file": "terraform-aws-modules--terraform-aws-s3-bucket--table-bucket.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/kms/aws": "4.2.2"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-s3-bucket",
+  "tag": "v5.18.0",
+  "tofu": "1.13.0"
+ },
+ {
+  "commit": "65413ddedcd584e8e7601bc72792a827ec773c23",
+  "example": "vectors",
+  "file": "terraform-aws-modules--terraform-aws-s3-bucket--vectors.json.gz",
+  "modules": {
+   "registry.opentofu.org/terraform-aws-modules/kms/aws": "4.2.2"
+  },
+  "repository": "terraform-aws-modules/terraform-aws-s3-bucket",
+  "tag": "v5.18.0",
+  "tofu": "1.13.0"
+ }
+]
