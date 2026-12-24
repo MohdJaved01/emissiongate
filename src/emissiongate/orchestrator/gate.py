@@ -128,7 +128,7 @@ class PlanFiles:
         for side, path in self.files():
             real = path.resolve()
             inside = checkout is not None and real.is_relative_to(checkout.resolve())
-            if inside or any((parent / ".git").exists() for parent in real.parents):
+            if inside or any((place / ".git").exists() for place in (real, *real.parents)):
                 found.append(f"{side} plan ({path}) is inside a checkout; write it outside of one")
         return found
 
@@ -795,7 +795,7 @@ class Gate:
         if plans.base is not None or (several and s.projects):
             c.base_files = self._read_code(c, "base", self.base_ref)
         digests: set[str] = set()
-        listed = {p.name: p for p in s.projects} if several else {}
+        listed = {p.stem: p for p in s.projects} if several else {}
         outcomes = [
             self._from_plan(c, s, listed.get(n, Project(name=n)), x, digests) for n, x in sets
         ]
@@ -816,7 +816,7 @@ class Gate:
             )
             return []
         found = projects.select(s.projects, c.base_files, c.head_files, names).projects
-        return [Outcome(p, reason="there is no plan for it") for p in found if p.name not in given]
+        return [Outcome(p, reason="there is no plan for it") for p in found if p.stem not in given]
 
     def _from_plan(
         self, c: _Ctx, s: Settings, project: Project, plans: PlanFiles, digests: set[str]

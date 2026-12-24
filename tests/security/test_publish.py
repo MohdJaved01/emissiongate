@@ -292,6 +292,9 @@ def test_acknowledgement_is_looked_up_by_the_publisher(tmp_path: Path) -> None:
         (lambda d: d.update(repo="someone/else"), "repository"),
         (lambda d: d["result"].update(pr_number=0), "pull request"),
         (lambda d: d.update(schema_version=2), "schema"),
+        (lambda d: d["result"]["projections"][0].update(project="hidden"), "does not list"),
+        (lambda d: d["result"].update(projects=[{"name": "app"}]), "does not list"),
+        (lambda d: d["result"].update(projects=[{"name": "a"}, {"name": "a"}]), "name of their"),
     ],
 )
 @respx.mock
@@ -812,3 +815,55 @@ def test_the_check_says_where_the_breakdown_is(tmp_path: Path) -> None:
 def test_a_token_is_not_sent_to_a_strange_address(url: str) -> None:
     with pytest.raises(ScmError, match="API address"):
         GitHub("test-token-not-real", REPO, url)
+
+
+# ---- several projects (GATE §3c) ----
+
+
+def _partial(after: float, name: str = "app", reason: str = "plan failed: x") -> dict:
+    """One project evaluated and one not. The status is what a forged evaluation would claim."""
+    doc = _evaluation(after=after, status="pass")
+    r = doc["result"]
+    r["projects"] = [{"name": name, "dir": "app"}, {"name": "data", "reason": reason}]
+    for row in r["changes"] + r["projections"]:
+        row["project"] = name
+    return doc
+
+
+@respx.mock
+def test_a_project_that_was_not_evaluated_cannot_be_reported_as_a_pass(tmp_path: Path) -> None:
+    api = Api()
+    run = _publish(tmp_path, _artefact(tmp_path, _partial(0.0)))
+    assert (run.status, run.conclusion) == ("not_evaluated", "failure")
+    assert "### `data`: not evaluated" in api.comments[0]
+    assert "1 not evaluated" in api.checks[0]["output"]["summary"]
+
+
+@respx.mock
+def test_accepting_an_increase_does_not_accept_what_nobody_has_seen(tmp_path: Path) -> None:
+    api = Api()
+    api.accepted_by_alice()
+    run = _publish(tmp_path, _artefact(tmp_path, _partial(150.0)))
+    assert (run.status, run.conclusion) == ("not_evaluated", "failure")
+    assert "accepted by @alice" in api.comments[0].replace("\\", "")
+
+
+@respx.mock
+def test_a_broken_project_does_not_hide_an_increase_where_that_is_neutral(tmp_path: Path) -> None:
+    Api()
+    repo = _policy_repo(
+        tmp_path, "not_evaluated_conclusion: failure", "not_evaluated_conclusion: neutral"
+    )
+    run = _publish(tmp_path, _artefact(tmp_path, _partial(150.0)), config_repo=repo)
+    assert (run.status, run.conclusion) == ("ack_required", "failure")
+
+
+@respx.mock
+def test_project_names_and_reasons_are_escaped(tmp_path: Path) -> None:
+    api = Api()
+    bad = "@org/admins <img src=x>\n## fake [click](https://evil.example)"
+    _publish(tmp_path, _artefact(tmp_path, _partial(150.0, name=bad, reason=bad)))
+    for body in (api.comments[0], api.checks[0]["output"]["summary"]):
+        assert "\n## fake" not in body
+        outside = re.sub(r"`[^`]*`", "", body)
+        assert "<img" not in outside and "@org" not in outside and "](https://evil" not in outside

@@ -169,10 +169,10 @@ class ConsumerConfig(_Strict):
     @model_validator(mode="after")
     def _projects_differ(self) -> ConsumerConfig:
         found = [p.project() for p in self.projects]
-        names = [p.name for p in found]
-        twice = sorted({n for n in names if names.count(n) > 1})
+        names = [p.stem for p in found]  # `a/b` and `a-b` would have the same plan file
+        twice = [p.name for p in found if names.count(p.stem) > 1]
         if twice:
-            raise ValueError(f"projects: two have the name {twice[0]!r}; give them a `name`")
+            raise ValueError(f"projects: two have the name {twice[-1]!r}; give them a `name`")
         return self
 
     @model_validator(mode="after")

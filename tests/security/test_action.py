@@ -206,6 +206,27 @@ def test_plans_are_mounted_read_only_and_never_copied(tmp_path: Path, names: lis
     assert not list((tmp_path / "emissiongate").rglob("*plan*"))  # it holds secrets
 
 
+def test_a_directory_of_plans_is_mounted_whole(tmp_path: Path) -> None:
+    """One plan for each project (GATE §3c)."""
+    (tmp_path / "my plans").mkdir()
+    (tmp_path / "my plans" / "app.json").write_text("{}", encoding="utf-8")
+    proc = _run("evaluate", tmp_path, PLAN_JSON=(tmp_path / "my plans").as_posix())
+    assert proc.returncode == 0, proc.stderr
+    (gate,) = [c for c in _calls(tmp_path) if " gate --ci " in c]
+    assert "/my plans,dst=/plans/plan-json,readonly " in gate
+    assert "--plan-json /plans/plan-json" in gate.split(" gate --ci ")[1]
+    assert not list((tmp_path / "emissiongate").rglob("app.json"))
+
+
+@pytest.mark.parametrize("where", ["estate", "other", "other/deep"])
+def test_a_directory_of_plans_inside_a_checkout_is_refused(tmp_path: Path, where: str) -> None:
+    (tmp_path / "other" / ".git").mkdir(parents=True)
+    (tmp_path / where).mkdir(parents=True, exist_ok=True)
+    proc = _run("evaluate", tmp_path, PLAN_JSON=(tmp_path / where).as_posix())
+    assert proc.returncode == 1 and "outside any checkout" in proc.stderr
+    assert not [c for c in _calls(tmp_path) if "docker run" in c]
+
+
 @pytest.mark.parametrize("where", ["estate", "other/deep"])
 def test_a_plan_inside_a_checkout_is_refused(tmp_path: Path, where: str) -> None:
     (tmp_path / "other" / ".git").mkdir(parents=True)

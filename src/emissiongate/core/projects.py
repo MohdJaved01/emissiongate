@@ -32,6 +32,11 @@ class Project:
     def plain(self) -> bool:
         return not self.dir and self.workspace is None and not self.var_files
 
+    @property
+    def stem(self) -> str:
+        """The name of its plan file, without `.json`: a file name cannot have a `/`."""
+        return self.name.replace("/", "-")
+
 
 @dataclass
 class Folder:
@@ -133,11 +138,14 @@ def select(
         )
         for folder in (every if any(not loaded_by_tofu(p) for p in paths) else ())
     }
+    named = {f for p in known for f in p.var_files}
     out, seen, users = [], set(), Counter[str]()
     for project in known:
         reach = used(project.dir, sides[0]) | used(project.dir, sides[1])
         users.update(reach)
-        mine = {p for p in paths if owners[p] in reach or p in project.var_files}
+        # A variable file that projects name is theirs, not of every workspace of its directory.
+        mine = {p for p in paths if owners[p] in reach and not (_loose(p) and p in named)}
+        mine |= {p for p in paths if p in project.var_files}
         mine |= {
             p
             for p in paths

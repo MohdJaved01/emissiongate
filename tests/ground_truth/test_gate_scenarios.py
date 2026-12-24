@@ -223,3 +223,103 @@ def test_invalid_hcl_is_not_evaluated_and_passes(tmp_path, estate, pr_repo) -> N
     assert run.result.status == "not_evaluated"
     assert run.exit_code == 0
     assert "Invalid expression" in (run.comment or "")
+
+
+# ---- a monorepo (E3 "done when": three projects, one comment, three sections) ----
+
+PROVIDER = 'provider "aws" {\n  region = %s\n}\n'
+FLEET = """resource "aws_launch_template" "web" {
+  name_prefix   = "web-"
+  image_id      = "ami-0synthetic"
+  instance_type = var.type
+}
+
+resource "aws_autoscaling_group" "web" {
+  min_size           = 1
+  max_size           = 20
+  desired_capacity   = var.size
+  availability_zones = ["eu-west-1a"]
+  launch_template {
+    id      = aws_launch_template.web.id
+    version = aws_launch_template.web.latest_version
+  }
+}
+
+variable "type" {}
+variable "size" {}
+"""
+MODULE = 'module "web" {{\n  source = "../modules/web"\n  type   = {type}\n  size   = {size}\n}}\n'
+
+
+@pytest.fixture(scope="module")
+def monorepo(tmp_path_factory) -> Path:
+    """Four projects, two of them workspaces of one directory. The pull request changes three."""
+    repo = tmp_path_factory.mktemp("monorepo")
+    variables = 'variable "region" {\n  default = "eu-west-1"\n}\n'
+    by_env = 'terraform.workspace == "prod" ? var.size : 1'
+    files = {
+        "modules/web/main.tf": FLEET,
+        "app/main.tf": PROVIDER % "var.region"
+        + variables
+        + MODULE.format(type='"m5.large"', size=2),
+        "data/main.tf": PROVIDER % '"eu-west-1"'
+        + 'variable "size" {}\n'
+        + MODULE.format(type='"m5.xlarge"', size=by_env),
+        "data/env/prod.tfvars": "size = 4\n",
+        "data/env/test.tfvars": "size = 4\n",
+        "network/main.tf": PROVIDER % '"eu-west-1"'
+        + 'resource "aws_vpc" "main" {\n  cidr_block = "10.0.0.0/16"\n}\n',
+        "quiet/main.tf": PROVIDER % '"eu-west-1"' + 'data "aws_caller_identity" "me" {}\n',
+        ".emissiongate/config.yml": """version: 1
+projects:
+  - {dir: app}
+  - {dir: data, workspace: prod, var_files: [env/prod.tfvars]}
+  - {dir: data, workspace: test, var_files: [env/test.tfvars]}
+  - {dir: network}
+  - {dir: quiet}
+""",
+    }
+
+    def write(changed: dict[str, str]) -> None:
+        for name, text in changed.items():
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(text, encoding="utf-8", newline="\n")
+
+    write(files)
+    _git(repo, "init", "-b", "main", "-q")
+    _git(repo, "config", "user.email", "test@example.invalid")
+    _git(repo, "config", "user.name", "gate-test")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "base")
+    _git(repo, "checkout", "-q", "-b", "change")
+    write(
+        {
+            "app/main.tf": files["app/main.tf"].replace("size   = 2", "size   = 6"),
+            "data/env/prod.tfvars": "size = 3\n",
+            "network/main.tf": files["network/main.tf"].replace("10.0", "10.1"),
+        }
+    )
+    _git(repo, "commit", "-qam", "change")
+    return repo
+
+
+def test_a_monorepo_gets_one_comment_with_a_section_for_each_changed_project(
+    tmp_path, monorepo
+) -> None:
+    settings = dataclasses.replace(load_settings(ROOT), cwd=ROOT, runs_dir=tmp_path / "runs")
+    run = Gate(settings, monorepo, "main", "change", config_from_base=True).run()
+    r = run.result
+    assert [p.name for p in r.projects] == ["app", "data (prod)", "network"], run.comment
+    assert not any(p.reason for p in r.projects)
+    assert [run.comment.count(f"\n### `{p.name}`") for p in r.projects] == [1, 1, 1]
+    rows = {p.project: p for p in r.projections}
+    # the workspace and its variable file: 4 to 3. With another workspace it would be 1 to 1.
+    data, app = rows["data (prod)"], rows["app"]
+    assert data.kg_co2e_yr_after / data.kg_co2e_yr_before == pytest.approx(3 / 4)
+    assert app.kg_co2e_yr_after / app.kg_co2e_yr_before == pytest.approx(3)
+    assert app.address == data.address == "module.web.aws_autoscaling_group.web"
+    assert r.net_kg_co2e_yr == pytest.approx(
+        sum(p.kg_co2e_yr_after - p.kg_co2e_yr_before for p in r.projections)
+    )
+    ev, _, _ = load_evaluation(run.run_dir / "evaluation.json")
+    assert ev.result == r

@@ -145,6 +145,11 @@ def load_evaluation(path: Path) -> tuple[GateEvaluation, str, int]:
     r = ev.result
     if r.status == "accepted" or r.accepted_by is not None or r.accepted_reason is not None:
         raise InvalidEvaluation("an evaluation cannot carry an acceptance")
+    names = {p.name for p in r.projects}
+    if len(names) != len(r.projects) or "" in names:
+        raise InvalidEvaluation("evaluation has projects without a name of their own")
+    if any(x.project not in (names or {""}) for x in [*r.changes, *r.projections, *r.suggestions]):
+        raise InvalidEvaluation("evaluation has a figure for a project it does not list")
     for p in r.projections:
         if any((getattr(p, f) or 0.0) < 0 for f in KG_FIELDS):
             raise InvalidEvaluation("evaluation has a negative emissions figure")

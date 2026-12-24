@@ -70,6 +70,22 @@ two. They replace the first two steps of the Diff Collector: the gate then runs 
 the pull request. The rest is the same, except that there are no suggestions, because the gate cannot plan
 them. How to use it, with recipes: [PLAN_JSON.md](PLAN_JSON.md).
 
+### 3c. Several projects (ADR-0039)
+
+A project is a directory that is planned on its own, perhaps with a workspace and variable files. The gate evaluates every
+project whose code, modules or variable files the pull request changes, and posts one comment with a section for each.
+
+- **Which projects there are:** those listed in the configuration ([CONFIGURATION.md](CONFIGURATION.md)). Without a list,
+  the top directory and every directory with a provider, backend or cloud block that no other directory calls as a module.
+- **Thresholds apply to the total** of the pull request.
+- **If one project cannot be evaluated, the check is "not evaluated"** and the other sections are still shown. If their
+  increase needs an acknowledgement, the check says that instead. An acknowledgement alone does not make the check pass while a
+  project is unread.
+- **Changed code that no project uses** makes the result "not evaluated", unless the projects are listed; then it is a note.
+- **Not available with several projects:** observed loads from telemetry. A directory that several projects use gets no
+  suggestions.
+- Each project takes two plans. A file outside a project that its code reads by a computed name is not noticed.
+
 ### Carbon-relevant attributes
 
 Resources are read in every module. Instances of one resource (`count`, `for_each`) are one row with their
@@ -105,7 +121,8 @@ with `for_each` over an object in which some groups take a template from the pla
 lists the references of all of them together.
 
 Region comes from the resource itself when the plan has it (its `region` attribute or ARN), then from its
-provider: a constant region, or the one region the provider's other resources are in. The availability zone
+provider: a constant region, a variable the plan has a value for, or the one region the provider's other resources
+are in. A variable counts only if the code says exactly `var.NAME`. The availability zone
 comes last. If none settles it, the resource is "not quantified", and the comment says that a move to
 another region would not show. A value the plan does not
 give is never replaced by a default: a group pinned to an older launch template version is "not quantified" too, and
@@ -129,6 +146,7 @@ so is a node group without `instance_types`, although AWS has a default. A chang
 | Failure | Response | Check |
 |---|---|---|
 | a given plan file is missing, refused or incomplete | comment "not evaluated" with the reason; nothing from the plan is quoted | ❌ fail (`gate.not_evaluated_conclusion`) |
+| one of several projects cannot be planned or read | its section says why, the others are shown; an acknowledgement does not cover it | ❌ fail (`gate.not_evaluated_conclusion`), or "acknowledgement required" if the rest needs one |
 | plan fails on base or head | comment "not evaluated: plan failed", stderr tail in the ledger | pass (neutral) |
 | instance type or region not in the factors file, or an accelerator without power figures (`inf`, `trn`, …) | resource listed as "not quantified"; coverage shown | follows thresholds on what was quantified |
 | no telemetry for a changed resource | treated as new: assumption band | as computed |

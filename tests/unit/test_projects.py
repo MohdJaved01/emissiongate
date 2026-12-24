@@ -116,7 +116,7 @@ CONFIGURED = (
 @pytest.mark.parametrize(
     ("changed", "names"),
     [
-        (["app/prod.tfvars"], ["app (prod)", "app (dev)"]),
+        (["app/prod.tfvars"], ["app (prod)"]),  # not of the other workspace
         (["app/main.tf"], ["app (prod)", "app (dev)"]),
         (["envs/prod/main.tf"], ["prod"]),
         (["envs/dev/main.tf"], []),  # not in the list, so not a project

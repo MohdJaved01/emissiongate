@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 from emissiongate.cli import app
 from emissiongate.config import PACKAGE_DATA, load_yaml
 from emissiongate.core.consumer import MAX_BYTES, ConfigError, Gate, merge, parse, schema
+from emissiongate.core.projects import Project
 
 ROOT = Path(__file__).resolve().parents[2]
 POLICY = load_yaml(PACKAGE_DATA / "policy.yaml")
@@ -185,3 +186,45 @@ def test_the_documented_example_is_valid_and_the_defaults_are_the_packages() -> 
     assert set(documented) == set(Gate.model_fields)
     for key in ("warn_kg_co2e_yr", "ack_kg_co2e_yr", "assumed_gpu_utilisation", "max_suggestions"):
         assert float(documented[key]) == default[key]
+
+
+def test_projects_are_read() -> None:
+    body = """projects:
+  - dir: .
+  - {dir: apps/web/, workspace: prod, var_files: [prod.tfvars, ../common.tfvars]}
+  - {dir: apps/web, name: web test, workspace: test}
+"""
+    assert [p.project() for p in config(body).projects] == [
+        Project("", "."),
+        Project(
+            "apps/web", "apps/web (prod)", "prod", ("apps/web/prod.tfvars", "apps/common.tfvars")
+        ),
+        Project("apps/web", "web test", "test"),
+    ]
+    assert config("").projects == []
+
+
+@pytest.mark.parametrize(
+    ("body", "why"),
+    [
+        ("[{dir: ../other}]", "inside the repository"),
+        ("[{dir: a/../../other}]", "inside the repository"),
+        ("[{dir: /etc}]", "inside the repository"),
+        ("[{dir: 'C:/x'}]", "inside the repository"),
+        ("[{dir: 'a\\\\b'}]", "inside the repository"),
+        ("[{dir: a, var_files: [../../x.tfvars]}]", "inside the repository"),
+        ("[{dir: a, var_files: [secrets.txt]}]", "not a .tfvars"),
+        ("[{dir: a}, {dir: ./a/}]", "two have the name"),
+        ("[{dir: a}, {dir: b, name: a}]", "two have the name"),
+        ("[{dir: a/b}, {dir: a-b}]", "two have the name"),  # one plan file for both
+        ("[{dir: a, workspace: '-x'}]", "workspace"),
+        ("[{dir: a, workspace: '../x'}]", "workspace"),
+        ("[{dir: a, name: 'a`b'}]", "name"),
+        ("[{dir: a, name: '<b>'}]", "name"),
+        ("[{name: a}]", "dir"),
+        ("[{dir: a, varfiles: []}]", "varfiles"),
+    ],
+)
+def test_a_project_that_is_unclear_is_refused(body: str, why: str) -> None:
+    with pytest.raises(ConfigError, match=why):
+        config(f"projects: {body}")

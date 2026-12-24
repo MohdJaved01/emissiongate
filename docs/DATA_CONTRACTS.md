@@ -249,6 +249,7 @@ class ResourceChange(Frozen):
         default_factory=dict
     )  # instance_type, desired_capacity, region, ...
     after: dict[str, str] = Field(default_factory=dict)
+    project: str = ""  # the name in GateResult.projects; "" when that is empty
 
 
 class Projection(Frozen):
@@ -267,6 +268,7 @@ class Projection(Frozen):
     provenance: list[Provenance]
     quantified: bool = True
     reason: str | None = None  # why not quantified
+    project: str = ""
 
 
 class GateSuggestion(Frozen):
@@ -280,6 +282,16 @@ class GateSuggestion(Frozen):
     kg_co2e_yr_delta_low: float | None = None  # assumed basis only
     kg_co2e_yr_delta_high: float | None = None
     ledger_event_id: int | None = None
+    project: str = ""
+
+
+class ProjectResult(Frozen):
+    """One of several root modules that a pull request changes (GATE §3c, ADR-0039)."""
+
+    name: str
+    dir: str = ""  # from the top of the repository; "" for the top, or a plan made elsewhere
+    workspace: str | None = None
+    reason: str | None = None  # why it was not evaluated; None if it was
 
 
 class GateResult(Frozen):
@@ -293,6 +305,7 @@ class GateResult(Frozen):
     changes: list[ResourceChange]
     projections: list[Projection]
     suggestions: list[GateSuggestion]
+    projects: list[ProjectResult]  # empty: one project, without a name
     accepted_by: str | None = None
     accepted_reason: str | None = None
     ledger_run_id: str
@@ -322,7 +335,7 @@ class GateEvaluation(Frozen):
     reason: str | None = None  # why not evaluated
     notes: list[str] = Field(default_factory=list)
     comment: bool  # False only when the plan had no resource changes at all
-    sources: dict[str, list[SourceBlock]] = Field(default_factory=dict)  # by projection address
+    sources: dict[str, list[SourceBlock]] = Field(default_factory=dict)  # by address, or "project: address" (`in_project`)
     runtime_s: float
     energy_wh: float | None = None
     energy_label: Literal["measured", "estimated"] | None = None

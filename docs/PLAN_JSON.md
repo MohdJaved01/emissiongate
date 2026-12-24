@@ -16,6 +16,10 @@ sources or other providers.
 | `--plan-json plan.json` | the resources before and after applying this plan | you plan the pull request against real state |
 | `--base-plan a.json --head-plan b.json` | the states the two plans end in | the figure must be the pull request's alone |
 
+**Several projects:** give a directory instead of a file, with one `.json` file for each project. The file's name is the
+project's name, at most 100 letters, digits, spaces and `._-()`. The comment then has a section for each. With `--base-plan` and
+`--head-plan`, both directories need the same names.
+
 One plan against real state measures **what applying it would do**. That includes changes that were merged
 but not applied yet, and undoing changes made by hand. The comment says so.
 
@@ -29,6 +33,9 @@ tofu plan -out=plan.bin && tofu show -json plan.bin > plan.json
   Read it in the job that made it. Do not upload it, commit it or print it.
 - Write it **outside any git checkout**, for example to a temporary directory. With `--ci` the gate
   refuses one inside a checkout, because a pull request could have committed it.
+- **If one project's plan fails, stop the job.** The gate sees only the files in the directory, and cannot know that one is missing.
+  It can if your [configuration](CONFIGURATION.md#several-projects) lists the projects: name each file after its project, with `-` for
+  `/`, and a changed project without a plan is "not evaluated". The top directory then needs a `name`.
 - **Plan everything, never with `-target`.** The gate refuses a plan that ended in an error, and a Terraform
   1.8 or later plan that says it is incomplete. An OpenTofu plan made with `-target` does not say so, and the
   gate cannot tell: what was left out is missing from the result.
@@ -61,6 +68,18 @@ If you already have a plan job, add two steps to it: write the plan as JSON, and
           path: . # the checkout: fetch-depth 0, persist-credentials false
           plan-json: ${{ runner.temp }}/plan.json
           data-origin: customer
+```
+
+For several projects, write one file for each and give the directory. `set -e` stops the job if one plan fails:
+
+```yaml
+      - run: |
+          set -e
+          mkdir "$RUNNER_TEMP/plans"
+          for dir in network app; do
+            (cd "$dir" && tofu init -input=false && tofu plan -input=false -lock=false -out="$RUNNER_TEMP/plan.bin")
+            (cd "$dir" && tofu show -json "$RUNNER_TEMP/plan.bin" > "$RUNNER_TEMP/plans/$dir.json")
+          done
 ```
 
 The publish workflow waits for a workflow named `emissiongate-gate` in the file `emissiongate-gate.yml`. For
@@ -117,22 +136,23 @@ When an acknowledgement is needed, the plan step fails. After the label and the 
 the target branch's `.emissiongate/config.yml`, over the shipped ones ([CONFIGURATION.md](CONFIGURATION.md)).
 
 Atlantis runs this once per project, and each run updates the same comment, so the last project's
-result is the one that stays. Use it where a pull request plans one project. One comment for several
-projects is an E3 item.
+result is the one that stays. Use it where a pull request plans one project. For several, plan them in one CI job and give
+the gate the directory.
 
 ### Terramate
 
 Terramate has no step after a plan. Run the gate as a second command over the same stacks, as its own
 [preview workflow](https://terramate.io/docs/cli/automation/github-actions/preview-workflow) does. In
-GitHub Actions, with one changed stack:
+GitHub Actions:
 
 ```bash
+mkdir "$RUNNER_TEMP/plans"
 terramate run --changed -- tofu plan -input=false -out=out.otplan
-terramate run --changed -- bash -c 'tofu show -json out.otplan > "$RUNNER_TEMP/plan.json"'
+terramate run --changed -- bash -c 'name="${PWD#"$GITHUB_WORKSPACE"/}"; tofu show -json out.otplan > "$RUNNER_TEMP/plans/${name//\//-}.json"'
 ```
 
-Then run the Action's step as above. With several changed stacks the second command overwrites the file, so
-name it after the stack and run the Action once for each; again, one comment holds one result.
+Then run the Action's step as above with `plan-json: ${{ runner.temp }}/plans`. Each file is named after its stack's directory,
+with `-` for `/`. Skip the Action when no stack has changed: an empty directory is "not evaluated".
 
 ### HCP Terraform and Terraform Enterprise
 

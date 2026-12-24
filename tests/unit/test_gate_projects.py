@@ -130,7 +130,7 @@ def repository(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
     for n, commit in enumerate(("base", "head")):
-        for name in ("app", "data"):
+        for name in ("app", "live/data"):
             (repo / name).mkdir(parents=True, exist_ok=True)
             text = f'provider "aws" {{\n  region = var.region\n}}\nlocals {{\n  n = {n}\n}}\n'
             text += 'resource "aws_autoscaling_group" "web" {}\n'
@@ -144,7 +144,9 @@ def repository(tmp_path: Path) -> Path:
 
 
 def configured(settings, tmp_path: Path, plans: PlanFiles) -> GateRun:  # noqa: F811
-    s = dataclasses.replace(settings, projects=(Project("app", "app"), Project("data", "data")))
+    s = dataclasses.replace(
+        settings, projects=(Project("app", "app"), Project("live/data", "live/data"))
+    )
     run = Gate(s, repository(tmp_path), "main~1", "main", plans=plans)
     run._trusted_settings = lambda *_: (s, *Gate._trusted_settings(run, *_)[1:])  # type: ignore[method-assign]
     return run.run()
@@ -153,7 +155,7 @@ def configured(settings, tmp_path: Path, plans: PlanFiles) -> GateRun:  # noqa: 
 def test_a_changed_project_without_a_plan_is_not_evaluated(settings, tmp_path: Path) -> None:  # noqa: F811
     run = configured(settings, tmp_path, PlanFiles(folder(tmp_path, "all", app=fleet(6, 7))))
     assert run.result.status == "not_evaluated"
-    assert "### `data`: not evaluated" in run.comment
+    assert "### `live/data`: not evaluated" in run.comment
     assert "there is no plan for it" in run.comment
 
 
@@ -173,8 +175,9 @@ def test_the_region_of_a_project_can_be_a_variable(settings, tmp_path: Path) -> 
             variables={"region": {"value": "eu-west-1"}, "name": {"value": name}},
         )
 
-    plans = PlanFiles(folder(tmp_path, "all", app=doc("app"), data=doc("data")))
+    plans = PlanFiles(folder(tmp_path, "all", **{"app": doc("app"), "live-data": doc("data")}))
     r: GateResult = configured(settings, tmp_path, plans).result
+    assert [p.name for p in r.projects] == ["app", "live/data"]
     assert [p.quantified for p in r.projections] == [True, True]
     assert all(c.after["region"] == "eu-west-1" for c in r.changes if c.address == WEB)
     p: Projection = r.projections[0]

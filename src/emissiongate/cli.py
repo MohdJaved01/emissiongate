@@ -339,7 +339,8 @@ def gate(
         None,
         "--plan-json",
         help="Read this plan, made against real state, instead of planning: the output of "
-        "`tofu show -json` or `terraform show -json`. It holds secrets: do not upload it.",
+        "`tofu show -json` or `terraform show -json`. Or a directory with one file for each "
+        "project, named after it. It holds secrets: do not upload it.",
     ),
     base_plan: Path | None = typer.Option(
         None, "--base-plan", help="With --head-plan: compare two plans, one of each configuration."

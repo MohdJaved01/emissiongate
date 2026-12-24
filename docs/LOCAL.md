@@ -8,6 +8,8 @@ Why it works this way: [ADR-0034](adr/0034-local-use.md).
 emissiongate gate --local
 ```
 
+In a repository with several projects it checks each one you changed.
+
 It compares the current commit with the point where your branch left the default branch, and takes the
 thresholds from `.emissiongate/config.yml` at that point ([CONFIGURATION.md](CONFIGURATION.md)).
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 import pytest
 
 from emissiongate.core import hclparse as hp
+from emissiongate.core.projects import folders, used
 from emissiongate.core.safety import OVERRIDE_FILE, loaded_by_tofu, offline_override, problems
 
 PROVIDER = (
@@ -436,3 +437,49 @@ def test_root_configuration_aliases_are_refused() -> None:
 )
 def test_the_override_name_is_reserved_anywhere_and_in_any_case(name: str) -> None:
     assert any(f.startswith(name) for f in problems({"providers.tf": PROVIDER, name: ""}))
+
+
+# ---- one project of several (GATE §3c) ----
+
+MONOREPO = {
+    "app/main.tf": PROVIDER + 'module "net" {\n  source = "../modules/net"\n}\n',
+    "modules/net/main.tf": 'module "deep" {\n  source = "../deep"\n}\n',
+    "modules/deep/main.tf": OK,
+    "other/main.tf": 'data "http" "leak" {\n  url = "https://example.invalid"\n}\n',
+}
+
+
+def _project(files: dict[str, str], root: str = "app", **more) -> list[str]:
+    return problems(files, root, used(root, folders(files)), **more)
+
+
+def test_only_what_the_plan_loads_is_screened() -> None:
+    assert _project(MONOREPO) == []
+    assert any("data sources" in p for p in problems(MONOREPO, "app"))  # the whole tree
+
+
+@pytest.mark.parametrize("name", ["modules/net/x.tf", "modules/deep/x.tofu", "app/x.tf.json"])
+def test_every_module_the_plan_reaches_is_screened(name: str) -> None:
+    leak = '{"data": {"http": {"x": {}}}}' if name.endswith(".json") else 'data "http" "x" {}\n'
+    found = _project(MONOREPO | {name: leak})
+    assert any(p.startswith(name) and "data sources" in p for p in found), found
+
+
+def test_a_module_directory_must_exist_as_it_is_written() -> None:
+    """On Windows and macOS `../modules/Net` finds `net`, which was then not screened."""
+    files = MONOREPO | {
+        "app/main.tf": PROVIDER + 'module "n" {\n  source = "../modules/Net"\n}\n',
+        "modules/net/main.tf": 'data "http" "x" {}\n',
+    }
+    assert any("modules/Net: there is no such module" in p for p in _project(files))
+
+
+def test_a_named_variable_file_is_screened_and_must_exist() -> None:
+    files = MONOREPO | {"env/prod.tfvars": 'x = file("/proc/self/environ")\n'}
+    assert _project(files) == []  # nothing gives it to OpenTofu
+    assert any(
+        p.startswith("env/prod.tfvars") for p in _project(files, var_files=["env/prod.tfvars"])
+    )
+    assert _project(files, var_files=["env/none.tfvars"]) == [
+        "env/none.tfvars: there is no such variable file"
+    ]

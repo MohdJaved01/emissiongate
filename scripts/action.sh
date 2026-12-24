@@ -78,16 +78,19 @@ report() {  # $1: image, $2: status when the run left no result
 }
 
 plan_file() {  # $1: name, $2: path. Checked here: inside the container every path looks right.
-  local file dir
+  local file dir to="/plans/$1.json"
   file="$(realpath -e "$2")" || fail "$1 is missing: did the step that writes it run?"
-  [[ -f "$file" && "$file" != *,* ]] || fail "$1 must be a plain file, without a comma in its path"
+  if [ -d "$file" ]; then to="/plans/$1"; fi  # one plan for each project
+  [[ ( -f "$file" || -d "$file" ) && "$file" != *,* ]] \
+    || fail "$1 must be a plain file or a directory, without a comma in its path"
   dir="$file"
-  while [ "$dir" != "$(dirname "$dir")" ]; do
-    dir="$(dirname "$dir")"
+  while :; do
     [ ! -e "$dir/.git" ] || fail "$1 must be outside any checkout, for example in \$RUNNER_TEMP"
+    [ "$dir" != "$(dirname "$dir")" ] || break
+    dir="$(dirname "$dir")"
   done
-  plans+=(--mount "type=bind,src=$file,dst=/plans/$1.json,readonly")
-  options+=("--$1" "/plans/$1.json")
+  plans+=(--mount "type=bind,src=$file,dst=$to,readonly")
+  options+=("--$1" "$to")
 }
 
 org_config() {  # the organisation's defaults, from the workflow and never from the pull request
