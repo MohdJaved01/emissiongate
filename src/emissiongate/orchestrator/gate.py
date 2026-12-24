@@ -1109,19 +1109,18 @@ class Gate:
                 tf_address=unit.address,
             )
             # The same guardrails as a sweep's pull request (invariant 6).
-            own = [(u.tags, u.unclear_tags) for u in unit.instances or (unit,)]
-            allowed, blocked, suppressed = self._guardrails(c, resource, own)
+            tags = [(u.tags, u.unclear_tags) for u in unit.instances or (unit,)]
+            tags += [(a | b, x | y) for a, x in tags for b, y in view.tags_of_templates(unit)]
+            allowed, blocked, suppressed = self._guardrails(c, resource, tags)
             template_name = _own_template(unit, head, files_here)
             template_address = f"{locate.TEMPLATE}.{template_name}"
             template_file = template_name and locate.file_of(files_here, template_address)
             edits: list[str] = []  # what may be done to the launch template
-            if template_file:  # its own tags count too, and those of what it starts
-                its = view.template_tags.get(template_address) or [({}, frozenset("*"))]
-                both = [(a | b, x | y) for a, x in own for b, y in its]
+            if template_file:  # it may be suppressed by its own name
                 as_template = resource.model_copy(
                     update={"resource_id": template_name, "tf_address": template_address}
                 )
-                edits, more, others = self._guardrails(c, as_template, both)
+                edits, more, others = self._guardrails(c, as_template, tags)
                 edits = [i for i in edits if i in allowed]
                 blocked = sorted({*blocked, *more})
                 suppressed = sorted({*suppressed, *others})
@@ -1146,9 +1145,7 @@ class Gate:
                 state = pj.UnitState(arm, unit.count, unit.region, unit.hours_per_year)
                 params = {"target_instance_type": arm, "image_param": "ami_arm64"}
                 options.append(("graviton", params, state, u_cpu))
-            if not unit.schedules and all(
-                c.policy.schedule_allowed(u.tags) for u in unit.instances or (unit,)
-            ):
+            if not unit.schedules and all(c.policy.schedule_allowed(known) for known, _ in tags):
                 hours = pj.hours_per_year([(on_cron, "", 1), (off_cron, "", 0)])
                 params = {
                     "on_cron": on_cron,

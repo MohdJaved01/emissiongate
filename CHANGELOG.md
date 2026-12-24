@@ -29,7 +29,7 @@ The gate reads infrastructure code as people write it. Evaluate and publish must
 ### Fixed
 
 - A group's launch template is found when a module names it through a local, an output or a `dynamic` block.
-- A launch template with a protected tag of its own gets no suggestion.
+- A group whose launch template has a protected tag gets no suggestion. This includes tags for instances and a provider's `default_tags`.
 
 ## [0.2.0]
 

@@ -407,7 +407,9 @@ def test_suggestions_on_code_that_people_wrote(tmp_path, extra: str | None) -> N
     found = {s.template: s for s in run.result.suggestions}
     assert run.result.status in ("pass", "warn", "ack_required"), run.comment
     if extra:  # it may not be edited, or an edit of template.tf would not have the effect
-        assert set(found) <= {"schedule"}
+        protected = "override" not in extra  # and so is what the group starts
+        assert set(found) == (set() if protected else {"schedule"}), run.comment
+        assert ("policy limits the suggestions" in run.comment) == protected
         return
     assert set(found) == {"schedule", "graviton"}, run.comment
     diff = found["graviton"].diff

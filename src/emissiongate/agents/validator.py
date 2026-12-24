@@ -20,14 +20,12 @@ from emissiongate.contracts import (
     PullRequestDraft,
     Resource,
 )
-from emissiongate.core import locate, patches, planjson
+from emissiongate.core import locate, patches, planjson, projection
 from emissiongate.core.interventions import ResourceFacts
+from emissiongate.core.patches._common import tf_name
 from emissiongate.tools.tf import Workspace
 
 RepairFn = Callable[[Candidate, PatchDecision, PlanResult, int], PatchDecision | None]
-
-
-EFFECT = ("rightsize", "graviton", "schedule")  # fixes that change the figure of a plan
 
 
 @dataclass
@@ -89,23 +87,76 @@ def _edits_only_it(estate_dir: Path, resource: Resource, template: str) -> str |
     return None
 
 
-def _has_effect(
-    before: dict | None, after: dict | None, resource: Resource, d: PatchDecision
-) -> bool:
+def _guarded(
+    ctx: RunContext, resource: Resource, template: str, now: dict | None
+) -> tuple[str | None, tuple[str, ...]]:
+    """(Why the tags of the group's launch template refuse a fix, what they forbid in one). The
+    bill has the group's own tags only; the plan of the code has the template's (invariant 6)."""
+    if not (resource.tf_address or "").startswith("aws_autoscaling_group."):
+        return None, ()
+    try:
+        view = diff_collector.view(planjson.planned(now or {}))
+    except (planjson.PlanError, RecursionError):
+        return "the code cannot be planned as it is", ()
+    units = [u for u in view.units.values() if u.group == resource.tf_address]
+    if not units:
+        return "the plan of the code does not show it", ()
+    names = [resource]
+    if template in ("rightsize", "graviton"):  # they edit it, and it may be suppressed by its name
+        address = f"{locate.TEMPLATE}.{tf_name(resource)}"
+        names.append(resource.model_copy(update={"tf_address": address}))
+    forbid: list[str] = []
+    for known, unclear in {repr(t): t for u in units for t in view.tags_of_templates(u)}.values():
+        tags = resource.tags | known
+        for r in names:
+            found = ctx.policy.evaluate(r.model_copy(update={"tags": tags}), ctx.today, unclear)
+            if template not in found.allowed:
+                why = ", ".join((*found.blocked_by, *found.suppressed_by))
+                return f"its launch template is protected: {why}"[:300], ()
+            forbid += found.forbid
+        if template == "schedule" and not ctx.policy.schedule_allowed(tags):
+            return "its launch template is of an environment without schedules", ()
+    return None, tuple(sorted(set(forbid)))
+
+
+def _changed(before: planjson.Side, after: planjson.Side) -> tuple[set[str], dict[str, dict]]:
+    """(addresses that a fix adds, removes or changes, what they are after it)."""
+    old, new = ({i.address: i.raw for i in side.instances} for side in (before, after))
+    return {a for a in old.keys() | new.keys() if old.get(a) != new.get(a)}, new
+
+
+def _has_effect(before: dict | None, after: dict | None, r: Resource, d: PatchDecision) -> bool:
     """Whether the plan of a fix changes this resource as decided, and nothing else with a figure.
     An override file, for example, would leave the fix without effect."""
-    if d.template not in EFFECT:
-        return True
     try:
-        views = [diff_collector.view(planjson.planned(doc or {})) for doc in (before, after)]
-        unit = diff_collector.only_change(views[0], views[1], resource.tf_address or "")
-    except (planjson.PlanError, RecursionError):
+        old, new = planjson.planned(before or {}), planjson.planned(after or {})
+        changed, now = _changed(old, new)
+        name = tf_name(r)
+        if d.template == "time_shift":
+            up, down = (f"aws_autoscaling_schedule.{name}_{x}" for x in ("up", "down"))
+            return changed == {up, down} and now[up]["recurrence"] == d.params["start_cron"]
+        if d.template == "storage_tier":
+            address = f"aws_s3_bucket_lifecycle_configuration.{name}"
+            ((rule,), (move,)) = now[address]["rule"], now[address]["rule"][0]["transition"]
+            return (
+                changed == {address}
+                and not rule.get("expiration")
+                and (str(move["days"]), move["storage_class"])
+                == (str(int(d.params["transition_days"])), d.params["storage_class"])
+            )
+        views = diff_collector.view(old), diff_collector.view(new)
+        unit = diff_collector.only_change(*views, r.tf_address or "")
+        if unit is None or unit.missing:
+            return False
+        if d.template == "schedule":  # one that is there already, in a module say, would compete
+            was = views[0].units[unit.address]
+            on, off = d.params["on_cron"], d.params["off_cron"]
+            hours = projection.hours_per_year([(on, "", 1), (off, "", 0)])
+            return not (was.schedules or was.missing) and abs(unit.hours_per_year - hours) < 0.5
+        size = (unit.instance_type or "").removeprefix("db.")
+        return size == d.params["target_instance_type"].removeprefix("db.")
+    except (planjson.PlanError, RecursionError, LookupError, TypeError, ValueError, AttributeError):
         return False
-    target = d.params.get("target_instance_type")
-    return unit is not None and (
-        target is None
-        or (unit.instance_type or "").removeprefix("db.") == target.removeprefix("db.")
-    )
 
 
 def validate(
@@ -123,7 +174,28 @@ def validate(
     assert resource.tf_file is not None
     # as bytes: `read_text` would turn Windows line endings into a change of every line
     original = (ctx.estate_dir / resource.tf_file).read_bytes().decode("utf-8")
+
+    def ledger_commands(start: int, attempt: int) -> None:
+        for cmd in ws.history[start:]:
+            ctx.ledger.append(
+                state=ctx.state,
+                kind="tool_call",
+                agent="validator",
+                tool=f"tofu.{cmd.args[0]}",
+                duration_ms=cmd.duration_ms,
+                attempt=attempt,
+                detail={"candidate_id": candidate.candidate_id, "exit_code": cmd.exit_code},
+            )
+
+    if ctx.budget is not None:
+        ctx.budget.check()
+    start = len(ws.history)
+    before = ws.baseline()[1]  # of the code without a fix; it is planned once for all of them
+    ledger_commands(start, 1)
     v.error = _edits_only_it(ctx.estate_dir, resource, decision.template)
+    if not v.error:
+        v.error, more = _guarded(ctx, resource, decision.template, before)
+        forbid = (*forbid, *more)
     if v.error:
         ctx.ledger.append(
             state=ctx.state,
@@ -134,6 +206,8 @@ def validate(
         return v
     inject = "bad-param" in ctx.inject and candidate.intervention == "graviton"
     for attempt in range(1, max_attempts + 1):
+        if ctx.budget is not None:
+            ctx.budget.check()
         try:
             files = patches.render(
                 decision.template,
@@ -147,18 +221,8 @@ def validate(
             v.error = f"render failed: {exc}"
             break
         start = len(ws.history)
-        before = ws.baseline()[1] if decision.template in EFFECT else None
         result, plan = ws.check_json(files, attempt=attempt)
-        for cmd in ws.history[start:]:
-            ctx.ledger.append(
-                state=ctx.state,
-                kind="tool_call",
-                agent="validator",
-                tool=f"tofu.{cmd.args[0]}",
-                duration_ms=cmd.duration_ms,
-                attempt=attempt,
-                detail={"candidate_id": candidate.candidate_id, "exit_code": cmd.exit_code},
-            )
+        ledger_commands(start, attempt)
         v.attempts.append(result)
         event = ctx.ledger.append(
             state=ctx.state,

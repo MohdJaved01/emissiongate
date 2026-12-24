@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 
 import plandocs as d
 import pytest
 
 from emissiongate.agents.collector import scan_terraform
-from emissiongate.agents.validator import _edits_only_it, _has_effect
+from emissiongate.agents.validator import _edits_only_it, _guarded, _has_effect, validate
+from emissiongate.config import load_settings
 from emissiongate.contracts import PatchDecision, Resource
+from emissiongate.core.policy import Policy
+from emissiongate.orchestrator.budget import BudgetExceeded
 
 GROUP = 'resource "aws_autoscaling_group" "%s" {\n  launch_template {\n    id = %s\n  }\n}\n'
 TEMPLATE = 'resource "aws_launch_template" "web" {\n  instance_type = "m5.large"\n}\n'
@@ -87,8 +92,8 @@ def test_a_template_is_edited_only_for_its_one_group(
     assert _edits_only_it(tmp_path, web(), "schedule") is None  # it leaves the template alone
 
 
-def planned(size: str, other: str = "m5.large", **extra: dict) -> dict:
-    found, configs = [], []
+def planned(size: str, other: str = "m5.large", more: tuple = (), **extra: dict) -> dict:
+    found, configs = list(more), []
     for name, kind in (("web", size), ("api", other)):
         t, g = f"aws_launch_template.{name}", f"aws_autoscaling_group.{name}"
         block = [{"id": f"lt-{name}"}]
@@ -132,3 +137,195 @@ def test_the_effect_shows_also_where_the_region_is_a_variable() -> None:
         rationale="test",
     )
     assert _has_effect(before, after, web(), decision)
+
+
+BILLED = {"Environment": "staging", "Owner": "web"}  # what the bill says of the group
+
+
+def with_template(unknown: dict | None = None, defaults: bool = False, **given: object) -> dict:
+    """The plan of the group `web`, whose launch template has these arguments."""
+    t, g = "aws_launch_template.web", "aws_autoscaling_group.web"
+    refs = {"launch_template": [{"id": d.refs(f"{t}.id", t)}]}
+    values = d.template("m5.large") | {"tags": None, "tag_specifications": []} | given
+    made = d.change(t, "create", None, values)
+    made["change"]["after_unknown"] = unknown or {}
+    plan = d.plan(
+        [made],
+        resources=[d.resource(t, values), d.resource(g, d.asg(2))],
+        configs=[d.config(t), d.config(g, refs)],
+    )
+    if defaults:
+        for provider in plan["configuration"]["provider_config"].values():
+            provider["expressions"]["default_tags"] = [{"tags": d.refs("var.tags")}]
+    return plan
+
+
+def guarded(tmp_path: Path, plan: dict | None, template: str, *suppressed: dict) -> str | None:
+    s = load_settings(tmp_path, ci=True)
+    policy = Policy.from_docs(s.policy(), s.suppressions() | {"suppressions": list(suppressed)})
+    ctx = SimpleNamespace(policy=policy, today=date(2026, 12, 24))
+    group = web().model_copy(update={"tags": BILLED})
+    return _guarded(ctx, group, template, plan)[0]  # type: ignore[arg-type]
+
+
+PROTECTED = {"Criticality": "prod-critical"}
+
+
+@pytest.mark.parametrize("template", ["graviton", "rightsize", "schedule", "time_shift"])
+@pytest.mark.parametrize(
+    "plan",
+    [
+        with_template(tags=PROTECTED),
+        with_template(tags={}, tags_all=PROTECTED),  # the provider's default_tags
+        with_template(tag_specifications=[{"resource_type": "instance", "tags": {"Role": "DR"}}]),
+        with_template({"tags": {"Role": True}}, tags={"Name": "x"}),  # known after apply
+        with_template({"tags_all": True}, defaults=True),
+        with_template(
+            {"tag_specifications": [{"tags": {"Role": True}}]}, tag_specifications=[{"tags": {}}]
+        ),
+        None,
+    ],
+)
+def test_a_protected_template_protects_its_group(
+    tmp_path: Path, plan: dict | None, template: str
+) -> None:
+    assert guarded(tmp_path, plan, template)
+
+
+def test_other_tags_of_a_template_change_nothing(tmp_path: Path) -> None:
+    # As the AWS provider plans it: without any tags, `tags_all` is always known after apply only.
+    plans = [
+        with_template({"tags_all": True}),
+        with_template({"tags": {"Name": True}}, tags={"Team": "x"}),
+    ]
+    for template in ("graviton", "rightsize", "schedule"):
+        assert [guarded(tmp_path, p, template) for p in plans] == [None, None]
+    production = with_template(tags={"Environment": "production"})
+    assert "without schedules" in (guarded(tmp_path, production, "schedule") or "")
+
+
+def test_a_template_is_suppressed_by_its_name(tmp_path: Path) -> None:
+    no = {"resource_id": "aws_launch_template.web", "intervention": "graviton", "label": "no"}
+    assert "no:graviton" in (guarded(tmp_path, with_template(), "graviton", no) or "")
+    assert guarded(tmp_path, with_template(), "schedule", no) is None
+
+
+def fix(template: str, **params: str) -> PatchDecision:
+    return PatchDecision(
+        candidate_id=f"web:{template}", template=template, params=params, rationale="test"
+    )
+
+
+def action(name: str, size: int, cron: str) -> dict:
+    return d.resource(
+        f"aws_autoscaling_schedule.{name}",
+        {
+            "autoscaling_group_name": "web",
+            "recurrence": cron,
+            "time_zone": "Etc/UTC",
+            "min_size": size,
+            "max_size": size,
+            "desired_capacity": size,
+            "end_time": None,
+        },
+    )
+
+
+ON, OFF_AT, LATER = "0 7 * * 1-5", "0 19 * * 1-5", "0 9 * * 1-5"
+PAIR = (action("web_up", 2, ON), action("web_down", 0, OFF_AT))
+MOVED = (action("web_up", 2, LATER), action("web_down", 0, "0 21 * * 1-5"))
+NEW = (action("web_on", 2, ON), action("web_off", 0, OFF_AT))
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "shown"),
+    [
+        ((), NEW, True),
+        ((), (), False),
+        ((), (action("web_on", 2, LATER), NEW[1]), False),  # other hours than decided
+        (PAIR, NEW, False),  # there is one already, in a module for example
+    ],
+)
+def test_a_schedule_must_show_its_hours(before: tuple, after: tuple, shown: bool) -> None:
+    d_ = fix("schedule", on_cron=ON, off_cron=OFF_AT, time_zone="Etc/UTC", min_on="2")
+    plans = planned("m5.large", more=before), planned("m5.large", more=after)
+    assert _has_effect(*plans, web(), d_) is shown
+
+
+@pytest.mark.parametrize(
+    ("after", "shown"),
+    [
+        (MOVED, True),
+        (PAIR, False),  # an override file gives the old times again
+        ((MOVED[0], PAIR[1]), False),
+        ((*MOVED, action("other", 1, ON)), False),
+    ],
+)
+def test_a_moved_schedule_must_show_its_times(after: tuple, shown: bool) -> None:
+    plans = planned("m5.large", more=PAIR), planned("m5.large", more=after)
+    assert _has_effect(*plans, web(), fix("time_shift", start_cron=LATER)) is shown
+
+
+def lifecycle(days: int = 30, expiration: list | None = None, name: str = "logs") -> dict:
+    move = [{"days": days, "storage_class": "STANDARD_IA"}]
+    rule = {"id": "emissiongate-tier", "transition": move, "expiration": expiration or []}
+    return d.resource(f"aws_s3_bucket_lifecycle_configuration.{name}", {"rule": [rule]})
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "shown"),
+    [
+        ((), (lifecycle(),), True),
+        ((), (), False),
+        ((), (lifecycle(days=60),), False),
+        ((), (lifecycle(expiration=[{"days": 90}]),), False),
+        ((), (lifecycle(), lifecycle(name="other")), False),
+        ((lifecycle(),), (lifecycle(),), False),
+    ],
+)
+def test_a_storage_tier_must_show_its_rule(before: tuple, after: tuple, shown: bool) -> None:
+    bucket = Resource(
+        resource_id="logs", kind="s3", region="eu-west-1", tags={}, tf_address="aws_s3_bucket.logs"
+    )
+    decision = fix("storage_tier", transition_days="30", storage_class="STANDARD_IA")
+    plans = d.plan(resources=list(before)), d.plan(resources=list(after))
+    assert _has_effect(*plans, bucket, decision) is shown
+
+
+@pytest.mark.parametrize("left", [0, 1])
+def test_no_plan_is_made_after_the_ceiling(tmp_path: Path, left: int) -> None:
+    """Invariant 9: before the plan of the code as it is, and again before each attempt."""
+    done: list[str] = []
+
+    class Budget:
+        checks = 0
+
+        def check(self) -> None:
+            self.checks += 1
+            if self.checks > left:
+                raise BudgetExceeded("max_run_seconds", 2, 1)
+
+    class Space:
+        history: tuple = ()
+
+        def baseline(self) -> tuple:
+            done.append("baseline")
+            return None, with_template()
+
+        def check_json(self, files: dict, attempt: int) -> tuple:
+            raise AssertionError("no attempt may start")
+
+    s = load_settings(tmp_path, ci=True)
+    ctx = SimpleNamespace(
+        estate_dir=estate(tmp_path, a__tf=OWN + TEMPLATE),
+        policy=Policy.from_docs(s.policy(), s.suppressions()),
+        today=date(2026, 12, 24),
+        budget=Budget(),
+        inject=(),
+    )
+    facts = SimpleNamespace(resource=web().model_copy(update={"tags": BILLED}))
+    candidate = SimpleNamespace(candidate_id="web:schedule", intervention="schedule")
+    decision = fix("schedule", on_cron=ON, off_cron=OFF_AT, time_zone="Etc/UTC", min_on="2")
+    with pytest.raises(BudgetExceeded):
+        validate(ctx, Space(), facts, candidate, decision, (), None, 3)  # type: ignore[arg-type]
+    assert done == ["baseline"] * left

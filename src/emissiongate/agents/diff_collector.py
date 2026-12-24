@@ -89,6 +89,13 @@ class PlanView:
         default_factory=dict
     )
 
+    def tags_of_templates(self, unit: Unit) -> list[tuple[dict[str, str], frozenset[str]]]:
+        """Of every launch template a unit is started from: they protect what it runs too."""
+        used = [
+            ".".join(filter(None, p)) for p in unit.parts if p[1].startswith(f"{locate.TEMPLATE}.")
+        ]
+        return [t for x in used for t in self.template_tags.get(x) or [({}, frozenset("*"))]]
+
 
 @dataclass
 class Comparison:
@@ -101,14 +108,16 @@ class Comparison:
 def _tags(values: dict) -> dict[str, str]:
     if isinstance(values.get("tag"), list):
         pairs = [(t.get("key"), t.get("value")) for t in values["tag"] if isinstance(t, dict)]
-    else:
-        tags = values.get("tags")
-        pairs = list(tags.items()) if isinstance(tags, dict) else []
+    else:  # `tags_all` has the provider's `default_tags` too
+        maps = [values.get("tags_all"), values.get("tags")]
+        pairs = [pair for m in maps if isinstance(m, dict) for pair in m.items()]
     return {str(k): str(v) for k, v in pairs if k is not None and v is not None}
 
 
-def _unclear_tags(values: dict, raw: dict) -> frozenset[str]:
-    """Tags whose value is unknown or sensitive. `raw` still has what `values` hides."""
+def _unclear_tags(values: dict, raw: dict, unknown: dict, defaults: bool) -> frozenset[str]:
+    """Tags whose value is unknown or sensitive. `raw` still has what `values` hides. A resource
+    without tags always has an unknown `tags_all`: it says something only if a provider has
+    `defaults`."""
     if "tag" in values or "tag" in raw:
         tags = values.get("tag")
         if not isinstance(tags, list):
@@ -117,21 +126,37 @@ def _unclear_tags(values: dict, raw: dict) -> frozenset[str]:
             (t.get("key"), t.get("value")) if isinstance(t, dict) else (None,) * 2 for t in tags
         ]
     else:
-        tags = values.get("tags")
-        if "tags" not in values or (tags is None and raw.get("tags") is not None):
+        if "tags" not in values:
             return frozenset("*")
-        pairs = list(tags.items()) if isinstance(tags, dict) else []
+        pairs = []
+        for key in ("tags", "tags_all"):
+            tags, later = values.get(key), unknown.get(key)
+            if (later is True and (key == "tags" or defaults)) or (
+                tags is None and raw.get(key) is not None
+            ):
+                return frozenset("*")
+            pairs += list(tags.items()) if isinstance(tags, dict) else []
+            pairs += [(k, None) for k, v in later.items() if v] if isinstance(later, dict) else []
     return frozenset("*" if k is None else str(k) for k, v in pairs if k is None or v is None)
 
 
-def _template_tags(values: dict, raw: dict) -> list[tuple[dict[str, str], frozenset[str]]]:
-    out = [(_tags(values), _unclear_tags(values, raw))]
-    given = values.get("tag_specifications")
-    if given is None and raw.get("tag_specifications") is None and "tag_specifications" in values:
+def _template_tags(
+    i: planjson.Instance, defaults: bool
+) -> list[tuple[dict[str, str], frozenset[str]]]:
+    """The tags of a launch template, and those it gives to what it starts."""
+    key = "tag_specifications"
+    out = [(_tags(i.values), _unclear_tags(i.values, i.raw, i.unknown, defaults))]
+    given, raw, later = i.values.get(key), i.raw.get(key), i.unknown.get(key)
+    if given is None and raw is None and key in i.values:
         return out
-    if not isinstance(given, list) or not all(isinstance(x, dict) for x in given):
+    if not isinstance(given, list) or not all(isinstance(x, dict) for x in [*given, *(raw or [])]):
         return [*out, ({}, frozenset("*"))]
-    return out + [(_tags(x), _unclear_tags(x, {})) for x in given]
+    if not isinstance(later, list) or len(later) != len(given):
+        later = [{}] * len(given)
+    return out + [
+        (_tags(x), _unclear_tags(x, r, u if isinstance(u, dict) else {}, False))
+        for x, r, u in zip(given, raw, later, strict=True)
+    ]
 
 
 def view(side: planjson.Side) -> PlanView:
@@ -140,10 +165,11 @@ def view(side: planjson.Side) -> PlanView:
     used: set[str] = set()
     elsewhere: set[str] = set()
     template_tags: dict[str, list[tuple[dict[str, str], frozenset[str]]]] = {}
+    defaults = side.config is None or side.config.default_tags
     for i in side.instances:
         v = i.values
         if i.type == locate.TEMPLATE:
-            template_tags.setdefault(i.group, []).extend(_template_tags(v, i.raw))
+            template_tags.setdefault(i.group, []).extend(_template_tags(i, defaults))
         gaps: list[str] = [i.problem] if i.problem else []
         unit = Unit(
             i.address,
@@ -153,7 +179,7 @@ def view(side: planjson.Side) -> PlanView:
             i.group,
             i.module,
             tags=_tags(v),
-            unclear_tags=_unclear_tags(v, i.raw),
+            unclear_tags=_unclear_tags(v, i.raw, i.unknown, defaults),
             raw=(i.raw,),
             parts=((i.module, i.short),),
         )
