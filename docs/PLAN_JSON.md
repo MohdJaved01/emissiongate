@@ -49,13 +49,13 @@ pull requests from forks, and give the job a role that can read the state and th
 
 Copy [`emissiongate-gate.plan-json.yml`](../examples/workflows/emissiongate-gate.plan-json.yml) as
 `emissiongate-gate.yml`, and [`emissiongate-publish.yml`](../examples/workflows/emissiongate-publish.yml),
-to `.github/workflows/` on the default branch. In both, replace the zeros with the same full commit SHA.
+to `.github/workflows/` on the default branch. Both must name the same commit.
 
 If you already have a plan job, add two steps to it: write the plan as JSON, and run the Action.
 
 ```yaml
       - run: tofu show -json plan.bin > "$RUNNER_TEMP/plan.json"
-      - uses: MohdJaved01/emissiongate@0000000000000000000000000000000000000000 # a full commit SHA
+      - uses: MohdJaved01/emissiongate@89c97740c7fe728c80a65652b20c4ca8215d5f7f # v0.2.0
         with:
           command: evaluate
           path: . # the checkout: fetch-depth 0, persist-credentials false

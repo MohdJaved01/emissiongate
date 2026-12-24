@@ -133,6 +133,8 @@ jobs:
         run: |
           notes="$RUNNER_TEMP/notes.md"
           scripts/release_check.sh "$GITHUB_REF_NAME" "$notes" > /dev/null
+          # The changelog's links are relative to the repository, a release page is not in it.
+          sed -i "s#](docs/#](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/#g" "$notes"
           {
             echo
             echo "**Image:** \`$IMAGE\`"

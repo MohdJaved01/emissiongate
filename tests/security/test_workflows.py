@@ -204,16 +204,20 @@ def test_the_example_workflows_use_the_action_as_it_expects() -> None:
     action = yaml.safe_load((ROOT / "action.yml").read_text(encoding="utf-8"))
     required = {k for k, v in action["inputs"].items() if v.get("required")}
     used = {}
+    pins: set[tuple[str, str]] = set()
     for path in sorted(EXAMPLES.glob("*.yml")):
         steps = _steps(_load(path))
         (step,) = [s for s in steps if s.get("uses", "").startswith("MohdJaved01/emissiongate@")]
         assert required <= set(step["with"]) <= set(action["inputs"])
-        assert step["uses"].endswith("@" + "0" * 40)  # a placeholder that cannot run unpinned
+        pins |= set(
+            re.findall(r"emissiongate@([0-9a-f]{40}) # (v\d+\.\d+\.\d+)\n", path.read_text())
+        )
         used[step["with"]["command"]] = step["with"]
         checkout = steps[0]["with"]
         assert checkout["persist-credentials"] is False
         assert checkout["path"] == step["with"]["path"]
     assert set(used) == {"evaluate", "publish"}
+    assert len(pins) == 1  # evaluate and publish must be the same release, by its full SHA
     assert "github-token" in used["publish"] and "github-token" not in used["evaluate"]
 
 
