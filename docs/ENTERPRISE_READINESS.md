@@ -338,11 +338,13 @@ sections.
 
 ## E4 — Methodology, factors and the numbers organisations will quote  `[ ]`
 
-- [ ] **Reproducible extraction.** `factors/README.md` says the factors were extracted by script, but the
+- [x] **Reproducible extraction.** `factors/README.md` says the factors were extracted by script, but the
   script is not in the repository. Commit it.
   - Pin the upstream commit and record checksums.
   - Extract every instance type and region. Today there are 18 instance types, enough for the synthetic
     estate only.
+  *(24 Dec, brought forward because the E3 target needs it: `scripts/extract_factors.py`, 1,178 EC2 types and 304
+  RDS classes, ADR-0036.)*
 - [ ] **Update process.** A scheduled job opens a PR when upstream changes. Each upstream version gets a
   new file, an ADR, a golden re-run and a methodology-auditor review. Every figure keeps its version
   (already built).

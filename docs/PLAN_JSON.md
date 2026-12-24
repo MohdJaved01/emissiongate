@@ -7,7 +7,7 @@ sources or other providers.
 
 > [!WARNING]
 > Not for production use before 1.0; see [ENTERPRISE_READINESS.md](ENTERPRISE_READINESS.md). The factors
-> cover 18 AWS instance types today. Everything else is listed as "not quantified" or "not assessed".
+> are for AWS. A resource without a figure is listed as "not quantified" or "not assessed".
 
 ## Which plans to give it
 

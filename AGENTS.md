@@ -84,7 +84,7 @@ src/emissiongate/
                        core/consumer.py, ADR-0033), tofu/versions.tf (provider constraint),
                        grid/ (snapshot, CC BY 4.0), defaults.env
   report/              run report (HTML) + PR body (markdown) templates
-scripts/               generate_estate.py, check_agent_files.py, codex-cloud-install.sh
+scripts/               generate_estate.py, extract_factors.py, check_agent_files.py, codex-cloud-install.sh
 action.yml             the GitHub Action: evaluate | publish, in the image (ADR-0030; scripts/action.sh);
                        the workflows that use it are in examples/workflows/
 Dockerfile             the image: engine + pinned OpenTofu and provider (ADR-0028)

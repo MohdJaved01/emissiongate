@@ -1,4 +1,4 @@
-"""Golden values G5–G7, METHODOLOGY §6 (PR gate projections). 3 decimal places."""
+"""Golden values G5–G9, METHODOLOGY §6 (PR gate projections). 3 decimal places."""
 
 import pytest
 
@@ -55,6 +55,29 @@ def test_g7_region_move_observed(factors: Factors) -> None:
     assert p.kg_co2e_yr_before == g(27.446)
     assert p.kg_co2e_yr_after == g(0.720)
     assert round(p.kg_co2e_yr_after, 3) - round(p.kg_co2e_yr_before, 3) == g(-26.726)
+
+
+@pytest.mark.parametrize(
+    ("instance_type", "kwh", "kg", "low", "high"),
+    [
+        ("t3.medium", 27.123, 8.273, 6.229, 22.580),  # G8: burstable, at its baseline of 20%
+        ("m6i.xlarge", 84.313, 25.716, 12.324, 39.107),  # G9: a processor CCF does not rate
+    ],
+)
+def test_g8_g9_assumed_loads(
+    factors: Factors, instance_type: str, kwh: float, kg: float, low: float, high: float
+) -> None:
+    after = pj.UnitState(instance_type, 1, "eu-west-1", 8760.0)
+    p = pj.project("aws_instance.a", None, after, None, factors, GATE)
+    assert p.basis == "assumed"
+    assert (p.kwh_yr_delta, p.kg_co2e_yr_after) == (g(kwh), g(kg))
+    assert (p.kg_co2e_yr_after_low, p.kg_co2e_yr_after_high) == (g(low), g(high))
+
+
+def test_the_band_covers_a_baseline_outside_it(factors: Factors) -> None:
+    narrow = GATE | {"assumed_utilisation_band": [0, 0.3]}
+    assert pj.assumed_loads(factors, "t3.nano", GATE) == (0.05, 0.05, 0.90)
+    assert pj.assumed_loads(factors, "t3.2xlarge", narrow) == (0.0, 0.4, 0.4)
 
 
 def test_schedule_hours(factors: Factors) -> None:

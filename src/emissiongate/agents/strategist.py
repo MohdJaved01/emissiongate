@@ -32,7 +32,7 @@ Option = tuple[list[ParamOption], dict[str, str], iv.Valuation]
 def _rightsize(ctx: RunContext, f: iv.ResourceFacts, reasons: list[str]) -> Option | None:
     assert ctx.prices is not None
     allowed = iv.rightsize_options(
-        f, ctx.factors, ctx.policy.thresholds["rightsize_target_p95_max"]
+        f, ctx.factors, ctx.prices, ctx.policy.thresholds["rightsize_target_p95_max"]
     )
     if not allowed:
         reasons.append("rightsize: no smaller size keeps projected p95 under the limit")
@@ -44,7 +44,7 @@ def _rightsize(ctx: RunContext, f: iv.ResourceFacts, reasons: list[str]) -> Opti
 
 def _graviton(ctx: RunContext, f: iv.ResourceFacts, reasons: list[str]) -> Option | None:
     assert ctx.prices is not None
-    allowed = iv.graviton_options(f, ctx.factors)
+    allowed = iv.graviton_options(f, ctx.factors, ctx.prices)
     if not allowed:
         reasons.append("graviton: already arm64 or no arm64 equivalent in the factors file")
         return None

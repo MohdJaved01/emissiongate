@@ -7,6 +7,7 @@ Unknown instance types, processors or regions raise `FactorNotFound`; nothing is
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib.resources import files
@@ -15,8 +16,13 @@ from typing import Literal
 
 from emissiongate.contracts import Provenance
 
-FACTORS_FILE = "ccf_aws_f584c54.json"
-GRAVITON_PREFIX = "AWS Graviton"
+FACTORS_FILE = "ccf_aws_f584c54_all.json"
+ARM_PREFIXES = ("AWS Graviton", "Apple", "Nvidia Grace")
+# How a managed service names the EC2 type its node runs on. CCF's usage reports read them the same
+# way (`CostAndUsageReportsRow.ts`): the processor, vCPU and memory are the EC2 type's.
+_SERVICE_NAME = re.compile(
+    r"(?:(?:db|cache|ml|kafka|express)\.)?(?P<ec2>[^.]+\.[^.]+?)(?:\.(?:search|elasticsearch))?"
+)
 
 
 class FactorNotFound(LookupError):
@@ -42,6 +48,11 @@ class InstanceSpec:
     gpu_min_watts: float
     gpu_max_watts: float
     arch: Literal["x86_64", "arm64"]
+    baseline_cpu: float | None = None  # share of a burstable type's vCPUs it can use for good
+
+    @property
+    def burstable(self) -> bool:
+        return self.baseline_cpu is not None
 
     @property
     def family(self) -> str:
@@ -113,28 +124,46 @@ class Factors:
         return Sourced((float(p["min_watts"]), float(p["max_watts"]), p["kind"]), self.provenance())
 
     def processor_watts(self, names: list[str] | tuple[str, ...]) -> Sourced[tuple[float, float]]:
-        """Average min and max watts over several processors, as CCF does."""
+        """Average min and max watts over several processors, as CCF does.
+
+        For a processor that CCF names but does not rate, CCF uses its average over all processors.
+        """
         if not names:
             raise FactorNotFound("no processors given")
         mins, maxs = [], []
         for name in names:
-            lo, hi, _ = self.processor(name).value
+            if name in self._data["unrated_processors"]:
+                lo = self.constant("min_watts_per_vcpu_fallback").value
+                hi = self.constant("max_watts_per_vcpu_fallback").value
+            else:
+                lo, hi, _ = self.processor(name).value
             mins.append(lo)
             maxs.append(hi)
         return Sourced((sum(mins) / len(mins), sum(maxs) / len(maxs)), self.provenance())
 
     def has_instance(self, instance_type: str) -> bool:
-        return instance_type in self._data["instance_types"]
+        return self._ec2_type(instance_type) in self._data["instance_types"]
 
     def instance_types(self) -> list[str]:
-        return sorted(self._data["instance_types"])
+        """Every EC2 type and every RDS class with figures. Other services' names are read too
+        (`instance`), but CCF does not list which types they offer."""
+        return sorted([*self._data["instance_types"], *self._data["rds_instance_types"]])
+
+    @staticmethod
+    def _ec2_type(name: str) -> str:
+        m = _SERVICE_NAME.fullmatch(name)
+        return m["ec2"] if m else name
 
     def instance(self, instance_type: str) -> Sourced[InstanceSpec]:
+        ec2 = self._ec2_type(instance_type)
         try:
-            raw = self._data["instance_types"][instance_type]
+            raw = self._data["instance_types"][ec2]
         except KeyError as exc:
+            why = self._data["excluded_instance_types"].get(ec2)
             raise FactorNotFound(
-                f"instance type {instance_type!r} not in {self.file_name}"
+                f"instance type {instance_type!r}: {why}"
+                if why
+                else f"instance type {instance_type!r} not in {self.file_name}"
             ) from exc
         processors = tuple(raw["cpu"])
         lo, hi = self.processor_watts(processors).value
@@ -148,7 +177,7 @@ class Factors:
         if gpu:
             gpu_lo, gpu_hi, _ = self.processor(gpu).value
         arch: Literal["x86_64", "arm64"] = (
-            "arm64" if all(p.startswith(GRAVITON_PREFIX) for p in processors) else "x86_64"
+            "arm64" if all(p.startswith(ARM_PREFIXES) for p in processors) else "x86_64"
         )
         spec = InstanceSpec(
             instance_type=instance_type,
@@ -162,8 +191,17 @@ class Factors:
             gpu_min_watts=gpu_lo,
             gpu_max_watts=gpu_hi,
             arch=arch,
+            baseline_cpu=self._data["burstable_baseline"].get(ec2),
         )
         return Sourced(spec, self.provenance())
+
+    def assumed_cpu(self, instance_type: str) -> Sourced[float]:
+        """CPU load of a resource nobody has measured: CCF's average, and for a burstable type the
+        baseline it can keep up, as CCF does (METHODOLOGY §3b)."""
+        baseline = self.instance(instance_type).value.baseline_cpu
+        if baseline is not None:
+            return Sourced(baseline, self.provenance())
+        return self.constant("default_cpu_utilization")
 
     # ---- regions -------------------------------------------------------------------------------
 
