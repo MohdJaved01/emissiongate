@@ -236,8 +236,14 @@ class RunManifest(Frozen):
 UtilisationBasis = Literal["observed", "observed_projected", "assumed"]
 
 
+def in_project(project: str, address: str) -> str:
+    """One name for a resource of one of several projects: two may have the same address."""
+    return f"{project}\n{address}" if project else address
+
+
 class ResourceChange(Frozen):
     address: str  # "aws_autoscaling_group.legacy_worker"
+    project: str = ""  # its project's name, when the result has several (GateResult.projects)
     change: Literal["added", "removed", "changed", "unchanged"]
     carbon_relevant: bool
     before: dict[str, str] = Field(
@@ -248,6 +254,7 @@ class ResourceChange(Frozen):
 
 class Projection(Frozen):
     address: str
+    project: str = ""
     basis: UtilisationBasis
     kg_co2e_yr_before: float
     kg_co2e_yr_after: float  # central value
@@ -268,6 +275,7 @@ class Projection(Frozen):
 
 class GateSuggestion(Frozen):
     address: str
+    project: str = ""
     template: Intervention
     params: dict[str, str]
     kg_co2e_yr_delta_vs_head: float
@@ -284,6 +292,15 @@ class GateSuggestion(Frozen):
 PlanSource = Literal["sandbox", "plan-json", "plan-pair"]
 
 
+class ProjectResult(Frozen):
+    """One root module of several that a pull request changes (GATE §3c)."""
+
+    name: str
+    dir: str = ""  # from the top of the repository; "" for the top, or a plan made elsewhere
+    workspace: str | None = None
+    reason: str | None = None  # why it was not evaluated; None if it was
+
+
 class GateResult(Frozen):
     pr_number: int
     base_sha: str
@@ -295,6 +312,7 @@ class GateResult(Frozen):
     changes: list[ResourceChange]
     projections: list[Projection]
     suggestions: list[GateSuggestion]
+    projects: list[ProjectResult] = Field(default_factory=list)  # empty: one, without a name
     accepted_by: str | None = None
     accepted_reason: str | None = None
     ledger_run_id: str
@@ -326,7 +344,7 @@ class GateEvaluation(Frozen):
     reason: str | None = None  # why not evaluated
     notes: list[str] = Field(default_factory=list)
     comment: bool  # False only when the plan had no resource changes at all
-    sources: dict[str, list[SourceBlock]] = Field(default_factory=dict)  # by projection address
+    sources: dict[str, list[SourceBlock]] = Field(default_factory=dict)  # by `in_project`
     runtime_s: float
     energy_wh: float | None = None
     energy_label: Literal["measured", "estimated"] | None = None

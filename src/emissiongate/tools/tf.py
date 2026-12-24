@@ -141,18 +141,6 @@ def _writable(root: Path) -> None:
             path.chmod(0o644)
 
 
-def copy_folders(src: Path, dest: Path, folders: Iterable[str]) -> None:
-    """These directories of a repository, each with everything below it, at the same place."""
-    for folder in folders:
-        if (src / folder).is_dir():
-            shutil.copytree(
-                src / folder,
-                dest / folder,
-                ignore=shutil.ignore_patterns(*SKIP_NAMES, "*.tfstate"),
-                dirs_exist_ok=True,
-            )
-
-
 def copy_estate(src: Path, dest: Path) -> None:
     for item in src.iterdir():
         if item.name in SKIP_NAMES or item.name.endswith(".tfstate"):
@@ -184,12 +172,11 @@ class Workspace:
         cfg: TofuConfig,
         estate_dir: Path,
         folder: str = "",
-        folders: Iterable[str] = ("",),
         select: str | None = None,
         var_files: Iterable[str] = (),
     ) -> None:
-        """`folder` is the directory to plan, `folders` what it needs of the repository (""  is all
-        of it), `select` the OpenTofu workspace, and `var_files` paths from the top."""
+        """`folder` is the directory to plan, below `estate_dir`; `select` is the OpenTofu
+        workspace; `var_files` are paths from `estate_dir`."""
         self.cfg = cfg
         self.select = select
         self.var_args = tuple(
@@ -203,15 +190,7 @@ class Workspace:
         # tofu's home is outside the configuration it plans, so nothing in it can be read as input
         self._home = tempfile.TemporaryDirectory(prefix="eg-tofu-home-")
         self.home = Path(self._home.name)
-        wanted = set(folders)
-        if "" in wanted:
-            copy_estate(estate_dir, self.top)
-        else:
-            copy_folders(estate_dir, self.top, sorted(wanted))
-        for name in var_files:
-            if not (self.top / name).exists():
-                (self.top / name).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(estate_dir / name, self.top / name)
+        copy_estate(estate_dir, self.top)
         if cfg.sandbox:
             read_only(self.top)
         self.history: list[CommandResult] = []
@@ -300,8 +279,14 @@ class Workspace:
             steps = [
                 ("fmt", "-check", "-no-color"),
                 ("validate", "-no-color"),
-                ("plan", "-refresh=false", "-input=false", "-no-color", "-lock=false")
-                + self.var_args,
+                (
+                    "plan",
+                    "-refresh=false",
+                    "-input=false",
+                    "-no-color",
+                    "-lock=false",
+                    *self.var_args,
+                ),
             ]
             for step in steps:
                 result = self.run(*step)

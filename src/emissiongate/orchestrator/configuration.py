@@ -21,6 +21,7 @@ from emissiongate.core.consumer import ConfigError, ConsumerConfig
 from emissiongate.core.factors import FACTORS_FILE, Factors
 from emissiongate.core.ledger import Ledger
 from emissiongate.core.policy import Policy, PolicyError
+from emissiongate.core.projects import Project
 from emissiongate.core.verdict import conclusion
 from emissiongate.tools import gitrefs
 
@@ -146,6 +147,8 @@ def _read(
     names: list[str] = []
     if s.org_config is not None:
         config, digest = organisation(s.org_config)
+        if config.projects:
+            raise ConfigError("`projects` belongs in a repository's own configuration")
         configs.append(config)
         names.append(f"organisation:sha256:{digest}")
         ledger.append(
@@ -190,6 +193,7 @@ def _read(
     trusted = tmp / "trusted-config"
     trusted.mkdir(exist_ok=True)
     paths: dict[str, Path] = {}
+    projects: tuple[Project, ...] = ()
     for key, name in WHOLE.items():
         if name in blobs:
             (trusted / name).write_bytes(blobs[name])
@@ -198,13 +202,15 @@ def _read(
     if consumer.NAMES[0] in blobs:
         where = f"{FOLDER}/{consumer.NAMES[0]}"
         try:
-            configs.append(consumer.parse(blobs[consumer.NAMES[0]]))
+            own = consumer.parse(blobs[consumer.NAMES[0]])
         except ConfigError as exc:
             raise ConfigError(f"{where}: {exc}") from None
+        configs.append(own)
+        projects = tuple(p.project() for p in own.projects)
         names.append(f"commit:{sha}:{where}")
     if configs:
         for (key, name), doc in zip(WHOLE.items(), effective(s, configs), strict=True):
             (trusted / name).write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
             paths[f"{key}_path"] = trusted / name
             sources[key] = " + ".join([sources[key], *names])
-    return dataclasses.replace(s, **paths), sources
+    return dataclasses.replace(s, projects=projects, **paths), sources

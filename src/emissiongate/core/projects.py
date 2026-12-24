@@ -11,11 +11,12 @@ the gate says it cannot be read instead of leaving it out.
 from __future__ import annotations
 
 import posixpath
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 
 from emissiongate.core import hclparse
-from emissiongate.core.safety import CONFIG, loaded_by_tofu
+from emissiongate.core.safety import CONFIG, is_var_file, loaded_by_tofu
 
 Files = Mapping[str, str | None]  # text by posix path from the top; None if it is not text
 
@@ -105,31 +106,58 @@ def _owner(path: str, dirs: Iterable[str]) -> str | None:
 @dataclass(frozen=True)
 class Selection:
     projects: tuple[Project, ...]
-    orphans: tuple[str, ...]  # changed configuration files that belong to no project
+    orphans: tuple[str, ...]  # changed files with configuration or values that no project uses
     known: int  # projects there are, changed or not
+    shared: frozenset[str] = frozenset()  # directories more than one of them uses
 
 
 def select(
     configured: tuple[Project, ...], base: Files, head: Files, changed: Iterable[str]
 ) -> Selection:
     """The projects a pull request changes: a file of theirs, of a module they use, or a variable
-    file they name. Both sides count, so removing a project or a module call is a change too."""
+    file they name. Both sides count, so removing a project or a module call is a change too.
+
+    A file outside those directories counts when the project's code has its name in it, as in
+    `file("${path.module}/../../sizes.yaml")`. One whose name is computed is not found."""
     sides = folders(base), folders(head)
     every = {*sides[0], *sides[1]}
     known = configured or tuple(Project(d) for d in sorted({x for s in sides for x in discover(s)}))
     paths = sorted(changed)
     owners = {p: _owner(p, every) for p in paths}
-    out, seen = [], set()
+    code = {
+        folder: "\n".join(
+            text
+            for side in (base, head)
+            for path, text in side.items()
+            if text and path.endswith(CONFIG) and posixpath.dirname(path) == folder
+        )
+        for folder in (every if any(not loaded_by_tofu(p) for p in paths) else ())
+    }
+    out, seen, users = [], set(), Counter[str]()
     for project in known:
         reach = used(project.dir, sides[0]) | used(project.dir, sides[1])
+        users.update(reach)
         mine = {p for p in paths if owners[p] in reach or p in project.var_files}
-        seen |= mine
-        if mine and (project.dir in every or configured):
+        mine |= {
+            p
+            for p in paths
+            if p not in mine
+            and not loaded_by_tofu(p)
+            and any(posixpath.basename(p) in code.get(d, "") for d in reach)
+        }
+        seen |= {p for p in mine if not _loose(p) or p in project.var_files}
+        if mine:
             out.append(project)
-    orphans = tuple(p for p in paths if p not in seen and loaded_by_tofu(p))
+    orphans = tuple(p for p in paths if p not in seen and (loaded_by_tofu(p) or _loose(p)))
+    shared = frozenset(d for d, n in users.items() if n > 1)
     if len(out) == 1 and len(known) == 1 and out[0].plain and not out[0].name:
-        return Selection(tuple(out), orphans, 1)
-    return Selection(tuple(_named(out)), orphans, len(known))
+        return Selection(tuple(out), orphans, 1, shared)
+    return Selection(tuple(_named(out)), orphans, len(known), shared)
+
+
+def _loose(path: str) -> bool:
+    """A variable file that OpenTofu reads only when it is told to."""
+    return path.endswith((".tfvars", ".tfvars.json")) and not is_var_file(path)
 
 
 def _named(projects: list[Project]) -> list[Project]:
