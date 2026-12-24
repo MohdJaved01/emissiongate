@@ -323,3 +323,81 @@ def test_a_monorepo_gets_one_comment_with_a_section_for_each_changed_project(
     )
     ev, _, _ = load_evaluation(run.run_dir / "evaluation.json")
     assert ev.result == r
+
+
+# ---- suggestions on code that people wrote (ADR-0040) ----
+
+WRITTEN = {
+    "providers.tf": PROVIDER % '"eu-west-1"',
+    # Not formatted, with comments, a heredoc and Windows line endings, in a file of its own.
+    "template.tf": """locals { env = "staging" }
+resource "aws_launch_template" "fleet" {
+    name_prefix = "web-${local.env}-" # instance_type = "no"
+    image_id = var.ami_x86_64
+    instance_type =   "m5.xlarge"  # chosen in 2021
+    user_data = base64encode(<<-EOT
+      instance_type = "nor this"
+    EOT
+    )
+}
+variable "ami_x86_64" { default = "ami-0synthetic" }
+variable "ami_arm64"  { default = "ami-1synthetic" }
+""".replace("\n", "\r\n"),
+    "group.tf": """resource "aws_autoscaling_group" "web" {
+  min_size           = 1
+  max_size           = 20
+  desired_capacity   = %d
+  availability_zones = ["eu-west-1a"]
+  launch_template {
+    id      = aws_launch_template.fleet.id
+    version = aws_launch_template.fleet.latest_version
+  }
+  tag {
+    key                 = "Environment"
+    value               = "staging"
+    propagate_at_launch = true
+  }
+  tag {
+    key                 = "Owner"
+    value               = "web"
+    propagate_at_launch = true
+  }
+}
+""",
+}
+OVERRIDE = 'resource "aws_launch_template" "fleet" {\n  instance_type = "m5.xlarge"\n}\n'
+
+
+@pytest.mark.parametrize("override", [False, True], ids=["plain", "with an override file"])
+def test_suggestions_on_code_that_people_wrote(tmp_path, override: bool) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    files = WRITTEN | ({"size_override.tf": OVERRIDE} if override else {})
+    _git(repo, "init", "-b", "main", "-q")
+    _git(repo, "config", "user.email", "test@example.invalid")
+    _git(repo, "config", "user.name", "gate-test")
+    _git(repo, "config", "core.autocrlf", "false")
+    for size, branch in ((2, "main"), (8, "change")):
+        _git(repo, "checkout", "-q", "-B", branch)
+        for name, text in files.items():
+            text = text % size if name == "group.tf" else text
+            (repo / name).write_text(text, encoding="utf-8", newline="")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", branch)
+    settings = dataclasses.replace(load_settings(ROOT), cwd=ROOT, runs_dir=tmp_path / "runs")
+    run = Gate(settings, repo, "main", "change").run()
+    found = {s.template: s for s in run.result.suggestions}
+    if override:  # an edit of template.tf would change nothing, so there is none
+        assert set(found) <= {"schedule"}
+        return
+    assert set(found) == {"schedule", "graviton"}, run.comment
+    diff = found["graviton"].diff
+    assert "a/template.tf" in diff and "\r" not in diff
+    changed = [ln for ln in diff.splitlines() if ln[:1] in "+-" and ln[:3] not in ("+++", "---")]
+    assert changed == [
+        "-    image_id = var.ami_x86_64",
+        '-    instance_type =   "m5.xlarge"  # chosen in 2021',
+        "+    image_id = var.ami_arm64",
+        '+    instance_type =   "m7g.xlarge"  # chosen in 2021',
+    ]
+    assert "a/group.tf" in found["schedule"].diff and "provider" not in found["schedule"].diff

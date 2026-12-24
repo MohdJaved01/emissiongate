@@ -34,23 +34,32 @@ class TfRef:
 
 
 def scan_terraform(estate_dir: Path) -> dict[str, TfRef]:
-    refs: dict[str, TfRef] = {}
+    texts: dict[str, str] = {}
+    schedules: dict[str, dict] = {}  # by group: they may be in different files
     for path in sorted(estate_dir.glob("*.tf")):
         text = path.read_text(encoding="utf-8")
-        schedules: dict[str, dict] = {}
-        for labels in hcl.block_names(text, "resource", "aws_autoscaling_schedule"):
+        try:
+            scheduled = hcl.block_names(text, "resource", "aws_autoscaling_schedule")
+        except ValueError as exc:  # its resources then have no code, and get no pull request
+            log.warning("%s is not read: %s", path.name, exc)
+            continue
+        texts[path.name] = text
+        for labels in scheduled:
             group = hcl.get_attribute(text, "resource", labels, "autoscaling_group_name") or ""
             asg = group.split(".")[1] if group.count(".") >= 2 else ""
             rec = (hcl.get_attribute(text, "resource", labels, "recurrence") or "").strip('"')
             tz = (hcl.get_attribute(text, "resource", labels, "time_zone") or "").strip('"')
-            size = int(hcl.get_attribute(text, "resource", labels, "desired_capacity") or "0")
             entry = schedules.setdefault(asg, {"time_zone": tz})
-            entry["up" if size > 0 else "down"] = rec
+            size = hcl.get_attribute(text, "resource", labels, "desired_capacity") or "0"
+            if size.isdecimal():  # else a variable: there is a schedule, of an unknown size
+                entry["up" if int(size) > 0 else "down"] = rec
+    refs: dict[str, TfRef] = {}
+    for file, text in texts.items():
         for tf_type, kind in TF_KINDS.items():
             for labels in hcl.block_names(text, "resource", tf_type):
                 name = labels[1]
                 refs[name.replace("_", "-")] = TfRef(
-                    file=path.name,
+                    file=file,
                     address=f"{tf_type}.{name}",
                     kind=kind,
                     schedules=schedules.get(name, {}),

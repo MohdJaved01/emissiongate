@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from emissiongate.agents import diff_collector, reporter
-from emissiongate.agents.diff_collector import Unit
+from emissiongate.agents.diff_collector import PlanView, Unit
 from emissiongate.config import Settings, UntrustedInput, check_trusted
 from emissiongate.contracts import (
     GateEvaluation,
@@ -40,7 +40,6 @@ from emissiongate.contracts import (
 from emissiongate.core import (
     energy,
     fleet,
-    hcl,
     hclparse,
     locate,
     patches,
@@ -231,13 +230,6 @@ def _concerns(refused: str, dirs: frozenset[str], project: Project) -> bool:
     )
 
 
-def _find_file(head_dir: Path, tf_type: str, name: str) -> str | None:
-    for path in sorted(head_dir.glob("*.tf")):
-        if (tf_type, name) in hcl.block_names(path.read_text(encoding="utf-8"), "resource"):
-            return path.name
-    return None
-
-
 def _ledger_history(c: _Ctx, ws: tf.Workspace, start: int, agent: str, **detail: object) -> int:
     for cmd in ws.history[start:]:
         c.ledger.append(
@@ -389,19 +381,41 @@ def upsert(ledger: Ledger, scm: Scm, pr: int, comment: str, state: str) -> str |
     return url
 
 
-def _own_template(unit: Unit, head: dict[str, Unit], files: Mapping[str, str | None]) -> bool:
-    """Whether the launch template with the group's name, which `rightsize` and `graviton` edit, is
-    the one it uses, and nothing else does. Otherwise the edit changes something else too, whose
-    tags may protect it and whose carbon the suggestion does not count. The plan does not resolve
-    every use (`mixed_instances_policy`, a fleet, a node group), so the code is asked as well."""
-    template = ("", f"{locate.TEMPLATE}.{unit.name}")
-    if [u.group for u in head.values() if template in u.parts] != [unit.group]:
-        return False
+def _own_template(unit: Unit, head: dict[str, Unit], files: Mapping[str, str | None]) -> str | None:
+    """The launch template that `rightsize` and `graviton` may edit: the root module's that the
+    group uses, if nothing else does. Otherwise the edit changes something else too, whose tags may
+    protect it and whose carbon the suggestion does not count. The plan does not resolve every use
+    (`mixed_instances_policy`, a fleet, a node group), so the code is asked as well."""
+    mine = [p for p in unit.parts if p[1].startswith(f"{locate.TEMPLATE}.")]
+    if len(mine) != 1 or mine[0][0]:
+        return None
+    if [u.group for u in head.values() if mine[0] in u.parts] != [unit.group]:
+        return None
     for u in head.values():  # in another module, whose code is not read below: by the plan
         known = any(short.startswith(f"{locate.TEMPLATE}.") for _, short in u.parts)
         if u.module and u.tf_type == unit.tf_type and not known:
-            return False
-    return locate.template_users(files, unit.name) == {f"resource.{unit.tf_type}.{unit.name}"}
+            return None
+    name = mine[0][1].removeprefix(f"{locate.TEMPLATE}.")
+    users = locate.template_users(files, name)
+    return name if users == {f"resource.{unit.tf_type}.{unit.name}"} else None
+
+
+def _does_what_it_says(after: PlanView, head: PlanView, address: str, state: pj.UnitState) -> bool:
+    """Whether the plan of a suggestion gives the group the state its figure is for, and changes
+    nothing else that has a figure. An override file or a second use of a value would show here."""
+    changed = diff_collector.compare(head, after)
+    moved = [
+        ch.address for ch in changed.changes if ch.carbon_relevant and ch.change != "unchanged"
+    ]
+    unit = changed.after.get(address)
+    return (
+        moved == [address]
+        and unit is not None
+        and not unit.missing
+        and (unit.instance_type, unit.count, unit.region)
+        == (state.instance_type, state.count, state.region)
+        and abs(unit.hours_per_year - state.hours_per_year) < 0.5
+    )
 
 
 def _limited_note(limited: list[tuple[str, list[str]]]) -> str:
@@ -719,7 +733,14 @@ class Gate:
 
                 def suggest(ps: list[Projection], observed: dict) -> list[GateSuggestion]:
                     return self._suggest(
-                        c, project, spaces["head"], trees["head"][0], found.after, ps, observed
+                        c,
+                        project,
+                        spaces["head"],
+                        texts["head"],
+                        views["head"],
+                        found,
+                        ps,
+                        observed,
                     )
 
             return self._quantify(c, s, project, found, suggest, project.dir)
@@ -978,33 +999,32 @@ class Gate:
         c: _Ctx,
         project: Project,
         ws: tf.Workspace,
-        head_dir: Path,
-        head: dict[str, Unit],
+        texts: dict[str, str | None],
+        view: PlanView,
+        found: diff_collector.Comparison,
         projections: list[Projection],
         observed: dict[str, pj.Observed | None],
     ) -> list[GateSuggestion]:
         gate_cfg = c.policy.gate
         factors = c.factors
+        head = found.after
         on_cron, off_cron = gate_cfg["assumed_schedule"]
         out: list[GateSuggestion] = []
         limited: list[tuple[str, list[str]]] = []
         if project.dir in c.shared:  # the edit would change another project too
             return []
-        head_dir = head_dir / project.dir
         inside = f"{project.dir}/" if project.dir else ""
-        files_here = {
-            f.removeprefix(inside): t for f, t in c.head_files.items() if f.startswith(inside)
-        }
+        files_here = {f.removeprefix(inside): t for f, t in texts.items() if f.startswith(inside)}
         for p in sorted(projections, key=lambda x: x.kg_co2e_yr_before - x.kg_co2e_yr_after):
             if not p.quantified or p.kg_co2e_yr_after <= p.kg_co2e_yr_before:
                 continue
             unit = head.get(p.address)
             if unit is None or unit.tf_type != "aws_autoscaling_group" or not unit.instance_type:
                 continue
-            if not unit.in_root:  # the file is found by name, in the root module only
+            if not unit.in_root or unit.region is None:  # an edit in a module changes all its uses
                 continue
-            file = _find_file(head_dir, unit.tf_type, unit.name)
-            if file is None or unit.region is None:
+            own_file = locate.file_of(files_here, f"{unit.tf_type}.{unit.name}")
+            if own_file is None:
                 continue
             obs = observed.get(p.address)
             head_state = pj.UnitState(
@@ -1016,7 +1036,6 @@ class Gate:
             else:
                 u_gpu = obs.u_gpu
                 u_cpu = _solve_u(factors, head_state, p.kg_co2e_yr_after, u_gpu)
-            text = (head_dir / file).read_text(encoding="utf-8")
             resource = Resource(
                 resource_id=unit.name.replace("_", "-"),
                 kind="ec2_asg",
@@ -1024,7 +1043,7 @@ class Gate:
                 instance_type=unit.instance_type,
                 count=unit.count,
                 tags=unit.tags,
-                tf_file=file,
+                tf_file=own_file,
                 tf_address=unit.address,
             )
             # The same guardrails as a sweep's pull request (invariant 6).
@@ -1044,7 +1063,9 @@ class Gate:
                 limited.append((p.address, blocked))
             if not allowed:
                 continue
-            own_template = _own_template(unit, head, files_here)
+            template_name = _own_template(unit, head, files_here)
+            template_address = f"{locate.TEMPLATE}.{template_name}"
+            template_file = template_name and locate.file_of(files_here, template_address)
             spec = factors.instance(unit.instance_type).value
             options: list[tuple[str, dict[str, str], pj.UnitState, float]] = []
             if arm := targets.graviton_equivalent(factors, spec):
@@ -1073,11 +1094,18 @@ class Gate:
                     options.append(("rightsize", {"target_instance_type": t}, state, u_new))
                     break
             for template, params, state, u in options:
-                if template not in allowed or (template != "schedule" and not own_template):
+                target = resource
+                if template != "schedule":  # the others edit the launch template, in its own file
+                    target = resource.model_copy(
+                        update={"tf_file": template_file, "tf_address": template_address}
+                    )
+                file = target.tf_file
+                if template not in allowed or not file:
                     continue
+                text = (ws.dir / file).read_bytes().decode("utf-8")  # with its own line endings
                 c.budget.check()
                 try:
-                    files = patches.render(template, resource, text, params)  # type: ignore[arg-type]
+                    files = patches.render(template, target, text, params)  # type: ignore[arg-type]
                 except (patches.PatchError, KeyError, ValueError) as exc:
                     c.ledger.append(
                         state=STATE,
@@ -1087,7 +1115,7 @@ class Gate:
                     )
                     continue
                 start = len(ws.history)
-                result = ws.check(files)
+                result, plan = ws.check_json(files)
                 _ledger_history(c, ws, start, "validator", suggestion=template)
                 if not result.ok:
                     c.ledger.append(
@@ -1096,6 +1124,27 @@ class Gate:
                         agent="validator",
                         payload={"stderr_tail": result.stderr_tail},
                         detail={"suggestion": template, "reason": "plan failed; dropped"},
+                    )
+                    continue
+                try:
+                    done = locate.with_regions(
+                        planjson.planned(plan or {}),
+                        texts | {inside + file: files[file]},
+                        project.dir,
+                    )
+                    fits = _does_what_it_says(diff_collector.view(done), view, p.address, state)
+                except (planjson.PlanError, RecursionError):
+                    fits = False
+                if not fits:
+                    c.ledger.append(
+                        state=STATE,
+                        kind="fallback",
+                        agent="validator",
+                        detail={
+                            "address": p.address,
+                            "suggestion": template,
+                            "reason": "its plan does not have the effect it is for; dropped",
+                        },
                     )
                     continue
                 kg = pj.energy_kg(factors, state, u, u_gpu).kg

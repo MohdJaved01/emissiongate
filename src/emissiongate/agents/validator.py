@@ -38,8 +38,8 @@ class Validation:
 def unified_diff(path: str, old: str, new: str) -> str:
     return "".join(
         difflib.unified_diff(
-            old.splitlines(keepends=True),
-            new.splitlines(keepends=True),
+            old.replace("\r\n", "\n").splitlines(keepends=True),
+            new.replace("\r\n", "\n").splitlines(keepends=True),
             fromfile=f"a/{path}",
             tofile=f"b/{path}",
         )
@@ -75,7 +75,8 @@ def validate(
     v = Validation(candidate=candidate, decision=decision)
     resource = facts.resource
     assert resource.tf_file is not None
-    original = (ctx.estate_dir / resource.tf_file).read_text(encoding="utf-8")
+    # as bytes: `read_text` would turn Windows line endings into a change of every line
+    original = (ctx.estate_dir / resource.tf_file).read_bytes().decode("utf-8")
     inject = "bad-param" in ctx.inject and candidate.intervention == "graviton"
     for attempt in range(1, max_attempts + 1):
         try:

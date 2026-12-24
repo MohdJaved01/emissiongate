@@ -158,7 +158,7 @@ so is a node group without `instance_types`, although AWS has a default. A chang
 | PR targets a branch other than the default, or another open PR on the same commit does, or changes `.github/` | the check is per commit, so it cannot be trusted; ledgered; no comment | ❌ fail (ADR-0022) |
 | GitHub API error creating the check run | ledgered; a required check stays pending, so merge stays blocked | — |
 | resource protected, or without a required tag | no suggestion, noted in the comment; it is still measured (ADR-0033) | unaffected |
-| suggestion fails plan after 3 repairs | suggestion dropped, noted in the ledger | unaffected |
+| suggestion fails its plan, or its plan does not have the effect the figure is for | suggestion dropped, noted in the ledger (ADR-0040) | unaffected |
 
 ### On the changed lines
 

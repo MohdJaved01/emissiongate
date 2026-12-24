@@ -75,6 +75,21 @@ class Sources:
         return found[0] if len(found) == 1 else None
 
 
+def file_of(files: Mapping[str, str | None], name: str) -> str | None:
+    """The file of the top directory that has the one block `type.name`; None if there is none, or
+    more than one (an override file)."""
+    found = []
+    for path, text in sorted(files.items()):
+        if "/" in path or not path.endswith(NATIVE) or text is None:
+            continue
+        try:
+            items = hclparse.parse_native(text)
+        except hclparse.HCLSyntaxError:
+            return None
+        found += [path for i in items if i.name == "resource" and ".".join(i.labels) == name]
+    return found[0] if len(found) == 1 else None
+
+
 def _variable(tokens: tuple[hclparse.Token, ...]) -> str | None:
     """`x` for an expression that is `var.x` or `"${var.x}"` and nothing else."""
     toks = [t for t in tokens if t.kind != "newline"]

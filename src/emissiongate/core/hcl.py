@@ -1,15 +1,19 @@
-"""Minimal HCL writing and block-scoped editing for the estate's known shape (SYNTHETIC_ESTATE §3).
+"""Minimal HCL writing and editing.
 
-Output is `tofu fmt`-clean by construction: consecutive attributes in a block align their `=`,
-and a nested block or a blank line starts a new alignment group. Editing is limited to replacing
-the value of an existing attribute inside one named block. Free-form HCL is never accepted.
+What is written is `tofu fmt`-clean by construction: consecutive attributes in a block align their
+`=`, and a nested block or a blank line starts a new alignment group. An edit replaces the value of
+one argument that is there, at the place where `core/hclparse.py` read it, and leaves the rest of
+the file alone (ADR-0040). Free-form HCL is never accepted.
 """
 
 from __future__ import annotations
 
+import bisect
 import json
 import re
 from dataclasses import dataclass, field
+
+from emissiongate.core import hclparse as hp
 
 INDENT = "  "
 
@@ -72,65 +76,88 @@ def render_file(blocks: list[Block], header: str | None = None) -> str:
     return "\n\n".join(parts) + "\n"
 
 
-# ---- block-scoped editing ----------------------------------------------------------------------
+# ---- editing (ADR-0040) ------------------------------------------------------------------------
 
 
-def _block_head_pattern(kind: str, labels: tuple[str, ...]) -> re.Pattern[str]:
-    parts = [re.escape(kind), *(re.escape(q(label)) for label in labels)]
-    return re.compile(r"^(?P<indent>[ \t]*)" + r"\s+".join(parts) + r"\s*\{\s*$", re.M)
+def _resource(text: str, kind: str, labels: tuple[str, ...]) -> hp.Item:
+    found = [i for i in hp.parse_native(text) if (i.name, i.labels) == (kind, labels)]
+    if len(found) != 1:
+        what = "not found" if not found else "written more than once"
+        raise KeyError(f"block {kind} {labels} {what}")
+    return found[0]
 
 
-def find_block(text: str, kind: str, labels: tuple[str, ...]) -> tuple[int, int]:
-    """Return (start, end) offsets of a top-level block, from its head to its closing brace."""
-    match = _block_head_pattern(kind, labels).search(text)
-    if not match:
-        raise KeyError(f"block {kind} {labels} not found")
-    depth = 0
-    in_string = False
-    i = match.end() - 1  # the opening brace
-    while i < len(text):
-        ch = text[i]
-        if in_string:
-            if ch == "\\":
-                i += 2
-                continue
-            if ch == '"':
-                in_string = False
-        elif ch == '"':
-            in_string = True
-        elif ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                return match.start(), i + 1
-        i += 1
-    raise ValueError(f"unbalanced braces in block {kind} {labels}")
+def _argument(text: str, kind: str, labels: tuple[str, ...], key: str) -> hp.Item | None:
+    body = _resource(text, kind, labels).body or ()
+    found = [i for i in body if i.name == key and i.body is None]
+    if len(found) > 1:
+        raise KeyError(f"attribute {key} is given twice in {kind} {labels}")
+    return found[0] if found else None
+
+
+def _plain(expr: tuple[hp.Token, ...]) -> bool:
+    """Whether a value can be replaced without losing logic: a string, number or word, or a plain
+    reference such as `var.type`. Not `var.big ? "a" : "b"`, a call or a string with `${...}`."""
+    if hp.literal(expr) is not None:
+        return expr[0].value != "<<"
+    if len(expr) == 1:
+        return expr[0].kind in ("number", "ident")
+    names, dots = expr[::2], expr[1::2]
+    return (
+        len(expr) % 2 == 1
+        and all(t.kind == "ident" for t in names)
+        and all(t.value == "." for t in dots)
+    )
 
 
 def get_attribute(text: str, kind: str, labels: tuple[str, ...], key: str) -> str | None:
-    start, end = find_block(text, kind, labels)
-    body = text[start:end]
-    match = re.search(rf"^[ \t]{{2}}{re.escape(key)}(?P<pad>\s*)=\s*(?P<value>.+)$", body, re.M)
-    return match.group("value").strip() if match else None
+    """The value of an argument of one block, as it is written; None if it has none."""
+    item = _argument(text, kind, labels, key)
+    if item is None:
+        return None
+    return text.replace("\r\n", "\n")[item.expr[0].start : item.expr[-1].end]
 
 
 def set_attribute(text: str, kind: str, labels: tuple[str, ...], key: str, value: str) -> str:
-    """Replace the value of a top-level attribute inside one block; alignment is preserved."""
-    start, end = find_block(text, kind, labels)
-    body = text[start:end]
-    pattern = re.compile(rf"^(?P<lead>[ \t]{{2}}{re.escape(key)}\s*=\s*)(?P<value>.+)$", re.M)
-    new_body, n = pattern.subn(lambda m: m.group("lead") + value, body, count=1)
-    if n != 1:
+    """Replace the value of an argument of one block. Every other character stays as it is, except
+    the spaces before a comment on that line, which keep the comment in its column."""
+    item = _argument(text, kind, labels, key)
+    if item is None:
         raise KeyError(f"attribute {key} not found in {kind} {labels}")
-    return text[:start] + new_body + text[end:]
+    if not _plain(item.expr):
+        raise ValueError(f"{key} of {'.'.join(labels)} is computed, so it is not replaced")
+    crlf = [m.start() for m in re.finditer("\r\n", text)]
+    crlf = [at - n for n, at in enumerate(crlf)]  # where the reader sees each of them
+    start, end = (
+        at + bisect.bisect_left(crlf, at) for at in (item.expr[0].start, item.expr[-1].end)
+    )
+    rest = text[end:]
+    gap = len(rest) - len(rest.lstrip(" "))
+    if gap and rest[gap:].startswith(("#", "//")) and _comment_beside(text, start):
+        rest = " " * max(1, gap + (end - start) - len(value)) + rest[gap:]
+    return text[:start] + value + rest
+
+
+def _comment_beside(text: str, at: int) -> bool:
+    """Whether the line above or below has a comment after its code: `tofu fmt` aligns those."""
+    lines = text.splitlines()
+    here = text.count("\n", 0, at)
+    around = [lines[n] for n in (here - 1, here + 1) if 0 <= n < len(lines)]
+    return any(re.search(r"=.*\S\s+(#|//)", line) for line in around)
+
+
+def append_blocks(text: str, blocks: list[str]) -> str:
+    """The file with blocks added at its end, with the line endings it has."""
+    added = "\n\n" + "\n\n".join(blocks) + "\n"
+    if "\r\n" in text:
+        added = added.replace("\n", "\r\n")
+    return text.rstrip("\r\n") + added
 
 
 def block_names(text: str, kind: str, resource_type: str | None = None) -> list[tuple[str, ...]]:
     """Labels of every top-level block of a kind (optionally one resource type)."""
-    out: list[tuple[str, ...]] = []
-    for match in re.finditer(rf'^{re.escape(kind)}((?:\s+"[^"]*")+)\s*\{{', text, re.M):
-        labels = tuple(re.findall(r'"([^"]*)"', match.group(1)))
-        if resource_type is None or (labels and labels[0] == resource_type):
-            out.append(labels)
-    return out
+    return [
+        i.labels
+        for i in hp.parse_native(text)
+        if i.name == kind and (resource_type is None or i.labels[:1] == (resource_type,))
+    ]

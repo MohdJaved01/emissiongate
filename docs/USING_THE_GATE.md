@@ -123,7 +123,8 @@ emissiongate gate --estate-dir . --base <main commit> --head <PR commit> \
     they are **assumed** to run at 50% (CCF's default; a burstable `t` type at its baseline, which can also lower the range), shown as a 10–90% range.
     *PR #1: 0 → +683.5 kgCO2e/yr (range 263.1–1,103.9, assumed), +1,872 kWh/yr.*
 12. **Suggest lower-carbon alternatives and prove them.** The sweep's fix templates (schedule, rightsize,
-    Graviton) are applied to the PR's own code. A suggestion is kept only if `tofu plan` passes on it; one
+    Graviton) are applied to the PR's own code. A suggestion is kept only if `tofu plan` passes on it and shows the
+    change it claims; one
     that fails is dropped and logged. No LLM is involved.
     *PR #1: run the fleet 08:00–20:00 on weekdays with 2 servers, −439.4 kgCO2e/yr (range −709.7 to
     −169.1, assumed). The plan passed.*
