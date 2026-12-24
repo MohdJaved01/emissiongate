@@ -96,7 +96,11 @@ class PlanFiles:
             return [("", self)]
         if not all(path.is_dir() for _, path in given):
             raise planjson.PlanError("one is a directory and the other is a file")
-        named = [{f.stem: f for f in sorted(p.glob("*.json")) if f.is_file()} for _, p in given]
+        inside = [sorted(path.iterdir()) for _, path in given]
+        for f in (f for files in inside for f in files):
+            if f.suffix != ".json" or not f.is_file():  # it may be a plan, under a wrong name
+                raise planjson.PlanError(f"{f.name[:100]!r} in the directory is not a .json file")
+        named = [{f.stem: f for f in files} for files in inside]
         names = sorted(named[0])
         if not names or any(sorted(n) != names for n in named):
             raise planjson.PlanError(
@@ -166,6 +170,8 @@ class _Ctx:
     notes: list[str] = field(default_factory=list)
     head_files: dict[str, str | None] = field(default_factory=dict)  # the code, by path
     base_files: dict[str, str | None] = field(default_factory=dict)
+    links: dict[str, str | None] = field(default_factory=dict)  # entries that were not exported
+    left_out: bool = False  # whether a note says that something was not evaluated
     sources: dict[str, list[SourceBlock]] = field(default_factory=dict)
     # Telemetry and suggestions find a resource by its name. In several projects the same name can
     # be two resources, and one file can be the code of several.
@@ -221,10 +227,17 @@ def _screen_text(path: Path) -> str | None:
         return None
 
 
-def _concerns(refused: str, dirs: frozenset[str], project: Project) -> bool:
+def _texts(where: Path, tree: gitrefs.ExportedTree) -> dict[str, str | None]:
+    """The files of a commit. One with configuration that was not exported is there without its
+    text, so that its directory counts as one that cannot be read."""
+    out: dict[str, str | None] = {f: _screen_text(where / f) for f in tree.files}
+    return out | {r.path: None for r in tree.refused if r.path and r.path.endswith(safety.CONFIG)}
+
+
+def _concerns(refused: gitrefs.Refused, dirs: frozenset[str], project: Project) -> bool:
     """Whether a tree entry that was not exported is in, or in place of, what a project uses."""
-    path = refused.split(": ")[0]
-    if refused.startswith("b"):  # a name that is not UTF-8, so nothing is known of its place
+    path = refused.path
+    if path is None:  # its name is not text, so nothing is known of its place
         return True
     return any(not d or path == d or f"{path}/".startswith(f"{d}/") for d in dirs) or any(
         f"{x}/".startswith(f"{path}/") for x in (*dirs, *project.var_files)
@@ -236,6 +249,18 @@ def _find_file(head_dir: Path, tf_type: str, name: str) -> str | None:
         if (tf_type, name) in hcl.block_names(path.read_text(encoding="utf-8"), "resource"):
             return path.name
     return None
+
+
+def _left_out(selection: projects.Selection) -> list[str]:
+    """What the comment says of changes that belong to no project, and of the list itself."""
+    out = []
+    if n := len(selection.orphans):
+        some = ", ".join(selection.orphans[:3]) + (", ..." if n > 3 else "")
+        out.append(f"no project uses {n} of the changed files ({some})")
+    if n := len(selection.absent):
+        some = ", ".join(selection.absent[:3]) + (", ..." if n > 3 else "")
+        out.append(f"{n} listed project{'s have' if n > 1 else ' has'} no configuration ({some})")
+    return out
 
 
 def _ledger_history(c: _Ctx, ws: tf.Workspace, start: int, agent: str, **detail: object) -> int:
@@ -573,12 +598,13 @@ class Gate:
         finish = self._finisher(c, run_dir, tracker, t0, started, base_sha, head_sha)
 
         texts = {
-            side: {f: _screen_text(d / f) for f in tree.files}
+            side: _texts(d, tree)
             for side, d, tree in (("base", base_dir, base_tree), ("head", head_dir, head_tree))
         }
         c.head_files = texts["head"]
         names = gitrefs.changed(self.estate_dir, base_sha, head_sha)
-        selection = projects.select(s.projects, texts["base"], texts["head"], names)
+        c.links = {r.path: r.target for t in (base_tree, head_tree) for r in t.refused if r.path}
+        selection = projects.select(s.projects, texts["base"], texts["head"], names, c.links)
         c.alone, c.shared = selection.known == 1, selection.shared
         c.ledger.append(
             state=STATE,
@@ -596,18 +622,16 @@ class Gate:
             },
         )
         trees = {"base": (base_dir, base_tree), "head": (head_dir, head_tree)}
+        if len(selection.projects) > MAX_PLANS:
+            return finish([], reason=f"it changes more than {MAX_PLANS} projects")
         outcomes = [self._planned(c, s, cfg, p, texts, trees) for p in selection.projects]
-        reason = None
-        if selection.orphans:
-            some = ", ".join(selection.orphans[:3]) + (
-                ", ..." if len(selection.orphans) > 3 else ""
-            )
-            what = f"no project uses {len(selection.orphans)} of the changed files ({some})"
-            if s.projects:  # the repository says what its projects are
-                c.notes.append(what)
-            else:
-                reason = f"{what}; list the projects in .emissiongate/config.yml"
-        return finish(outcomes, reason=reason, told=bool(selection.orphans))
+        what = _left_out(selection)
+        if what and s.projects:  # the repository says what its projects are
+            c.notes += what
+        reason = "; ".join(what) if not s.projects else ""  # changes nobody looked at
+        if reason:
+            reason += "; list the projects in .emissiongate/config.yml"
+        return finish(outcomes, reason=reason or None, told=bool(selection.orphans))
 
     def _planned(
         self,
@@ -631,14 +655,20 @@ class Gate:
         for side in ("base", "head"):
             files, (_, tree) = texts[side], trees[side]
             found = projects.folders(files)
+            dirs = projects.used(project.dir, found)
+            # First: a project that became a symlink or a submodule is not a project removed.
+            refused = [f"{side}/{p}" for p in tree.refused if _concerns(p, dirs, project)]
+            unsafe += refused
             if project.dir not in found:  # the pull request adds or removes the whole project
                 continue
             sides.append(side)
-            dirs = projects.used(project.dir, found)
-            unsafe += [f"{side}/{p}" for p in tree.refused if _concerns(p, dirs, project)]
             wrong = safety.problems(files, project.dir, dirs, project.var_files)
             unsafe += [f"{side}/{p}" for p in wrong]
-        if not sides:
+        try:
+            c.budget.check()  # each project copies the code and plans twice
+        except BudgetExceeded as exc:
+            return refuse(f"ceiling {exc.ceiling}")
+        if not sides and not unsafe:
             return refuse(f"there is no configuration in {project.dir or 'the top directory'}")
         if unsafe:
             c.ledger.append(
@@ -792,18 +822,32 @@ class Gate:
         several = bool(sets[0][0])  # a directory, also with one plan in it
         c.alone = not several
         c.head_files = self._read_code(c, "head", self.head_ref)
-        if plans.base is not None or (several and s.projects):
+        if plans.base is not None or s.projects:
             c.base_files = self._read_code(c, "base", self.base_ref)
+        # With a list of the projects it is known which of them need a plan: the job that makes the
+        # plans may have failed for one, and the comment must not look complete then.
+        need = self._need_plans(c, s) if s.projects else ()
+        if not several and len(need) > 1:
+            names = ", ".join(p.name for p in need[:5]) + (", ..." if len(need) > 5 else "")
+            why = f"there is one plan, and {len(need)} projects changed ({names})"
+            return finish([], reason=f"{why}; give a directory with a plan for each")
+        if not several:
+            listed = {"": need[0]} if need else {}
+        else:
+            listed = {p.stem: p for p in (*need, *s.projects)}
         digests: set[str] = set()
-        listed = {p.stem: p for p in s.projects} if several else {}
         outcomes = [
-            self._from_plan(c, s, listed.get(n, Project(name=n)), x, digests) for n, x in sets
+            self._from_plan(c, s, listed.get(n) or Project(name=n), n in listed, x, digests)
+            for n, x in sets
         ]
-        return finish(outcomes + (self._without_plan(c, s, {n for n, _ in sets}) if listed else []))
+        if several:
+            given = {n for n, _ in sets}
+            missing = [p for p in need if p.stem not in given]
+            outcomes += [Outcome(p, reason="there is no plan for it") for p in missing]
+        return finish(outcomes, told=c.left_out)
 
-    def _without_plan(self, c: _Ctx, s: Settings, given: set[str]) -> list[Outcome]:
-        """The configured projects that the pull request changes and that have no plan file: the job
-        that makes them may have failed, and the comment must not look complete."""
+    def _need_plans(self, c: _Ctx, s: Settings) -> tuple[Project, ...]:
+        """The projects that the pull request changes, in a repository that lists them."""
         assert self.estate_dir is not None  # the configuration was read from it
         try:
             names = gitrefs.changed(self.estate_dir, self.base_ref, self.head_ref)
@@ -814,16 +858,26 @@ class Gate:
                 "the commits are not in the checkout, so it is not known whether every changed "
                 "project has a plan"
             )
-            return []
-        found = projects.select(s.projects, c.base_files, c.head_files, names).projects
-        return [Outcome(p, reason="there is no plan for it") for p in found if p.stem not in given]
+            c.left_out = True
+            return ()
+        found = projects.select(s.projects, c.base_files, c.head_files, names, c.links)
+        what = _left_out(found)
+        c.notes += what
+        c.left_out = bool(found.orphans)
+        return found.projects
 
     def _from_plan(
-        self, c: _Ctx, s: Settings, project: Project, plans: PlanFiles, digests: set[str]
+        self,
+        c: _Ctx,
+        s: Settings,
+        project: Project,
+        listed: bool,
+        plans: PlanFiles,
+        digests: set[str],
     ) -> Outcome:
         views, drifted = [], frozenset[str]()
         # A plan does not say which directory it is of; a project of the configuration does.
-        planned = project.dir if project in s.projects else None
+        planned = project.dir if listed else None
         for side, path in plans.files():
             try:
                 c.budget.check()
@@ -872,7 +926,8 @@ class Gate:
         with tempfile.TemporaryDirectory(prefix="eg-head-") as tmp:
             try:
                 tree = gitrefs.export_tree(self.estate_dir, ref, Path(tmp))
-                files = {f: _screen_text(Path(tmp) / f) for f in tree.files}
+                files = _texts(Path(tmp), tree)
+                c.links |= {r.path: r.target for r in tree.refused if r.path}
             except (gitrefs.GitError, OSError) as exc:
                 c.ledger.append(
                     state=STATE,

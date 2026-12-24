@@ -18,6 +18,8 @@ from dataclasses import dataclass, field, replace
 from emissiongate.core import hclparse
 from emissiongate.core.safety import CONFIG, is_var_file, loaded_by_tofu
 
+TERRAGRUNT = ("terragrunt.hcl", "terragrunt.stack.hcl")
+
 Files = Mapping[str, str | None]  # text by posix path from the top; None if it is not text
 
 
@@ -114,19 +116,41 @@ class Selection:
     orphans: tuple[str, ...]  # changed files with configuration or values that no project uses
     known: int  # projects there are, changed or not
     shared: frozenset[str] = frozenset()  # directories more than one of them uses
+    absent: tuple[str, ...] = ()  # configured, with no configuration on either side
+
+
+def touches(entry: str, dirs: Iterable[str]) -> bool:
+    """Whether a tree entry is a file of one of the directories, one of them, or above one."""
+    return posixpath.dirname(entry) in dirs or any(f"{d}/".startswith(f"{entry}/") for d in dirs)
 
 
 def select(
-    configured: tuple[Project, ...], base: Files, head: Files, changed: Iterable[str]
+    configured: tuple[Project, ...],
+    base: Files,
+    head: Files,
+    changed: Iterable[str],
+    links: Mapping[str, str | None] | None = None,
 ) -> Selection:
     """The projects a pull request changes: a file of theirs, of a module they use, or a variable
     file they name. Both sides count, so removing a project or a module call is a change too.
 
     A file outside those directories counts when the project's code has its name in it, as in
-    `file("${path.module}/../../sizes.yaml")`. One whose name is computed is not found."""
+    `file("${path.module}/../../sizes.yaml")`. One whose name is computed is not found.
+
+    `links` are the entries of either side that were not exported, with what a symlink points to:
+    a change there is a change of the project that has the link. With a configured list, a root
+    module that the pull request adds is a project too: the list it is checked with is older.
+
+    What tofu would read and no project uses is an orphan: it may be a project nobody knows of."""
+    links = links or {}
     sides = folders(base), folders(head)
     every = {*sides[0], *sides[1]}
-    known = configured or tuple(Project(d) for d in sorted({x for s in sides for x in discover(s)}))
+    if configured:
+        old = {p.dir for p in configured} | {*discover(sides[0])}
+        new = [d for d in discover(sides[1]) if d not in old and d not in sides[0]]
+        known = (*configured, *(Project(d, label(Project(d))) for d in new))
+    else:
+        known = tuple(Project(d) for d in sorted({x for s in sides for x in discover(s)}))
     paths = sorted(changed)
     owners = {p: _owner(p, every) for p in paths}
     code = {
@@ -145,6 +169,11 @@ def select(
         users.update(reach)
         # A variable file that projects name is theirs, not of every workspace of its directory.
         mine = {p for p in paths if owners[p] in reach and not (_loose(p) and p in named)}
+        # OpenTofu loads these only from the directory it plans.
+        mine -= {p for p in mine if is_var_file(p) and posixpath.dirname(p) != project.dir}
+        ours = {e: to for e, to in links.items() if touches(e, reach) or e in project.var_files}
+        mine |= {p for p in paths if p in ours}
+        mine |= {p for p in paths for to in ours.values() if to and f"{p}/".startswith(f"{to}/")}
         mine |= {p for p in paths if p in project.var_files}
         mine |= {
             p
@@ -156,11 +185,41 @@ def select(
         seen |= {p for p in mine if not _loose(p) or p in project.var_files}
         if mine:
             out.append(project)
-    orphans = tuple(p for p in paths if p not in seen and (loaded_by_tofu(p) or _loose(p)))
+    unused = "\n".join(text for d, text in code.items() if d not in users)
+    orphans = tuple(
+        p
+        for p in paths
+        if p not in seen
+        and (
+            loaded_by_tofu(p)
+            or _loose(p)
+            or _terragrunt(p, (base, head))
+            or (p in links and _may_hold_code(links[p], every))
+            or posixpath.basename(p) in unused
+        )
+    )
     shared = frozenset(d for d, n in users.items() if n > 1)
+    absent = tuple(p.name for p in configured if p.dir not in every)
     if len(out) == 1 and len(known) == 1 and out[0].plain and not out[0].name:
         return Selection(tuple(out), orphans, 1, shared)
-    return Selection(tuple(_named(out)), orphans, len(known), shared)
+    return Selection(tuple(_named(out)), orphans, len(known), shared, absent)
+
+
+def _may_hold_code(target: str | None, folders: Iterable[str]) -> bool:
+    """Whether a link or submodule can bring configuration: unknown, or it points to some."""
+    return (
+        target is None
+        or target.endswith(CONFIG)
+        or any(f"{d}/".startswith(f"{target}/") for d in folders)
+    )
+
+
+def _terragrunt(path: str, sides: Iterable[Files]) -> bool:
+    """A file of a Terragrunt repository, which decides what is planned."""
+    base = posixpath.basename(path)
+    if not base.endswith(".hcl") or base.endswith((".lock.hcl", ".pkr.hcl")) or base[0] == ".":
+        return False
+    return any(posixpath.basename(f) in TERRAGRUNT for side in sides for f in side)
 
 
 def _loose(path: str) -> bool:

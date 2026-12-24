@@ -142,3 +142,71 @@ def test_a_module_of_two_projects_is_shared() -> None:
 def test_modules_that_call_each_other_end() -> None:
     files = {"a/main.tf": ROOT + calls("../b"), "b/main.tf": calls("../a")}
     assert projects.used("a", projects.folders(files)) == {"a", "b"}
+
+
+# ---- changes that must not go unseen ----
+
+
+def orphans(files: dict, changed: str, configured: tuple = (), links: dict | None = None) -> tuple:
+    got = select(configured, files, files, [changed], links)
+    assert not got.projects, got.projects
+    return got.orphans
+
+
+def test_a_file_read_by_a_directory_no_project_uses_is_named() -> None:
+    files = MONOREPO | {
+        "svc/main.tf": 'locals {\n  n = yamldecode(file("${path.module}/sizes.yaml"))\n}\n',
+        "svc/sizes.yaml": "2",
+        "svc/README.md": "x",
+    }
+    assert orphans(files, "svc/sizes.yaml") == ("svc/sizes.yaml",)
+    assert orphans(files, "svc/README.md") == ()
+
+
+def test_terragrunt_files_are_named() -> None:
+    files = {"live/prod/terragrunt.hcl": "x", "live/env.hcl": "x", "modules/a/main.tf": EMPTY}
+    assert orphans(files, "live/prod/terragrunt.hcl") == ("live/prod/terragrunt.hcl",)
+    assert orphans(files, "live/env.hcl") == ("live/env.hcl",)
+    assert orphans(files, "live/prod/.terraform.lock.hcl") == ()
+    assert orphans({"packer/x.hcl": "x"}, "packer/x.hcl") == ()
+
+
+def test_a_variable_file_counts_only_where_it_is_loaded() -> None:
+    """The top is called by an example, so OpenTofu ignores its variable file there."""
+    files = {
+        "main.tf": EMPTY,
+        "terraform.tfvars": "n = 2",
+        "examples/x/main.tf": ROOT + calls("../.."),
+    }
+    assert orphans(files, "terraform.tfvars") == ("terraform.tfvars",)
+
+
+def test_a_change_behind_a_link_is_a_change_of_the_project_with_the_link() -> None:
+    files = MONOREPO | {"common/main.tf": ROOT, "app/x.tf": None, "envs/dev/y.txt": "x"}
+    listed = (Project("app", "app"), Project("network", "network"), Project("live", "live"))
+    for links, changed in (
+        ({"app/x.tf": "common/main.tf"}, "common/main.tf"),
+        ({"app/x.tf": "common/main.tf"}, "app/x.tf"),
+        ({"app": "common"}, "common/main.tf"),
+        ({"app": None}, "app"),  # a submodule
+    ):
+        got = select(listed, files, files, [changed], links)
+        assert [p.name for p in got.projects] == ["app"], (links, changed)
+    assert got.absent == ("live",)
+
+
+@pytest.mark.parametrize(
+    ("target", "named"),
+    [("envs/prod", True), ("envs", True), (None, True), ("docs", False), ("docs/x.md", False)],
+)
+def test_a_link_that_can_bring_a_project_is_named(target: str | None, named: bool) -> None:
+    assert bool(orphans(MONOREPO, "new", links={"new": target})) == named
+
+
+def test_a_project_the_pull_request_adds_need_not_be_listed_yet() -> None:
+    listed = (Project("network", "network"),)
+    head = MONOREPO | {"envs/new/main.tf": ROOT, "modules/fleet/x.tf": EMPTY}
+    got = select(listed, MONOREPO, head, ["envs/new/main.tf", "modules/fleet/x.tf"])
+    assert [p.name for p in got.projects] == ["envs/new"]
+    # one that was there is left out by choice, and named
+    assert orphans(MONOREPO, "envs/dev/main.tf", listed) == ("envs/dev/main.tf",)

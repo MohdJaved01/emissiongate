@@ -8,7 +8,7 @@ from pathlib import Path
 
 import plandocs as d
 import pytest
-from test_gate_plan_mode import WEB, fleet, gate, settings  # noqa: F401  (a fixture)
+from test_gate_plan_mode import WEB, fleet, gate, settings, write  # noqa: F401  (a fixture)
 
 from emissiongate.contracts import GateResult, Projection
 from emissiongate.core.projects import Project
@@ -126,7 +126,8 @@ def test_forty_projects_fit_in_a_comment(settings, tmp_path: Path) -> None:  # n
 # ---- projects of the configuration ----
 
 
-def repository(tmp_path: Path) -> Path:
+def repository(tmp_path: Path, change: dict[str, str] | None = None) -> Path:
+    """Two commits, which change both projects, or only `change`."""
     repo = tmp_path / "repo"
     git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
     for n, commit in enumerate(("base", "head")):
@@ -135,7 +136,11 @@ def repository(tmp_path: Path) -> Path:
             text = f'provider "aws" {{\n  region = var.region\n}}\nlocals {{\n  n = {n}\n}}\n'
             text += 'resource "aws_autoscaling_group" "web" {}\n'
             text += 'resource "aws_launch_template" "t" {}\n'
-            (repo / name / "main.tf").write_text(text, encoding="utf-8")
+            if not n or change is None:
+                (repo / name / "main.tf").write_text(text, encoding="utf-8")
+        for name, text in (change or {}).items() if n else ():
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(text, encoding="utf-8")
         if not n:
             subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
         subprocess.run([*git, "add", "."], check=True)
@@ -143,11 +148,11 @@ def repository(tmp_path: Path) -> Path:
     return repo
 
 
-def configured(settings, tmp_path: Path, plans: PlanFiles) -> GateRun:  # noqa: F811
+def configured(settings, tmp_path: Path, plans: PlanFiles, change=None) -> GateRun:  # noqa: F811
     s = dataclasses.replace(
         settings, projects=(Project("app", "app"), Project("live/data", "live/data"))
     )
-    run = Gate(s, repository(tmp_path), "main~1", "main", plans=plans)
+    run = Gate(s, repository(tmp_path, change), "main~1", "main", plans=plans)
     run._trusted_settings = lambda *_: (s, *Gate._trusted_settings(run, *_)[1:])  # type: ignore[method-assign]
     return run.run()
 
@@ -182,3 +187,37 @@ def test_the_region_of_a_project_can_be_a_variable(settings, tmp_path: Path) -> 
     assert all(c.after["region"] == "eu-west-1" for c in r.changes if c.address == WEB)
     p: Projection = r.projections[0]
     assert p.kg_co2e_yr_after > 0
+
+
+def test_one_plan_is_not_enough_for_two_changed_projects(settings, tmp_path: Path) -> None:  # noqa: F811
+    run = configured(settings, tmp_path, write(tmp_path, plan=fleet(6, 7)))
+    assert run.result.status == "not_evaluated"
+    assert "there is one plan, and 2 projects changed (app, live/data)" in run.comment.replace(
+        "\\", ""
+    )
+
+
+def test_one_plan_is_of_the_one_project_that_changed(settings, tmp_path: Path) -> None:  # noqa: F811
+    change = {"app/x.tf": "locals {}\n"}
+    run = configured(settings, tmp_path, write(tmp_path, plan=fleet(6, 7)), change)
+    assert [(p.name, p.dir) for p in run.result.projects] == [("app", "app")]
+    assert run.result.status in ("pass", "pass_with_warning")
+
+
+def test_code_of_no_project_is_named_with_plans_too(settings, tmp_path: Path) -> None:  # noqa: F811
+    change = {"app/x.tf": "locals {}\n", "stray/x.tf": "locals {}\n"}
+    quiet = d.plan(resources=[])
+    run = configured(settings, tmp_path, PlanFiles(folder(tmp_path, "p", app=quiet)), change)
+    assert "no project uses 1 of the changed files" in run.comment
+
+
+@pytest.mark.parametrize("name", ["prod.json.txt", "prod.JSON", "sub", "gone.json"])
+def test_anything_else_in_the_directory_is_refused(settings, tmp_path: Path, name: str) -> None:  # noqa: F811
+    """It may be a plan under a wrong name: a check without it would look complete."""
+    where = folder(tmp_path, "p", dev=fleet(6, 6))
+    if "." in name and name != "gone.json":
+        (where / name).write_text("{}", encoding="utf-8")
+    else:
+        (where / name).mkdir()
+    run = gate(settings, tmp_path, PlanFiles(where))
+    assert run.result.status == "not_evaluated" and "is not a .json file" in run.comment

@@ -17,7 +17,7 @@ sources or other providers.
 | `--base-plan a.json --head-plan b.json` | the states the two plans end in | the figure must be the pull request's alone |
 
 **Several projects:** give a directory instead of a file, with one `.json` file for each project. The file's name is the
-project's name, at most 100 letters, digits, spaces and `._-()`. The comment then has a section for each. With `--base-plan` and
+project's name, and nothing else may be in the directory. A name has at most 100 letters, digits, spaces and `._-()`. The comment then has a section for each. With `--base-plan` and
 `--head-plan`, both directories need the same names.
 
 One plan against real state measures **what applying it would do**. That includes changes that were merged
@@ -36,6 +36,7 @@ tofu plan -out=plan.bin && tofu show -json plan.bin > plan.json
 - **If one project's plan fails, stop the job.** The gate sees only the files in the directory, and cannot know that one is missing.
   It can if your [configuration](CONFIGURATION.md#several-projects) lists the projects: name each file after its project, with `-` for
   `/`, and a changed project without a plan is "not evaluated". The top directory then needs a `name`.
+  With such a list, a single plan file is refused when more than one project has changed.
 - **Plan everything, never with `-target`.** The gate refuses a plan that ended in an error, and a Terraform
   1.8 or later plan that says it is incomplete. An OpenTofu plan made with `-target` does not say so, and the
   gate cannot tell: what was left out is missing from the result.
