@@ -715,11 +715,12 @@ def launch_template(i: Instance, side: Side) -> tuple[Instance | None, str | Non
 def templates_of(group: Instance, side: Side) -> list[Instance] | None:
     """The launch templates an Auto Scaling group starts from, whatever their type and version;
     None if one is not known. Their tags protect the group also where its policy lists the types."""
-    if any(key not in group.values for key in POLICY[:2]):
-        return None
-    if not any(group.values[key] for key in POLICY[:2]):
-        return []  # a launch configuration, which has no tags
-    overrides = nested(nested(group.values[POLICY[0]]).get(POLICY[1])).get("override") or []
+    # A group has exactly one of the three. The plan of a new one leaves out a policy it has not.
+    if not any(group.values.get(key) for key in POLICY[:2]):
+        other = "launch_configuration"  # it has no tags
+        written = side.config.expression(group, other) if side.config else None
+        return [] if group.values.get(other) or written else None
+    overrides = nested(nested(group.values.get(POLICY[0])).get(POLICY[1])).get("override") or []
     if not isinstance(overrides, list) or any(
         not isinstance(o, dict) or o.get(POLICY[2]) for o in overrides
     ):

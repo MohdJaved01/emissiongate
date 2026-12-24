@@ -235,6 +235,22 @@ def test_an_unknown_template_or_a_new_tag_protects(tmp_path: Path, group: dict) 
     assert guarded(tmp_path, with_template(group=group), "schedule")
 
 
+def test_a_group_has_one_of_three_arguments(tmp_path: Path) -> None:
+    """The AWS provider's plan of a new group says nothing about a policy that is not written."""
+    plan = with_template()
+    (group,) = [r for r in resources_of(plan) if r["type"] == "aws_autoscaling_group"]
+    del group["values"]["mixed_instances_policy"]
+    assert guarded(tmp_path, plan, "schedule") is None
+    group["values"]["launch_template"] = []
+    assert guarded(tmp_path, plan, "schedule")
+    group["values"]["launch_configuration"] = "web"  # it has no tags
+    assert guarded(tmp_path, plan, "time_shift") is None
+
+
+def resources_of(plan: dict) -> list[dict]:
+    return plan["planned_values"]["root_module"]["resources"]
+
+
 def test_other_tags_of_a_template_change_nothing(tmp_path: Path) -> None:
     # As the AWS provider plans it: without any tags, `tags_all` is always known after apply only.
     plans = [
