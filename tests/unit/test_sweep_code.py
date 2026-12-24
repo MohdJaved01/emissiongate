@@ -142,7 +142,9 @@ def test_the_effect_shows_also_where_the_region_is_a_variable() -> None:
 BILLED = {"Environment": "staging", "Owner": "web"}  # what the bill says of the group
 
 
-def with_template(unknown: dict | None = None, defaults: bool = False, **given: object) -> dict:
+def with_template(
+    unknown: dict | None = None, defaults: bool = False, group: dict | None = None, **given: object
+) -> dict:
     """The plan of the group `web`, whose launch template has these arguments."""
     t, g = "aws_launch_template.web", "aws_autoscaling_group.web"
     refs = {"launch_template": [{"id": d.refs(f"{t}.id", t)}]}
@@ -151,7 +153,7 @@ def with_template(unknown: dict | None = None, defaults: bool = False, **given: 
     made["change"]["after_unknown"] = unknown or {}
     plan = d.plan(
         [made],
-        resources=[d.resource(t, values), d.resource(g, d.asg(2))],
+        resources=[d.resource(t, values), d.resource(g, d.asg(2) | (group or {}))],
         configs=[d.config(t), d.config(g, refs)],
     )
     if defaults:
@@ -190,6 +192,47 @@ def test_a_protected_template_protects_its_group(
     tmp_path: Path, plan: dict | None, template: str
 ) -> None:
     assert guarded(tmp_path, plan, template)
+
+
+def mixed(*types: str, spec: list | None = None) -> dict:
+    """The arguments of a group whose policy lists the types; the template says all the rest."""
+    named = [{"launch_template_id": "lt-0synthetic", "launch_template_name": "web"}]
+    listed = [
+        {"instance_type": t, "weighted_capacity": "", "launch_template_specification": spec or []}
+        for t in types
+    ]
+    block = [{"launch_template_specification": named, "override": listed}]
+    return {"launch_template": [], "mixed_instances_policy": [{"launch_template": block}]}
+
+
+@pytest.mark.parametrize("template", ["graviton", "schedule", "time_shift"])
+@pytest.mark.parametrize(
+    "group",
+    [
+        mixed("m5.4xlarge"),
+        mixed("m5.large", "m5a.large"),
+        {"launch_template": [{"id": "lt-0synthetic", "version": "9"}]},  # not the newest version
+    ],
+)
+def test_a_template_protects_also_where_its_type_is_not_used(
+    tmp_path: Path, group: dict, template: str
+) -> None:
+    given = {"tags": PROTECTED}
+    assert "Criticality" in (guarded(tmp_path, with_template(group=group, **given), template) or "")
+    assert guarded(tmp_path, with_template(group=group), template) is None
+
+
+@pytest.mark.parametrize(
+    "group",
+    [
+        mixed("m5.large", spec=[{"launch_template_id": "lt-other"}]),
+        {"launch_template": [{"id": "lt-other", "version": "$Latest"}]},  # not of this code
+        {"tag": [{"key": "Criticality", "value": "prod-critical"}]},  # not on the bill yet
+        {"tag": [{"key": "Criticality", "value": None}]},
+    ],
+)
+def test_an_unknown_template_or_a_new_tag_protects(tmp_path: Path, group: dict) -> None:
+    assert guarded(tmp_path, with_template(group=group), "schedule")
 
 
 def test_other_tags_of_a_template_change_nothing(tmp_path: Path) -> None:

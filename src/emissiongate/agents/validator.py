@@ -90,8 +90,8 @@ def _edits_only_it(estate_dir: Path, resource: Resource, template: str) -> str |
 def _guarded(
     ctx: RunContext, resource: Resource, template: str, now: dict | None
 ) -> tuple[str | None, tuple[str, ...]]:
-    """(Why the tags of the group's launch template refuse a fix, what they forbid in one). The
-    bill has the group's own tags only; the plan of the code has the template's (invariant 6)."""
+    """(Why the tags in a group's code refuse a fix, what they forbid in one). The bill has only the
+    group's own tags, as they were; the plan has its launch template's too (invariant 6)."""
     if not (resource.tf_address or "").startswith("aws_autoscaling_group."):
         return None, ()
     try:
@@ -106,16 +106,20 @@ def _guarded(
         address = f"{locate.TEMPLATE}.{tf_name(resource)}"
         names.append(resource.model_copy(update={"tf_address": address}))
     forbid: list[str] = []
-    for known, unclear in {repr(t): t for u in units for t in view.tags_of_templates(u)}.values():
+    written = [(u.tags, u.unclear_tags) for u in units]
+    written += [
+        (u.tags | b, u.unclear_tags | y) for u in units for b, y in view.tags_of_templates(u)
+    ]
+    for known, unclear in written:
         tags = resource.tags | known
         for r in names:
             found = ctx.policy.evaluate(r.model_copy(update={"tags": tags}), ctx.today, unclear)
             if template not in found.allowed:
                 why = ", ".join((*found.blocked_by, *found.suppressed_by))
-                return f"its launch template is protected: {why}"[:300], ()
+                return f"the tags in its code protect it: {why}"[:300], ()
             forbid += found.forbid
         if template == "schedule" and not ctx.policy.schedule_allowed(tags):
-            return "its launch template is of an environment without schedules", ()
+            return "the tags in its code are of an environment without schedules", ()
     return None, tuple(sorted(set(forbid)))
 
 

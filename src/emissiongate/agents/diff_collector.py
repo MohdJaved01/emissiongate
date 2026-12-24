@@ -40,6 +40,8 @@ class Unit:
     raw: tuple = field(default=(), repr=False)  # all the plan says about it, only ever compared
     instances: tuple[Unit, ...] = field(default=(), repr=False, compare=False)  # that it stands for
     parts: tuple[tuple[str, str], ...] = ()  # (module, `type.name`) its figure is read from
+    # Addresses of the launch templates of an Auto Scaling group; None: one of them is not known.
+    templates: tuple[str, ...] | None = field(default=(), compare=False)
     first_version: bool = False  # its type is right only if the group is new (planjson.FIRST)
 
     @property
@@ -90,11 +92,12 @@ class PlanView:
     )
 
     def tags_of_templates(self, unit: Unit) -> list[tuple[dict[str, str], frozenset[str]]]:
-        """Of every launch template a unit is started from: they protect what it runs too."""
-        used = [
-            ".".join(filter(None, p)) for p in unit.parts if p[1].startswith(f"{locate.TEMPLATE}.")
-        ]
-        return [t for x in used for t in self.template_tags.get(x) or [({}, frozenset("*"))]]
+        """Of every launch template a group is started from: they protect what it runs too."""
+        out: list[tuple[dict[str, str], frozenset[str]]] = []
+        for u in unit.instances or (unit,):
+            for x in ("",) if u.templates is None else u.templates:
+                out += self.template_tags.get(x) or [({}, frozenset("*"))]
+        return out
 
 
 @dataclass
@@ -183,6 +186,10 @@ def view(side: planjson.Side) -> PlanView:
             raw=(i.raw,),
             parts=((i.module, i.short),),
         )
+        if i.type == "aws_autoscaling_group":
+            started = planjson.templates_of(i, side)
+            names = None if started is None else tuple(sorted({t.group for t in started}))
+            unit = replace(unit, templates=names)
         found = runs.read(i, side)
         if found and found.gaps == [runs.ELSEWHERE]:
             elsewhere.add(i.address)

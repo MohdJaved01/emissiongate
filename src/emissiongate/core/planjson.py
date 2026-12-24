@@ -703,6 +703,32 @@ def launch_template(i: Instance, side: Side) -> tuple[Instance | None, str | Non
     (template, FIRST) says that it gets this template's first version, and would not get a second
     one: true of a new group, but it hides a change to an existing one.
     """
+    found, block = _templates_named(i, side)
+    if len({str(t.values.get("instance_type")) for t in found}) != 1:
+        return None, "instance_type"
+    versions = {_version(block, t.values) for t in found}
+    if versions == {"newest"}:
+        return found[0], None
+    return (found[0], FIRST) if versions == {FIRST} else (None, "launch template version")
+
+
+def templates_of(group: Instance, side: Side) -> list[Instance] | None:
+    """The launch templates an Auto Scaling group starts from, whatever their type and version;
+    None if one is not known. Their tags protect the group also where its policy lists the types."""
+    if any(key not in group.values for key in POLICY[:2]):
+        return None
+    if not any(group.values[key] for key in POLICY[:2]):
+        return []  # a launch configuration, which has no tags
+    overrides = nested(nested(group.values[POLICY[0]]).get(POLICY[1])).get("override") or []
+    if not isinstance(overrides, list) or any(
+        not isinstance(o, dict) or o.get(POLICY[2]) for o in overrides
+    ):
+        return None  # a type may have a launch template of its own
+    return _templates_named(group, side)[0] or None
+
+
+def _templates_named(i: Instance, side: Side) -> tuple[list[Instance], dict]:
+    """(the launch templates that `i` may name, its block that names them)."""
     path = POLICY if i.values.get(POLICY[0]) else POLICY[1:2]
     keys = ("launch_template_id", "launch_template_name") if path is POLICY else ("id", "name")
     block: dict = i.values
@@ -724,12 +750,7 @@ def launch_template(i: Instance, side: Side) -> tuple[Instance | None, str | Non
         found = _referenced(i, named, "aws_launch_template", side) if side.config else []
         if not found and i.values.get(path[0]) and not set(keys) & set(block):  # it is being made
             found = _made(i, side, "aws_launch_template", named)
-    if len({str(t.values.get("instance_type")) for t in found}) != 1:
-        return None, "instance_type"
-    versions = {_version(block, t.values) for t in found}
-    if versions == {"newest"}:
-        return found[0], None
-    return (found[0], FIRST) if versions == {FIRST} else (None, "launch template version")
+    return found, block
 
 
 def _version(block: dict, template: dict) -> str | None:
