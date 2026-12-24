@@ -4,6 +4,33 @@ What changes for people who use EmissionGate. Versions follow [semantic versioni
 before 1.0 a minor version may break things, and says so here. A release cannot be made without a section
 in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
+## [0.3.0]
+
+The gate reads infrastructure code as people write it. Evaluate and publish must be the same version.
+
+### Added
+
+- **Several projects in one pull request.** One comment has a section for each project that changed, and a total
+  ([how it finds them](docs/CONFIGURATION.md#several-projects)). Workspaces and variable files are supported.
+- **A directory of plans** for `--plan-json`, `--base-plan` and `--head-plan`, with one file for each project.
+- **Every EC2 instance type that Cloud Carbon Footprint has figures for**, instead of 18.
+- **More resources:** groups with several instance types, EKS node groups, ECS on Fargate, Aurora, DocumentDB, Neptune,
+  ElastiCache, OpenSearch, Redshift, MSK and SageMaker endpoints. A Multi-AZ database now counts its standby.
+- A provider region that is a variable is read from the plan.
+
+### Changed
+
+- **Figures can differ from 0.2.0**, because more of a change is counted. More pull requests may need an acknowledgement.
+- Suggestions work on ordinary code: a launch template in another file, comments, no `provider` argument, Windows line
+  endings. One is shown only if its own plan has the effect that its figure is for.
+- An increase over the threshold needs an acknowledgement also when another part of the pull request could not be evaluated.
+- Changed code that no project uses makes the result "not evaluated". List the projects if that is not right.
+
+### Fixed
+
+- A group's launch template is found when a module names it through a local, an output or a `dynamic` block.
+- A launch template with a protected tag of its own gets no suggestion.
+
 ## [0.2.0]
 
 The first release: the pull-request gate as something you can install. It is not yet for production use; see

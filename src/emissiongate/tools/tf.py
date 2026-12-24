@@ -199,6 +199,7 @@ class Workspace:
         self.history: list[CommandResult] = []
         self._initialised = False
         self._before: set[str] | None = None
+        self._baseline: tuple[PlanResult, dict | None] | None = None
 
     def __enter__(self) -> Workspace:
         return self
@@ -276,9 +277,9 @@ class Workspace:
         """Write `files`, then fmt -check, validate, plan; restore the originals afterwards."""
         return self._check(files, attempt, show=False)[0]
 
-    def check_json(self, files: dict[str, str]) -> tuple[PlanResult, dict | None]:
+    def check_json(self, files: dict[str, str], attempt: int = 1) -> tuple[PlanResult, dict | None]:
         """`check`, and `tofu show -json` of the plan if everything passed."""
-        return self._check(files, 1, show=True)
+        return self._check(files, attempt, show=True)
 
     def _check(
         self, files: dict[str, str] | None, attempt: int, show: bool
@@ -289,13 +290,13 @@ class Workspace:
         originals: dict[Path, bytes | None] = {}
         # `files` come from the engine's renderers (core/patches), never from the PR. In sandbox
         # mode only the files being patched become writable, and only for this check.
-        for rel, text in (files or {}).items():
-            path = self.dir / rel
-            originals[path] = path.read_bytes() if path.exists() else None
-            if path.exists():
-                path.chmod(0o644)
-            path.write_text(text, encoding="utf-8", newline="\n")
         try:
+            for rel, text in (files or {}).items():
+                path = self.dir / rel
+                originals[path] = path.read_bytes() if path.exists() else None
+                if path.exists():
+                    path.chmod(0o644)
+                path.write_text(text, encoding="utf-8", newline="\n")
             steps = [
                 ("fmt", "-check", "-no-color"),
                 ("validate", "-no-color"),
@@ -341,6 +342,12 @@ class Workspace:
                 path.write_bytes(data)
                 if self.cfg.sandbox:
                     path.chmod(0o444)
+
+    def baseline(self) -> tuple[PlanResult, dict | None]:
+        """`plan_json` of the code as it was copied; it plans once."""
+        if self._baseline is None:
+            self._baseline = self.plan_json()
+        return self._baseline
 
     def plan_json(self) -> tuple[PlanResult, dict | None]:
         """Plan to a file and return `tofu show -json` of it (PR gate, M6.5)."""

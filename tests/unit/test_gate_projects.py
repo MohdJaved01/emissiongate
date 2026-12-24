@@ -197,11 +197,33 @@ def test_one_plan_is_not_enough_for_two_changed_projects(settings, tmp_path: Pat
     )
 
 
-def test_one_plan_is_of_the_one_project_that_changed(settings, tmp_path: Path) -> None:  # noqa: F811
-    change = {"app/x.tf": "locals {}\n"}
+@pytest.mark.parametrize(
+    ("change", "sure"),
+    [
+        ({"app/x.tf": "locals {}\n"}, False),  # both projects have the plan's resources
+        ({"app/x.tf": "locals {}\n", "live/data/main.tf": ""}, None),  # both changed
+        ({"live/data/x.tf": 'resource "aws_vpc" "v" {}\n'}, False),
+    ],
+)
+def test_one_plan_must_be_of_the_project_that_changed(
+    settings,  # noqa: F811
+    tmp_path: Path,
+    change: dict[str, str],
+    sure: bool | None,
+) -> None:
     run = configured(settings, tmp_path, write(tmp_path, plan=fleet(6, 7)), change)
-    assert [(p.name, p.dir) for p in run.result.projects] == [("app", "app")]
-    assert run.result.status in ("pass", "pass_with_warning")
+    assert run.result.status == "not_evaluated" and run.result.projections == []
+    if sure is False:
+        assert "it is not certain that this is its plan" in run.comment
+        assert "Net change" not in run.comment  # there is none to show
+
+
+def test_one_plan_is_of_the_only_project_with_its_resources(settings, tmp_path: Path) -> None:  # noqa: F811
+    vpc = d.plan([d.change("aws_vpc.v", "create", None, {})], configs=[d.config("aws_vpc.v")])
+    change = {"app/x.tf": 'resource "aws_vpc" "v" {}\n'}
+    run = configured(settings, tmp_path, write(tmp_path, plan=vpc), change)
+    assert [(p.name, p.dir, p.reason) for p in run.result.projects] == [("app", "app", None)]
+    assert run.result.status == "pass"
 
 
 def test_code_of_no_project_is_named_with_plans_too(settings, tmp_path: Path) -> None:  # noqa: F811

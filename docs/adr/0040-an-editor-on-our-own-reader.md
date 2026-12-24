@@ -31,6 +31,9 @@ Versions and licences as of 24 December 2026.
 - **A suggestion must do what it says.** Its plan is read, and the suggestion is shown only if the group has the type,
   number and hours that the figure is for and nothing else with a figure has changed. This finds override files and values used twice.
 - **The launch template may have any name and be in another file.** It must be in the root module and used by this group alone.
+  Its own tags, and those it gives to instances, are held to the same guardrails as the group's.
+- **The sweep does the same for its pull requests:** the plan with the fix must show the effect on that resource and no other.
+  Where a schedule may belong to any group, because its group is not clear or its file cannot be read, none is proposed.
 - **Code that was not formatted need not be formatted afterwards.** `tofu fmt -check` fails a patch only for a file that was
   clean before.
 
@@ -40,4 +43,4 @@ Versions and licences as of 24 December 2026.
 - Replacing `var.type` writes the type into the resource. A reviewer may prefer to change the variable, and the comment shows the diff.
 - Still without suggestions: resources in modules, `count` and `for_each`, and configuration in JSON.
 - `graviton` needs a variable `ami_arm64`, since only the owner knows an image for Arm. Without it its plan fails and it is not shown.
-- Each suggestion takes one more OpenTofu command, `show`.
+- Each suggestion takes one more OpenTofu command, `show`, and a sweep one more plan, of the code before any fix.

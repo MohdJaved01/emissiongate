@@ -15,7 +15,7 @@ import json
 import re
 import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -428,14 +428,9 @@ def _own_template(unit: Unit, head: dict[str, Unit], files: Mapping[str, str | N
 def _does_what_it_says(after: PlanView, head: PlanView, address: str, state: pj.UnitState) -> bool:
     """Whether the plan of a suggestion gives the group the state its figure is for, and changes
     nothing else that has a figure. An override file or a second use of a value would show here."""
-    changed = diff_collector.compare(head, after)
-    moved = [
-        ch.address for ch in changed.changes if ch.carbon_relevant and ch.change != "unchanged"
-    ]
-    unit = changed.after.get(address)
+    unit = diff_collector.only_change(head, after, address)
     return (
-        moved == [address]
-        and unit is not None
+        unit is not None
         and not unit.missing
         and (unit.instance_type, unit.count, unit.region)
         == (state.instance_type, state.count, state.region)
@@ -857,8 +852,10 @@ class Gate:
         else:
             listed = {p.stem: p for p in (*need, *s.projects)}
         digests: set[str] = set()
+        # A single file does not say whose plan it is, so then the code has to.
+        others = [p.dir for p in s.projects if p != listed.get("")] if not several else []
         outcomes = [
-            self._from_plan(c, s, listed.get(n) or Project(name=n), n in listed, x, digests)
+            self._from_plan(c, s, listed.get(n) or Project(name=n), n in listed, x, digests, others)
             for n, x in sets
         ]
         if several:
@@ -866,6 +863,9 @@ class Gate:
             missing = [p for p in need if p.stem not in given]
             outcomes += [Outcome(p, reason="there is no plan for it") for p in missing]
         return finish(outcomes, told=c.left_out)
+
+    def _is_of(self, c: _Ctx, found: diff_collector.Comparison, folder: str) -> bool:
+        return any(locate.declares(f, found.config, folder) for f in (c.head_files, c.base_files))
 
     def _need_plans(self, c: _Ctx, s: Settings) -> tuple[Project, ...]:
         """The projects that the pull request changes, in a repository that lists them."""
@@ -895,7 +895,9 @@ class Gate:
         listed: bool,
         plans: PlanFiles,
         digests: set[str],
+        others: Sequence[str] = (),
     ) -> Outcome:
+        """`others`: directories of other projects that this could be the plan of instead."""
         views, drifted = [], frozenset[str]()
         # A plan does not say which directory it is of; a project of the configuration does.
         planned = project.dir if listed else None
@@ -926,6 +928,11 @@ class Gate:
             found = diff_collector.compare(*views)
         except RecursionError as exc:
             return self._unreadable(c, project, plans.files()[-1][0], exc)
+        if listed and others:
+            fits = [d for d in (project.dir, *others) if self._is_of(c, found, d)]
+            if fits != [project.dir]:
+                why = "it is not certain that this is its plan"
+                return Outcome(project, reason=f"{why}; give a directory with {project.stem}.json")
         units = found.before | found.after
         moved = {units[ch.address].group for ch in found.changes if ch.carbon_relevant} & drifted
         if moved:
@@ -1102,7 +1109,22 @@ class Gate:
                 tf_address=unit.address,
             )
             # The same guardrails as a sweep's pull request (invariant 6).
-            allowed, blocked, suppressed = self._guardrails(c, resource, unit)
+            own = [(u.tags, u.unclear_tags) for u in unit.instances or (unit,)]
+            allowed, blocked, suppressed = self._guardrails(c, resource, own)
+            template_name = _own_template(unit, head, files_here)
+            template_address = f"{locate.TEMPLATE}.{template_name}"
+            template_file = template_name and locate.file_of(files_here, template_address)
+            edits: list[str] = []  # what may be done to the launch template
+            if template_file:  # its own tags count too, and those of what it starts
+                its = view.template_tags.get(template_address) or [({}, frozenset("*"))]
+                both = [(a | b, x | y) for a, x in own for b, y in its]
+                as_template = resource.model_copy(
+                    update={"resource_id": template_name, "tf_address": template_address}
+                )
+                edits, more, others = self._guardrails(c, as_template, both)
+                edits = [i for i in edits if i in allowed]
+                blocked = sorted({*blocked, *more})
+                suppressed = sorted({*suppressed, *others})
             if blocked or suppressed:
                 c.ledger.append(
                     state=STATE,
@@ -1118,9 +1140,6 @@ class Gate:
                 limited.append((p.address, blocked))
             if not allowed:
                 continue
-            template_name = _own_template(unit, head, files_here)
-            template_address = f"{locate.TEMPLATE}.{template_name}"
-            template_file = template_name and locate.file_of(files_here, template_address)
             spec = factors.instance(unit.instance_type).value
             options: list[tuple[str, dict[str, str], pj.UnitState, float]] = []
             if arm := targets.graviton_equivalent(factors, spec):
@@ -1155,7 +1174,7 @@ class Gate:
                         update={"tf_file": template_file, "tf_address": template_address}
                     )
                 file = target.tf_file
-                if template not in allowed or not file:
+                if template not in (allowed if template == "schedule" else edits) or not file:
                     continue
                 text = (ws.dir / file).read_bytes().decode("utf-8")  # with its own line endings
                 c.budget.check()
@@ -1259,15 +1278,16 @@ class Gate:
         ][:keep]
 
     def _guardrails(
-        self, c: _Ctx, resource: Resource, unit: Unit
+        self, c: _Ctx, resource: Resource, tags: Sequence[tuple[dict[str, str], frozenset[str]]]
     ) -> tuple[list[str], list[str], list[str]]:
         """(allowed interventions, what blocks, what suppresses). One edit changes every instance
-        of a `count` or `for_each`, so it is allowed only where every instance allows it."""
+        of a `count` or `for_each`, so it is allowed only where the tags of each allow it. `tags`
+        come with those that are unclear."""
         found = [
             c.policy.evaluate(
-                resource.model_copy(update={"tags": u.tags}), self.clock().date(), u.unclear_tags
+                resource.model_copy(update={"tags": known}), self.clock().date(), unclear
             )
-            for u in unit.instances or (unit,)
+            for known, unclear in tags
         ]
         return (
             [i for i in found[0].allowed if all(i in v.allowed for v in found)],

@@ -9,14 +9,25 @@ from __future__ import annotations
 import difflib
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
+from emissiongate.agents import diff_collector
 from emissiongate.agents.context import RunContext
-from emissiongate.contracts import Candidate, PatchDecision, PlanResult, PullRequestDraft
-from emissiongate.core import patches
+from emissiongate.contracts import (
+    Candidate,
+    PatchDecision,
+    PlanResult,
+    PullRequestDraft,
+    Resource,
+)
+from emissiongate.core import locate, patches, planjson
 from emissiongate.core.interventions import ResourceFacts
 from emissiongate.tools.tf import Workspace
 
 RepairFn = Callable[[Candidate, PatchDecision, PlanResult, int], PatchDecision | None]
+
+
+EFFECT = ("rightsize", "graviton", "schedule")  # fixes that change the figure of a plan
 
 
 @dataclass
@@ -62,6 +73,41 @@ def offline_repair(
     return decision.model_copy(update={"params": params, "rationale": "offline repair"})
 
 
+def _edits_only_it(estate_dir: Path, resource: Resource, template: str) -> str | None:
+    """Why the edit would not be of this resource alone, by the code; None if it is."""
+    kind, _, name = (resource.tf_address or "").partition(".")
+    if template not in ("rightsize", "graviton") or kind != "aws_autoscaling_group":
+        return None
+    texts: dict[str, str | None] = {}
+    for path in estate_dir.iterdir():
+        if path.is_file() and path.name.endswith((*locate.NATIVE, *locate.JSON)):
+            texts[path.name] = path.read_bytes().decode("utf-8", errors="replace")
+    if locate.template_users(texts, name) != {f"resource.{kind}.{name}"}:
+        return "its launch template is not used by it alone, or that is not certain"
+    if locate.file_of(texts, f"{locate.TEMPLATE}.{name}") != resource.tf_file:
+        return "its launch template is not written once, in the same file"
+    return None
+
+
+def _has_effect(
+    before: dict | None, after: dict | None, resource: Resource, d: PatchDecision
+) -> bool:
+    """Whether the plan of a fix changes this resource as decided, and nothing else with a figure.
+    An override file, for example, would leave the fix without effect."""
+    if d.template not in EFFECT:
+        return True
+    try:
+        views = [diff_collector.view(planjson.planned(doc or {})) for doc in (before, after)]
+        unit = diff_collector.only_change(views[0], views[1], resource.tf_address or "")
+    except (planjson.PlanError, RecursionError):
+        return False
+    target = d.params.get("target_instance_type")
+    return unit is not None and (
+        target is None
+        or (unit.instance_type or "").removeprefix("db.") == target.removeprefix("db.")
+    )
+
+
 def validate(
     ctx: RunContext,
     ws: Workspace,
@@ -77,6 +123,15 @@ def validate(
     assert resource.tf_file is not None
     # as bytes: `read_text` would turn Windows line endings into a change of every line
     original = (ctx.estate_dir / resource.tf_file).read_bytes().decode("utf-8")
+    v.error = _edits_only_it(ctx.estate_dir, resource, decision.template)
+    if v.error:
+        ctx.ledger.append(
+            state=ctx.state,
+            kind="fallback",
+            agent="validator",
+            detail={"candidate_id": candidate.candidate_id, "reason": v.error},
+        )
+        return v
     inject = "bad-param" in ctx.inject and candidate.intervention == "graviton"
     for attempt in range(1, max_attempts + 1):
         try:
@@ -92,7 +147,8 @@ def validate(
             v.error = f"render failed: {exc}"
             break
         start = len(ws.history)
-        result = ws.check(files, attempt=attempt)
+        before = ws.baseline()[1] if decision.template in EFFECT else None
+        result, plan = ws.check_json(files, attempt=attempt)
         for cmd in ws.history[start:]:
             ctx.ledger.append(
                 state=ctx.state,
@@ -117,6 +173,9 @@ def validate(
             },
         )
         v.event_ids.append(event.seq)
+        if result.ok and not _has_effect(before, plan, resource, decision):
+            v.error = "the plan does not show the effect of the fix"
+            break
         if result.ok:
             v.ok = True
             v.decision = decision

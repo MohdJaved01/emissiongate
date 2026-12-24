@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from emissiongate.contracts import ResourceChange
-from emissiongate.core import fleet, planjson, runs
+from emissiongate.core import fleet, locate, planjson, runs
 
 STORAGE_TYPES = ("aws_ebs_volume",)
 
@@ -84,6 +84,10 @@ class PlanView:
     config: planjson.Config | None = field(default=None, repr=False)
     used: set[str] = field(default_factory=set)  # addresses of templates and schedules in a unit
     elsewhere: set[str] = field(default_factory=set)  # addresses that run on instances of others
+    # by launch template: its tags, and those it gives to what it starts, each with the unclear ones
+    template_tags: dict[str, list[tuple[dict[str, str], frozenset[str]]]] = field(
+        default_factory=dict
+    )
 
 
 @dataclass
@@ -120,13 +124,26 @@ def _unclear_tags(values: dict, raw: dict) -> frozenset[str]:
     return frozenset("*" if k is None else str(k) for k, v in pairs if k is None or v is None)
 
 
+def _template_tags(values: dict, raw: dict) -> list[tuple[dict[str, str], frozenset[str]]]:
+    out = [(_tags(values), _unclear_tags(values, raw))]
+    given = values.get("tag_specifications")
+    if given is None and raw.get("tag_specifications") is None and "tag_specifications" in values:
+        return out
+    if not isinstance(given, list) or not all(isinstance(x, dict) for x in given):
+        return [*out, ({}, frozenset("*"))]
+    return out + [(_tags(x), _unclear_tags(x, {})) for x in given]
+
+
 def view(side: planjson.Side) -> PlanView:
     units: dict[str, Unit] = {}
     other: dict[str, dict[str, dict]] = {}
     used: set[str] = set()
     elsewhere: set[str] = set()
+    template_tags: dict[str, list[tuple[dict[str, str], frozenset[str]]]] = {}
     for i in side.instances:
         v = i.values
+        if i.type == locate.TEMPLATE:
+            template_tags.setdefault(i.group, []).extend(_template_tags(v, i.raw))
         gaps: list[str] = [i.problem] if i.problem else []
         unit = Unit(
             i.address,
@@ -177,7 +194,7 @@ def view(side: planjson.Side) -> PlanView:
             other.setdefault(i.group, {})[i.address] = i.raw
             continue
         units[i.address] = replace(unit, missing=tuple(gaps))
-    return PlanView(units, other, side.config, used, elsewhere)
+    return PlanView(units, other, side.config, used, elsewhere, template_tags)
 
 
 def _alike(units: list[Unit]) -> bool:
@@ -280,3 +297,11 @@ def compare(base: PlanView, head: PlanView) -> Comparison:
             kind = "added" if not was else ("removed" if not now else "changed")
             changes.append(ResourceChange(address=address, change=kind, carbon_relevant=False))
     return Comparison(before, after, changes, head.config)
+
+
+def only_change(before: PlanView, after: PlanView, address: str) -> Unit | None:
+    """The resource as it is after an edit; None if the edit did not change its figure, or changed
+    that of another resource too."""
+    found = compare(before, after)
+    moved = [ch.address for ch in found.changes if ch.carbon_relevant and ch.change != "unchanged"]
+    return found.after.get(address) if moved == [address] else None

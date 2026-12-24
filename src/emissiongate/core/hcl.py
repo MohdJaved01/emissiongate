@@ -147,11 +147,11 @@ def _comment_beside(text: str, at: int) -> bool:
 
 
 def append_blocks(text: str, blocks: list[str]) -> str:
-    """The file with blocks added at its end, with the line endings it has."""
-    added = "\n\n" + "\n\n".join(blocks) + "\n"
-    if "\r\n" in text:
-        added = added.replace("\n", "\r\n")
-    return text.rstrip("\r\n") + added
+    """The file with blocks added at its end after a blank line, with the line endings it has."""
+    lines = text.replace("\r\n", "\n")
+    gap = "" if not lines or lines.endswith("\n\n") else "\n" if lines.endswith("\n") else "\n\n"
+    added = gap + "\n\n".join(blocks) + "\n"
+    return text + (added.replace("\n", "\r\n") if "\r\n" in text else added)
 
 
 def block_names(text: str, kind: str, resource_type: str | None = None) -> list[tuple[str, ...]]:

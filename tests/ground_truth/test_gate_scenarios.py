@@ -368,11 +368,29 @@ variable "ami_arm64"  { default = "ami-1synthetic" }
 OVERRIDE = 'resource "aws_launch_template" "fleet" {\n  instance_type = "m5.xlarge"\n}\n'
 
 
-@pytest.mark.parametrize("override", [False, True], ids=["plain", "with an override file"])
-def test_suggestions_on_code_that_people_wrote(tmp_path, override: bool) -> None:
+JSON_OVERRIDE = '{"resource": {"aws_launch_template": {"fleet": {"image_id": "ami-0synthetic"}}}}'
+OF_INSTANCES = (
+    '\n  tag_specifications {\n    resource_type = "instance"\n    tags = { %s }\n  }\n}\n'
+)
+NO_EDIT_OF_THE_TEMPLATE = {
+    "an override file": {"size_override.tf": OVERRIDE},
+    "an override file in JSON": {"image_override.tf.json": JSON_OVERRIDE},
+    "a protected template": {"template.tf": '\n  tags = { Criticality = "prod-critical" }\n}\n'},
+    "an ignored template": {"template.tf": '\n  tags = { EmissionGate = "ignore" }\n}\n'},
+    "protected instances": {"template.tf": OF_INSTANCES % 'Role = "DR"'},
+}
+
+
+@pytest.mark.parametrize("extra", [None, *NO_EDIT_OF_THE_TEMPLATE])
+def test_suggestions_on_code_that_people_wrote(tmp_path, extra: str | None) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
-    files = WRITTEN | ({"size_override.tf": OVERRIDE} if override else {})
+    files = dict(WRITTEN)
+    for name, text in (NO_EDIT_OF_THE_TEMPLATE[extra] if extra else {}).items():
+        if name in files:  # in the launch template, before its last brace
+            text = files[name].replace("\r\n}\r\nvariable", text.rstrip() + "\nvariable", 1)
+            assert text != files[name]
+        files[name] = text
     _git(repo, "init", "-b", "main", "-q")
     _git(repo, "config", "user.email", "test@example.invalid")
     _git(repo, "config", "user.name", "gate-test")
@@ -387,7 +405,8 @@ def test_suggestions_on_code_that_people_wrote(tmp_path, override: bool) -> None
     settings = dataclasses.replace(load_settings(ROOT), cwd=ROOT, runs_dir=tmp_path / "runs")
     run = Gate(settings, repo, "main", "change").run()
     found = {s.template: s for s in run.result.suggestions}
-    if override:  # an edit of template.tf would change nothing, so there is none
+    assert run.result.status in ("pass", "warn", "ack_required"), run.comment
+    if extra:  # it may not be edited, or an edit of template.tf would not have the effect
         assert set(found) <= {"schedule"}
         return
     assert set(found) == {"schedule", "graviton"}, run.comment

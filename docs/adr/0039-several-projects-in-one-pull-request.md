@@ -35,7 +35,7 @@ directory per environment, or one directory with a workspace and a variable file
 - **A project whose files become symlinks or a submodule cannot be evaluated.** It is not a project removed.
 - **With plans made elsewhere, a directory holds one JSON file for each project.** The file name is the project's name. If the
   configuration lists projects, one that is changed and has no plan is "not evaluated", and one plan file is not enough
-  when several have changed. Anything in the directory that is not a plan is refused.
+  when several have changed, or when it could be the plan of another project. Anything in the directory that is not a plan is refused.
 - **A provider's region may be a variable.** The plan gives the variables' values but only names what the region refers to, and
   `replace(var.region, …)` refers to the same variable as `var.region`. So the code decides: the region is taken only if
   every block of that provider says exactly `var.NAME` or `"${var.NAME}"`. If it is not known which directory was planned,

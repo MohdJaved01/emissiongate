@@ -210,3 +210,28 @@ def test_a_project_the_pull_request_adds_need_not_be_listed_yet() -> None:
     assert [p.name for p in got.projects] == ["envs/new"]
     # one that was there is left out by choice, and named
     assert orphans(MONOREPO, "envs/dev/main.tf", listed) == ("envs/dev/main.tf",)
+
+
+def test_a_file_that_terragrunt_code_reads_is_named() -> None:
+    code = 'inputs = yamldecode(file("env.yaml"))'
+    files = {"live/prod/terragrunt.hcl": code, "live/prod/env.yaml": "2", "live/prod/x.yaml": "2"}
+    assert orphans(files, "live/prod/env.yaml") == ("live/prod/env.yaml",)
+    assert orphans(files, "live/prod/x.yaml") == ()
+
+
+def test_a_word_in_unused_code_is_not_a_file_name() -> None:
+    files = MONOREPO | {"modules/unused/main.tf": 'locals {\n  a = "deploy it" # deploy\n}\n'}
+    assert orphans(files | {"bin/deploy": "x"}, "bin/deploy") == ()
+
+
+def test_a_link_below_a_project_belongs_to_it() -> None:
+    links = {"envs/prod/files/sizes.yaml": "common/prod-sizes.yaml"}
+    got = select((), MONOREPO, MONOREPO, ["common/prod-sizes.yaml"], links)
+    assert [p.dir for p in got.projects] == ["envs/prod"]
+
+
+def test_a_directory_that_becomes_a_project_is_new_too() -> None:
+    listed = (Project("network", "network"),)
+    base = MONOREPO | {"tools/main.tf": "locals {}\n"}
+    got = select(listed, base, base | {"tools/main.tf": ROOT}, ["tools/main.tf"])
+    assert [p.name for p in got.projects] == ["tools"]

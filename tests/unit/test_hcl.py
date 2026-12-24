@@ -105,7 +105,8 @@ def test_an_expression_over_several_lines_is_found_whole() -> None:
 
 
 def test_blocks_are_added_with_the_files_line_endings() -> None:
-    assert hcl.append_blocks("a = 1\n\n", ["b {\n}"]) == "a = 1\n\nb {\n}\n"
+    for text in ("a = 1", "a = 1\n", "a = 1\n\n"):
+        assert hcl.append_blocks(text, ["b {\n}"]) == "a = 1\n\nb {\n}\n"
     assert hcl.append_blocks("a = 1\r\n", ["b {\n}"]) == "a = 1\r\n\r\nb {\r\n}\r\n"
 
 

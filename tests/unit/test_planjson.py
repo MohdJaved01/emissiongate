@@ -920,7 +920,8 @@ def guarded(tmp_path: Path, *tags: list | None, **change: object) -> tuple[list,
     s = load_settings(tmp_path, ci=True)
     ctx = SimpleNamespace(policy=Policy.from_docs(s.policy(), s.suppressions()))
     r = Resource(resource_id="web", kind="ec2_asg", region="eu-west-1", tags=unit.tags)
-    return Gate(s, tmp_path, "b", "h")._guardrails(ctx, r, unit)  # type: ignore[arg-type]
+    own = [(u.tags, u.unclear_tags) for u in unit.instances or (unit,)]
+    return Gate(s, tmp_path, "b", "h")._guardrails(ctx, r, own)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("order", [1, -1])
