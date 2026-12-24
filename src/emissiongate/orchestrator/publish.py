@@ -61,6 +61,10 @@ KG_FIELDS = (
     "kg_co2e_yr_after_high",
     "kg_co2e_yr_before_low",
     "kg_co2e_yr_before_high",
+)
+CHANGES = (
+    "kwh_yr_delta",
+    "usd_synthetic_yr_delta",
     "kg_co2e_yr_delta_low",
     "kg_co2e_yr_delta_high",
 )
@@ -145,7 +149,7 @@ def load_evaluation(path: Path) -> tuple[GateEvaluation, str, int]:
         if any((getattr(p, f) or 0.0) < 0 for f in KG_FIELDS):
             raise InvalidEvaluation("evaluation has a negative emissions figure")
         # Finite numbers can still add up to infinity, and no real figure is near this.
-        if any(abs(v or 0.0) > MAX_FIGURE for v in (p.kwh_yr_delta, p.usd_synthetic_yr_delta)):
+        if any(abs(getattr(p, f) or 0.0) > MAX_FIGURE for f in CHANGES):
             raise InvalidEvaluation("evaluation has an out-of-range figure")
     return ev, hashlib.sha256(data).hexdigest(), size
 

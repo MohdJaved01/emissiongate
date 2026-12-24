@@ -399,6 +399,20 @@ def test_non_finite_or_negative_figures_are_refused(tmp_path: Path, old: str, ne
 
 
 @respx.mock
+def test_a_change_that_may_save_is_published(tmp_path: Path) -> None:
+    """The range of a change is below zero for a saving; that is no negative emission."""
+    api = Api()
+    doc = _evaluation()
+    p = doc["result"]["projections"][0]
+    p |= {"basis": "assumed", "kg_co2e_yr_delta_low": -40.0, "kg_co2e_yr_delta_high": 155.0}
+    run = _publish(tmp_path, _artefact(tmp_path, doc))
+    assert run.status == "ack_required"
+    assert "(range -40.0 – 155.0, assumed load)" in api.comments[0]
+    p["kg_co2e_yr_delta_low"] = -1e16
+    assert _publish(tmp_path, _artefact(tmp_path, doc, "run2")).status is None
+
+
+@respx.mock
 def test_comment_in_the_artefact_is_never_posted(tmp_path: Path) -> None:
     api = Api()
     root = _artefact(tmp_path, _evaluation())
