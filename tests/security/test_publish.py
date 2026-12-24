@@ -20,6 +20,7 @@ from emissiongate.config import PACKAGE_DATA, load_settings
 from emissiongate.contracts import GateEvaluation, GateResult, Projection, ResourceChange
 from emissiongate.core.ledger import Ledger
 from emissiongate.orchestrator.publish import CHECK_NAME, MAX_EVALUATION_BYTES, Publisher
+from emissiongate.report.render import MINUS
 from emissiongate.tools.scm import MARKER, ScmError
 from emissiongate.tools.scm.github import GitHub
 
@@ -396,6 +397,21 @@ def test_non_finite_or_negative_figures_are_refused(tmp_path: Path, old: str, ne
     run = _publish(tmp_path, _artefact(tmp_path, text.replace(old, new)))
     assert run.status is None and run.conclusion == "failure"
     assert api.comments == []
+
+
+@respx.mock
+def test_a_change_that_may_save_is_published(tmp_path: Path) -> None:
+    """The range of a change is below zero for a saving; that is no negative emission."""
+    api = Api()
+    doc = _evaluation()
+    p = doc["result"]["projections"][0]
+    p |= {"basis": "assumed", "kg_co2e_yr_delta_low": -40.0, "kg_co2e_yr_delta_high": 155.0}
+    run = _publish(tmp_path, _artefact(tmp_path, doc))
+    assert run.status == "ack_required"
+    assert f"(range {MINUS}40.0 – 155.0, assumed load)" in api.comments[0]
+    for n, wrong in enumerate(((-1e16, 155.0), (900.0, 800.0), (900.0, 1000.0), (None, 155.0))):
+        p["kg_co2e_yr_delta_low"], p["kg_co2e_yr_delta_high"] = wrong
+        assert _publish(tmp_path, _artefact(tmp_path, doc, f"wrong{n}")).status is None, wrong
 
 
 @respx.mock

@@ -30,6 +30,9 @@ class Totals:
 
 
 def _band(p: Projection, which: str) -> float:
+    delta = getattr(p, f"kg_co2e_yr_delta_{which}")
+    if delta is not None:
+        return delta
     after = getattr(p, f"kg_co2e_yr_after_{which}")
     before = getattr(p, f"kg_co2e_yr_before_{which}")
     a = p.kg_co2e_yr_after if after is None else after
@@ -38,12 +41,15 @@ def _band(p: Projection, which: str) -> float:
 
 
 def totals(projections: list[Projection]) -> Totals:
-    """Net kgCO2e/yr over quantified rows; assumed rows contribute their band to low and high."""
-    q = [p for p in projections if p.quantified]
-    net = sum(p.kg_co2e_yr_after - p.kg_co2e_yr_before for p in q)
-    low = sum(_band(p, "low") for p in q)
-    high = sum(_band(p, "high") for p in q)
-    return Totals(net, min(low, high), max(low, high))
+    """Net kgCO2e/yr over quantified rows, and its range: the sum of each row's lowest and of each
+    row's highest change. The rows need not have the same load, so one that saves most at a high
+    load and one that adds most at a high load do not cancel."""
+    rows = []
+    for p in projections:
+        if p.quantified:
+            net = p.kg_co2e_yr_after - p.kg_co2e_yr_before
+            rows.append((net, _band(p, "low"), _band(p, "high")))
+    return Totals(sum(r[0] for r in rows), sum(min(r) for r in rows), sum(max(r) for r in rows))
 
 
 def verdict(

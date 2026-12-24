@@ -66,7 +66,7 @@ The {{ rows | length }} largest of {{ quantified }} changes are shown. The net c
 {% endif %}
 {% if other %}
 
-**Not assessed** (types this check has no figures for, and changes such as tags): {% for c in other[:listed] %}{{ c.address | code }} ({{ c.change }}){% if not loop.last %}, {% endif %}{% endfor %}{% if other | length > listed %}, and {{ other | length - listed }} more in the run's `gate_result.json`{% endif %}
+**Not assessed** (types this check has no figures for, and changes such as tags): {% for c, by_use in other[:listed] %}{{ c.address | code }} ({{ c.change }}{% if by_use %}; its energy follows its use, which a plan does not say{% endif %}){% if not loop.last %}, {% endif %}{% endfor %}{% if other | length > listed %}, and {{ other | length - listed }} more in the run's `gate_result.json`{% endif %}
 
 {% endif %}
 

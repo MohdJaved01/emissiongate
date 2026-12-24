@@ -1,7 +1,8 @@
-"""Golden values G5–G10, METHODOLOGY §6 (PR gate projections). 3 decimal places."""
+"""Golden values G5–G15, METHODOLOGY §6 (PR gate projections). 3 decimal places."""
 
 import pytest
 
+from emissiongate.core import fleet
 from emissiongate.core import projection as pj
 from emissiongate.core.factors import Factors
 from emissiongate.estate.generator import PRICES_USD_PER_HOUR_SYNTHETIC as PRICES
@@ -183,3 +184,77 @@ def test_schedule_hours_follow_the_week(on: str, off: str, weekly_hours: float) 
 def test_a_schedule_without_a_known_week_has_no_hours(schedules: list) -> None:
     with pytest.raises(ValueError):
         pj.hours_per_year(schedules)
+
+
+# --- G11 to G15: more than one kind of machine (core/fleet.py) ----
+
+
+def _fleet(*groups: tuple, region: str = "eu-west-1", hours: float = 8760.0) -> fleet.Fleet:
+    return fleet.Fleet(tuple(fleet.Nodes(o, role) for role, o in groups), region, hours)
+
+
+MIX = ("", (("m5.large", 2), ("m5a.large", 2), ("m6i.large", 2)))
+
+
+def test_g11_mixed_types_are_the_mean_of_what_may_run(factors: Factors) -> None:
+    p = fleet.project("x", None, _fleet(MIX), factors, GATE)
+    assert p.quantified and p.basis == "assumed"
+    assert p.kg_co2e_yr_after == g(25.069)
+    assert (p.kg_co2e_yr_after_low, p.kg_co2e_yr_after_high) == (g(11.633), g(45.500))
+    assert (p.kg_co2e_yr_delta_low, p.kg_co2e_yr_delta_high) == (g(11.633), g(45.500))
+
+
+def test_g11_from_one_type_to_a_mix_ranges_over_every_pair(factors: Factors) -> None:
+    before = _fleet(("", (("m5.large", 2),)))
+    p = fleet.project("x", before, _fleet(MIX), factors, GATE)
+    assert p.kg_co2e_yr_before == g(28.566)
+    assert p.kg_co2e_yr_after - p.kg_co2e_yr_before == g(-3.4974)
+    assert (p.kg_co2e_yr_delta_low, p.kg_co2e_yr_delta_high) == (g(-16.0844), g(0.8006))
+
+
+def test_g12_a_standby_is_a_second_instance(factors: Factors) -> None:
+    before = pj.UnitState("db.r5.large", 1, "eu-west-1", 8760.0)
+    after = pj.UnitState("db.r5.large", 2, "eu-west-1", 8760.0)
+    p = pj.project("x", before, after, None, factors, GATE)
+    assert p.kg_co2e_yr_after - p.kg_co2e_yr_before == g(23.8536)
+
+
+def test_g13_fargate_tasks_at_the_average_processor(factors: Factors) -> None:
+    after = pj.UnitState("fargate.1024-8192", 2, "eu-west-1", 8760.0)
+    p = pj.project("x", None, after, None, factors, GATE)
+    assert p.kg_co2e_yr_after == g(22.368)
+    assert (p.kg_co2e_yr_after_low, p.kg_co2e_yr_after_high) == (g(15.672), g(29.063))
+
+
+def test_g14_a_warehouse_and_a_search_domain(factors: Factors) -> None:
+    warehouse = pj.UnitState("ra3.xlplus", 2, "eu-west-1", 8760.0)
+    p = pj.project("x", None, warehouse, None, factors, GATE)
+    assert p.kg_co2e_yr_after == g(89.471)
+    domain = _fleet(("data", (("r6g.large.search", 3),)), ("masters", (("m6g.large.search", 3),)))
+    q = fleet.project("x", None, domain, factors, GATE)
+    assert q.kg_co2e_yr_after == g(67.831)
+
+
+def test_g15_a_week_with_three_sizes() -> None:
+    """Weekdays: 4 from 08:00, 2 from 18:00, none from 22:00: 240 instance hours, 60 x 4."""
+    week = [("0 8 * * 1-5", "x", 4), ("0 18 * * 1-5", "x", 2), ("0 22 * * 1-5", "x", 0)]
+    assert pj.weekly_size(week) == (4, g(60 * 8760 / 168))
+    assert pj.weekly_size([("0 8 * * MON", "x", 3)]) == (3, 8760.0)  # nothing ever undoes it
+    assert pj.weekly_size([("0 8 * * MON", "x", 0)]) == (0, 8760.0)
+    on_off = [("0 8 * * 1-5", "x", 4), ("0 20 * * 1-5", "x", 0)]
+    assert pj.weekly_size(on_off) == (4, g(pj.hours_per_year(on_off)))
+    with pytest.raises(ValueError, match="same time"):
+        pj.weekly_size([("0 8 * * 1-5", "x", 4), ("0 8 * * MON", "x", 1)])
+
+
+def test_a_standby_takes_no_work_from_a_measured_database(factors: Factors) -> None:
+    """§3b: the standby has the same load, so the energy doubles; removing it halves it."""
+    obs = pj.Observed(u_cpu=0.40, u_gpu=None, p95_cpu=0.50)
+    alone = pj.UnitState("db.r5.large", 1, "eu-west-1", 8760.0)
+    pair = pj.UnitState("db.r5.large", 2, "eu-west-1", 8760.0, copies=2)
+    for sides, kg in (((alone, pair), (21.773, 43.547)), ((pair, alone), (43.547, 21.773))):
+        p = pj.project("x", *sides, obs, factors, GATE)
+        assert (p.kg_co2e_yr_before, p.kg_co2e_yr_after) == (
+            pytest.approx(kg[0], abs=2e-3),
+            pytest.approx(kg[1], abs=2e-3),
+        )

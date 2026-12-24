@@ -1562,6 +1562,18 @@
     "db.z1d.large",
     "db.z1d.xlarge"
   ],
+  "redshift_instance_types": {
+    "dc1.8xlarge": {"vcpu": 32, "memory_gib": 244, "cpu": ["Unknown"]},
+    "dc1.large": {"vcpu": 2, "memory_gib": 15, "cpu": ["Unknown"]},
+    "dc2.8xlarge": {"vcpu": 32, "memory_gib": 244, "cpu": ["Unknown"]},
+    "dc2.large": {"vcpu": 2, "memory_gib": 15, "cpu": ["Unknown"]},
+    "ds2.8xlarge": {"vcpu": 36, "memory_gib": 244, "cpu": ["Unknown"]},
+    "ds2.xlarge": {"vcpu": 4, "memory_gib": 31, "cpu": ["Unknown"]},
+    "ra3.16xlarge": {"vcpu": 48, "memory_gib": 384, "cpu": ["Unknown"]},
+    "ra3.4xlarge": {"vcpu": 12, "memory_gib": 96, "cpu": ["Unknown"]},
+    "ra3.large": {"vcpu": 2, "memory_gib": 16, "cpu": ["Unknown"]},
+    "ra3.xlplus": {"vcpu": 4, "memory_gib": 32, "cpu": ["Unknown"]}
+  },
   "burstable_baseline": {
     "t2.nano": 0.05,
     "t2.micro": 0.1,
@@ -1686,6 +1698,7 @@
     "vCPU and memory come from CCF EC2_INSTANCE_TYPES and INSTANCE_FAMILY_TO_INSTANCE_TYPE_MAPPING; GPU type and count from INSTANCE_TYPE_GPU_PROCESSOR_MAPPING and GPU_INSTANCES_TYPES.",
     "rds_instance_types are the classes in CCF RDS_INSTANCE_TYPES whose EC2 type is known; vCPU, memory and processor are the EC2 type's, as in CCF's usage reports.",
     "burstable_baseline is CCF's baseline CPU share of the T types, from BURSTABLE_INSTANCE_BASELINE_UTILIZATION (percent there).",
+    "redshift_instance_types are CCF REDSHIFT_INSTANCE_TYPES. CCF does not say their processor.",
     "excluded_instance_types are known to CCF and left out here, each with its reason.",
     "default_cpu_utilization is CCF's AVG_CPU_UTILIZATION_2020 (50%), used by the PR gate only for resources with no observed utilisation; it is an assumption and always reported as one."
   ]

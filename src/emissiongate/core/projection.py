@@ -1,7 +1,8 @@
 """Projections for proposed changes (METHODOLOGY §3b, GATE §4). Pure functions.
 
 - existing resource with telemetry, unchanged shape: observed utilisation
-- capacity change: u_new = min(1, u_old × count_old / count_new)   (total work held constant)
+- capacity change: u_new = min(1, u_old × count_old / count_new)   (total work held constant; a
+  standby is no capacity)
 - instance type change: u_new = min(1, u_old × vcpu_old / vcpu_new)
 - new resource without telemetry: CPU at CCF's default (0.50), or a burstable type's baseline; GPU
   at the policy's assumed value. Published as a central value plus the policy band (default
@@ -30,6 +31,7 @@ class UnitState:
     count: int
     region: str
     hours_per_year: float  # per instance
+    copies: int = 1  # a standby is a copy with the same load, so it takes no work from the others
 
 
 @dataclass(frozen=True)
@@ -78,6 +80,28 @@ def _week(recurrence: str) -> list[int]:
     if minute > 59 or hour > 23 or any(f not in ("*", "?") for f in fields[2:4]):
         raise ValueError(f"unsupported recurrence {recurrence!r}")
     return [day * 1440 + hour * 60 + minute for day in _days(fields[4])]
+
+
+def weekly_size(schedules: list[tuple[str, str, int]]) -> tuple[int, float]:
+    """(largest size, hours per year) of a group whose weekly schedules set its size: that many
+    instances for that long are all its instance hours. ValueError if the week is not known."""
+    if not schedules:
+        raise ValueError("no schedules")
+    sizes: dict[int, int] = {}
+    for recurrence, _, size in schedules:
+        for at in _week(recurrence):
+            if sizes.setdefault(at, size) != size:
+                raise ValueError("two sizes at the same time")
+    largest = max(sizes.values())
+    if not largest:
+        return 0, HOURS_PER_YEAR
+    times = sorted(sizes)
+    week = 7 * 1440
+    minutes = sum(
+        ((following - start) % week or week) * sizes[start]  # one time in the week: all of it
+        for start, following in zip(times, times[1:] + times[:1], strict=True)
+    )
+    return largest, minutes / largest / 60.0 * HOURS_PER_YEAR / HOURS_PER_WEEK
 
 
 def hours_per_year(schedules: list[tuple[str, str, int]]) -> float:
@@ -198,8 +222,9 @@ def project(
         if after is not None:
             u = observed.u_cpu
             if before is not None:
-                if before.count != after.count and after.count > 0:
-                    u = min(1.0, u * before.count / after.count)
+                if after.count > 0:
+                    share = (before.count / before.copies) / (after.count / after.copies)
+                    u = min(1.0, u * share)
                 u = min(1.0, u * _type_ratio(factors, before, after))
             a = energy_kg(factors, after, u, observed.u_gpu)
         shape_changed = (

@@ -1,0 +1,24 @@
+{
+  "_about": "Public Terraform modules whose examples make the corpus (ADR-0037). Every example of a repository is planned, whether or not the gate can read it. All are Apache-2.0.",
+  "tofu": {"1.13.0": "*", "1.10.6": ["terraform-aws-modules/terraform-aws-autoscaling", "cloudposse/terraform-aws-rds"], "1.8.11": ["terraform-aws-modules/terraform-aws-autoscaling", "cloudposse/terraform-aws-rds"]},
+  "repositories": [
+    {"name": "terraform-aws-modules/terraform-aws-autoscaling", "tag": "v9.3.2", "commit": "f90a581bcca0bab571022a021db155f2860e9b32"},
+    {"name": "terraform-aws-modules/terraform-aws-ec2-instance", "tag": "v6.4.1", "commit": "294fb8928bc0f7e0d9ba5bea41a8236c9a7a95d9"},
+    {"name": "terraform-aws-modules/terraform-aws-rds", "tag": "v7.2.2", "commit": "175da043429cbbe41c512f976105719f6d0e538c"},
+    {"name": "terraform-aws-modules/terraform-aws-rds-aurora", "tag": "v10.4.2", "commit": "652c0648a304e04bb53b5411874f519ace3585b6"},
+    {"name": "terraform-aws-modules/terraform-aws-eks", "tag": "v21.31.0", "commit": "f057d60777dce405957db9afe9a22cac1783a365"},
+    {"name": "terraform-aws-modules/terraform-aws-ecs", "tag": "v7.9.0", "commit": "19e7a5dec5a2f5d052c7896654c9fd512e4ea0c8"},
+    {"name": "terraform-aws-modules/terraform-aws-elasticache", "tag": "v1.11.2", "commit": "41a277b73b9d375a2856886ab8469fd3f8b6d0ef"},
+    {"name": "terraform-aws-modules/terraform-aws-opensearch", "tag": "v2.11.1", "commit": "370988b1bd771fd26037e8b1471ddd0ae651c602"},
+    {"name": "terraform-aws-modules/terraform-aws-redshift", "tag": "v7.1.1", "commit": "20863dab73fd48244752522fd131eef3a4318c9c"},
+    {"name": "terraform-aws-modules/terraform-aws-s3-bucket", "tag": "v5.18.0", "commit": "65413ddedcd584e8e7601bc72792a827ec773c23"},
+    {"name": "cloudposse/terraform-aws-ec2-instance", "tag": "v2.0.0", "commit": "d7377b603324512df22aba9420c8058f32e7d16d"},
+    {"name": "cloudposse/terraform-aws-ec2-autoscale-group", "tag": "v0.43.1", "commit": "387ac59a65a6a1296984b76512d7edf3ee0d6630"},
+    {"name": "cloudposse/terraform-aws-ec2-bastion-server", "tag": "v1.0.2", "commit": "ef5ea52c1760435d7cd4cfa4cd4ac2999ffb67ca"},
+    {"name": "cloudposse/terraform-aws-rds", "tag": "v1.3.0", "commit": "0ea40fa3592093c588fffec1cada3ada9b99bce9"},
+    {"name": "cloudposse/terraform-aws-rds-cluster", "tag": "v2.6.0", "commit": "03c1ad7f1a8d5c9fa3268913dfcc3fb2a5210391"},
+    {"name": "cloudposse/terraform-aws-elasticache-redis", "tag": "v2.1.0", "commit": "3cd8ecd3efc9f84420af61c526a1e3c74ab968d3"},
+    {"name": "cloudposse/terraform-aws-elasticsearch", "tag": "v2.1.0", "commit": "0fedd88334c54a67eb73fe7059b6c556ca25060d"},
+    {"name": "cloudposse/terraform-aws-eks-node-group", "tag": "v3.4.0", "commit": "b9feda8cb09f85cb1f171fef58c3f32170b4db3e"}
+  ]
+}

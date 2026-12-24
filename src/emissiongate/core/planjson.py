@@ -304,6 +304,7 @@ class Config:
     resources: dict[tuple[tuple[str, ...], str], dict] = field(repr=False)
     providers: dict = field(repr=False)
     modules: dict[tuple[str, ...], Any] = field(default_factory=dict, repr=False)  # path -> source
+    calls: dict[tuple[str, ...], dict] = field(default_factory=dict, repr=False)  # path -> call
 
     @classmethod
     def of(cls, plan: dict) -> Config:
@@ -311,18 +312,22 @@ class Config:
         root = _object(doc.get("root_module") or {}, "the configuration's root module")
         resources: dict[tuple[tuple[str, ...], str], dict] = {}
         sources: dict[tuple[str, ...], Any] = {}
+        written: dict[tuple[str, ...], dict] = {}
         stack: list[tuple[tuple[str, ...], dict]] = [((), root)]
         while stack:
             path, module = stack.pop()
             for r in _objects(module.get("resources"), "the configuration's resources"):
-                resources[path, f"{r.get('type')}.{r.get('name')}"] = r
+                # a data source may have the type and name of a resource beside it
+                data = "data." if r.get("mode") == "data" else ""
+                resources[path, f"{data}{r.get('type')}.{r.get('name')}"] = r
             calls = _object(module.get("module_calls") or {}, "module_calls")
             for name, call in calls.items():
                 sources[(*path, name)] = _object(call, "a module call").get("source")
+                written[(*path, name)] = call
                 inner = call.get("module") or {}
                 stack.append(((*path, name), _object(inner, "a module")))
         providers = _object(doc.get("provider_config") or {}, "provider_config")
-        return cls(resources, providers, sources)
+        return cls(resources, providers, sources, written)
 
     @staticmethod
     def _path(module: str) -> tuple[str, ...] | None:
@@ -346,6 +351,30 @@ class Config:
             n for (p, n), r in self.resources.items() if p == path and r.get("mode") == "managed"
         }
         return own | {f"module.{p[-1]}" for p in self.modules if p[:-1] == path}
+
+    def arguments(self, module: str) -> dict:
+        """What a module is called with: expressions written in its parent."""
+        path = self._path(module)
+        expressions = self.calls.get(path, {}).get("expressions") if path else None
+        return expressions if isinstance(expressions, dict) else {}
+
+    def call(self, module: str) -> Any:
+        """What the call of a module goes over: its `for_each`."""
+        path = self._path(module)
+        return self.calls.get(path, {}).get("for_each_expression") if path else None
+
+    def output(self, module: str, name: str) -> Any:
+        """The expression of one of a module's outputs, written in the module itself."""
+        path = self._path(module)
+        inner = self.calls.get(path, {}).get("module") if path else None
+        outputs = inner.get("outputs") if isinstance(inner, dict) else None
+        found = outputs.get(name) if isinstance(outputs, dict) else None
+        return found.get("expression") if isinstance(found, dict) else None
+
+    def reads(self, module: str, tf_type: str) -> bool:
+        """Whether a module looks up an existing resource of this type (a data source)."""
+        path = self._path(module)
+        return any(p == path and n.startswith(f"data.{tf_type}.") for p, n in self.resources)
 
     def directory(self, module: str, root: str) -> str | None:
         """Where a module's files are, from the local paths it is called with; None for a module
@@ -438,6 +467,9 @@ def _referenced(i: Instance, expression: Any, tf_type: str, side: Side) -> list[
     pattern = re.compile(re.escape(tf_type) + r'\.([^.\[\]"]+)(?:\[([0-9]+|"[^"\\]*")\])?(?:\.|\Z)')
     names = _references(expression)
     found = [m for n in names if (m := pattern.match(n))]
+    made = {t.name for t in side.of(tf_type) if t.module == i.module}
+    if len({m.group(1) for m in found}) > 1:  # `a ? x.one.id : x.two.id`, of which one is not made
+        found = [m for m in found if m.group(1) in made]
     if len({m.group(1) for m in found}) != 1:
         return []
     name = found[0].group(1)
@@ -452,35 +484,223 @@ def _referenced(i: Instance, expression: Any, tf_type: str, side: Side) -> list[
     return exact if len(exact) == 1 else group
 
 
-def _first(value: Any) -> dict:
+STEP = re.compile(
+    r"(?:var|local)\.([^.\[\]\"]+)|(module)\.([^.\[\]\"]+)(?:\[[^\]]*\])?\.([^.\[\]\"]+)"
+)
+
+
+def _parent(module: str) -> str:
+    """The address of the module that calls this one."""
+    last = 0
+    for step in MODULE_STEP.finditer(module):
+        last = step.start()
+    return module[:last].rstrip(".")
+
+
+# What the argument that gives a module one of these is called, if it is named after it.
+CALLED = {
+    "aws_launch_template": "template",
+    "aws_launch_configuration": "launch_config",
+    "aws_ecs_task_definition": "task_def",
+    "aws_sagemaker_endpoint_configuration": "endpoint_config",
+}
+# References that a plan always knows the value of: they lead to no resource.
+EACH = re.compile(r"each\.value(?:[.\[].*)?")
+KNOWN = re.compile(r"(?:each\.key|count\.index|(?:path|terraform)\..+)")
+
+
+def _children(module: str, name: str, side: Side) -> set[str]:
+    """The addresses of a module called in `module`: one for each of its keys, or the one without a
+    key for a module that makes nothing."""
+    here = f"{module}." if module else ""
+    child = re.compile(re.escape(here) + rf"module\.{re.escape(name)}(?:\[[^\]]*\])?")
+    found = {t.module for t in side.instances if child.fullmatch(t.module)}
+    return found or {f"{here}module.{name}"}
+
+
+def _led_to(i: Instance, names: list[str], tf_type: str, side: Side) -> list[Instance] | None:
+    """The instances of `tf_type` that references written in `i` can lead to, through the variables
+    of its module and the outputs of the modules that calls. None when something else may be meant:
+    a data source, another kind of resource, or anything that cannot be followed.
+
+    A plan does not show what a local is, nor the inside of a `dynamic` block. Then it can be any
+    instance the module makes, or is given in an argument that names a template or refers to one.
+
+    `each.value.id` is one part of what `for_each` goes over. A plan lists all references in that
+    object together, so those that do not lead to a `tf_type` belong to its other parts.
+    """
+    config = side.config
+    assert config is not None
+    found: dict[str, Instance] = {}
+    todo: list[tuple[str, tuple[str, ...], bool]] = []  # module, references, part of an object
+    seen = set()
+
+    def follow(module: str, refs: list[str], over: Any, part: bool = False) -> None:
+        """`over` is the `for_each` that `each` stands for in these references."""
+        goes_over = _references(over)
+        if goes_over and any(EACH.fullmatch(r) for r in refs):
+            refs = [r for r in refs if not EACH.fullmatch(r)]
+            for ref in goes_over:
+                step = STEP.match(ref)
+                if step and ref.startswith("var."):
+                    given = _references(config.arguments(module).get(step.group(1)))
+                    if given:
+                        follow(_parent(module), given, config.call(module), True)
+                else:
+                    todo.append((module, (ref,), part))
+            if not refs:
+                return
+        todo.append((module, tuple(refs), part))
+
+    follow(i.module, names, config.resource(i).get("for_each_expression"))
+    while todo:
+        here, refs, part = todo.pop()
+        if (here, refs, part) in seen:
+            continue
+        seen.add((here, refs, part))
+        above = _parent(here), config.call(here)
+        if any(r.startswith(f"data.{tf_type}.") for r in refs):
+            return None
+        hidden = not refs or any(r.startswith("local.") for r in refs)
+        if hidden and config.reads(here, tf_type):
+            return None
+        made = [t for t in side.of(tf_type) if t.module == here]
+        wanted = {r.split(".")[1].split("[")[0] for r in refs if r.startswith(f"{tf_type}.")}
+        found |= {t.address: t for t in made if hidden or t.name in wanted}
+        given = config.arguments(here)
+        for ref in refs:
+            step = STEP.match(ref)
+            if step and ref.startswith("var."):
+                inner = _references(given.get(step.group(1)))
+                if inner:
+                    follow(above[0], inner, above[1], part)
+            elif step and step.group(2):
+                for m in _children(here, step.group(3), side):
+                    output = config.output(m, step.group(4))
+                    if output is None:
+                        return None
+                    if inner := _references(output):
+                        todo.append((m, tuple(inner), part))
+            elif not (
+                part
+                or ref.startswith(("local.", f"{tf_type}."))
+                or KNOWN.fullmatch(ref)
+                # `module.a.id` is listed as `module.a` too
+                or any(r != ref and r.startswith((f"{ref}.", f"{ref}[")) for r in refs)
+            ):
+                return None
+        if hidden:
+            for name, expression in given.items():
+                inner = _references(expression)
+                if CALLED[tf_type] not in name:
+                    inner = [r for r in inner if r.startswith(f"{tf_type}.")]
+                if inner:
+                    follow(above[0], inner, above[1], part)
+    return [found[a] for a in sorted(found)]
+
+
+def is_null(i: Instance, name: str, side: Side) -> bool:
+    """Whether an argument that has no value in the plan was given none. The provider then sets it
+    after apply, and a plan leaves it out just like a value that is not known yet. The two differ in
+    where the value comes from: one that only variables lead to is known."""
+    if side.config is None or side.config.expression(i, name) is None:
+        return True
+    todo, seen = [(i.module, tuple(_references(side.config.expression(i, name))))], set()
+    while todo:
+        here, refs = todo.pop()
+        if (here, refs) in seen:
+            continue
+        seen.add((here, refs))
+        for ref in refs:
+            step = STEP.match(ref)
+            if step and ref.startswith("var."):
+                given = _references(side.config.arguments(here).get(step.group(1)))
+                todo.append((_parent(here), tuple(given)))
+            elif not KNOWN.fullmatch(ref):
+                return False
+    return True
+
+
+def nested(value: Any) -> dict:
+    """The first of a list of nested blocks, or {}."""
     return value[0] if isinstance(value, list) and value and isinstance(value[0], dict) else {}
 
 
 FIRST = "first version"
+POLICY = ("mixed_instances_policy", "launch_template", "launch_template_specification")
 
 
-def launch_template(asg: Instance, side: Side) -> tuple[Instance | None, str | None]:
-    """(the launch template an Auto Scaling group runs, None), or (None, what is not known).
+def _made(i: Instance, side: Side, tf_type: str, expression: Any) -> list[Instance]:
+    """The instances of `tf_type` that `i` can mean by a value only known after apply, so one that
+    this plan makes: in the module of `i`, or where its reference leads."""
+    if side.config is None:
+        return []
+    return _referenced(i, expression, tf_type, side) or (
+        _led_to(i, _references(expression), tf_type, side) or []
+    )
 
-    (template, FIRST) says that the group gets this template's first version, and would not get a
-    second one: true of a new group, but it hides a change to an existing one.
+
+def _named(i: Instance, side: Side, argument: str, tf_type: str) -> list[Instance]:
+    """The instances of `tf_type` that an argument of `i` names, by name, id or ARN."""
+    value = i.values.get(argument)
+    if isinstance(value, str) and value:
+        return [
+            t for t in side.of(tf_type) if value in [t.values.get(k) for k in ("name", "id", "arn")]
+        ]
+    if argument in i.values or side.config is None:  # null or sensitive
+        return []
+    return _made(i, side, tf_type, side.config.expression(i, argument))
+
+
+def _only(found: list[Instance], *attributes: str) -> Instance | None:
+    """One instance for several that say the same, else None."""
+    said = {json.dumps([t.values.get(a) for a in attributes], sort_keys=True) for t in found}
+    return found[0] if len(said) == 1 else None
+
+
+def launch_configuration(i: Instance, side: Side) -> Instance | None:
+    found = _named(i, side, "launch_configuration", "aws_launch_configuration")
+    return _only(found, "instance_type")
+
+
+def task_definition(i: Instance, side: Side) -> Instance | None:
+    found = _named(i, side, "task_definition", "aws_ecs_task_definition")
+    return _only(found, "cpu", "memory", "runtime_platform", "requires_compatibilities")
+
+
+def endpoint_configuration(i: Instance, side: Side) -> Instance | None:
+    found = _named(i, side, "endpoint_config_name", "aws_sagemaker_endpoint_configuration")
+    return _only(found, "production_variants", "shadow_production_variants")
+
+
+def launch_template(i: Instance, side: Side) -> tuple[Instance | None, str | None]:
+    """(the launch template a group, a server or a node group runs, None), or (None, what is not
+    known).
+
+    (template, FIRST) says that it gets this template's first version, and would not get a second
+    one: true of a new group, but it hides a change to an existing one.
     """
-    if asg.values.get("mixed_instances_policy"):
-        return None, "mixed instances policy"
-    if asg.values.get("launch_configuration"):
-        return None, "launch configuration"
-    block = _first(asg.values.get("launch_template"))
-    templates = side.of("aws_launch_template")
-    known = next((k for k in ("id", "name") if isinstance(block.get(k), str) and block[k]), None)
+    path = POLICY if i.values.get(POLICY[0]) else POLICY[1:2]
+    keys = ("launch_template_id", "launch_template_name") if path is POLICY else ("id", "name")
+    block: dict = i.values
+    written: Any = side.config.expression(i, path[0]) if side.config else None
+    for step in path:
+        block = nested(block.get(step))
+    for step in path[1:]:
+        written = nested(written).get(step)
+    known = next(
+        ((k, name) for k, name in zip(keys, ("id", "name"), strict=True) if block.get(k)), None
+    )
     if known:
-        found = [t for t in templates if t.values.get(known) == block[known]]
-    elif side.config:
-        written = side.config.expression(asg, "launch_template")
-        source = _first(written)
-        named = [source.get("id"), source.get("name")] if source else written
-        found = _referenced(asg, named, "aws_launch_template", side)
+        found = [
+            t for t in side.of("aws_launch_template") if t.values.get(known[1]) == block[known[0]]
+        ]
     else:
-        found = []
+        source = nested(written)
+        named = [source.get(k) for k in keys] if source else written
+        found = _referenced(i, named, "aws_launch_template", side) if side.config else []
+        if not found and i.values.get(path[0]) and not set(keys) & set(block):  # it is being made
+            found = _made(i, side, "aws_launch_template", named)
     if len({str(t.values.get("instance_type")) for t in found}) != 1:
         return None, "instance_type"
     versions = {_version(block, t.values) for t in found}

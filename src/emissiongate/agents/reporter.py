@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 
 from emissiongate.contracts import GateResult, Projection, ResourceChange, SourceBlock
-from emissiongate.core import locate
+from emissiongate.core import fleet, locate
 from emissiongate.core.factors import Factors
+from emissiongate.core.runs import USAGE_BASED
 from emissiongate.core.verdict import conclusion, totals
 from emissiongate.report.render import published_delta, render_markdown
-from emissiongate.report.sanitize import checked, code, plain, text
+from emissiongate.report.sanitize import INVALID, checked, code, plain, text
 from emissiongate.tools.scm import MARKER, MAX_ANNOTATIONS, Annotation
 
 STATUS = {
@@ -51,17 +53,46 @@ def _checked(attrs: dict[str, str]) -> dict[str, str]:
     return {k: checked(_KINDS[k], v) if k in _KINDS else v for k, v in attrs.items()}
 
 
+def _machine(name: str) -> str:
+    if name.startswith("fargate"):
+        kind, _, size = name.partition(".")
+        cpu, _, mib = size.partition("-")
+        if cpu.isdigit() and mib.isdigit():
+            arm = " arm64" if kind != "fargate" else ""
+            return f"Fargate{arm} {int(cpu) / 1024:g} vCPU {int(mib) / 1024:g} GB"
+    return name
+
+
+SHOWN = 4  # types of one group; a mixed instances policy can list dozens
+
+
+def _machines(attrs: dict[str, str]) -> str | None:
+    """`3 × r5.large.search (data) + 3 × m5.large.search (masters)`; None if it runs none."""
+    if "nodes" not in attrs:
+        name = attrs.get("instance_type")
+        return f"{attrs.get('count', '?')} × {_machine(name)}" if name else None
+    out = []
+    for g in fleet.parse(attrs["nodes"]) or ():
+        counts = {n for _, n in g.options}
+        listed = [f"{'' if len(counts) == 1 else f'{n} × '}{_machine(t)}" for t, n in g.options]
+        if len(listed) > SHOWN:
+            listed = [*listed[: SHOWN - 1], f"{len(listed) - SHOWN + 1} other types"]
+        names = " or ".join([", ".join(listed[:-1]), listed[-1]] if len(listed) > 1 else listed)
+        times = f"{next(iter(counts))} × " if len(counts) == 1 else ""
+        out.append(f"{times}{names}{f' ({g.role})' if g.role else ''}")
+    return " + ".join(out) or INVALID
+
+
 def describe(c: ResourceChange) -> str:
     a, b = _checked(c.after), _checked(c.before)
     if c.change == "added":
-        if "instance_type" in a:
-            hours = _hours(a.get("hours_per_year"))
-            return f"added: {a['count']} × {a['instance_type']}, {a['region']}, {hours}"
+        if runs := _machines(a):
+            return f"added: {runs}, {a['region']}, {_hours(a.get('hours_per_year'))}"
         size = f"{a.get('size_gb', '?')} GB {a.get('type', '')}"
         return f"added: {a.get('count', '1')} × {size}, {a['region']}"
     if c.change == "removed":
-        if "instance_type" in b:
-            return f"removed: {b['count']} × {b['instance_type']}, {b['region']}"
+        if runs := _machines(b):
+            return f"removed: {runs}, {b['region']}"
         return f"removed: {b.get('count', '1')} × {b.get('size_gb', '?')} GB, {b['region']}"
     parts = []
     labels = {
@@ -71,11 +102,19 @@ def describe(c: ResourceChange) -> str:
         "size_gb": "size GB",
         "type": "volume type",
     }
+    if "nodes" in a or "nodes" in b:
+        labels = {"region": "region"}
+        if _machines(b) != _machines(a):
+            parts.append(f"{_machines(b)} → {_machines(a)}")
+        elif b.get("nodes") != a.get("nodes"):
+            parts.append("other types in its list")
     for key, label in labels.items():
         if b.get(key) != a.get(key):
             parts.append(f"{label} {b.get(key)} → {a.get(key)}")
     if b.get("hours_per_year") != a.get("hours_per_year"):
         parts.append(f"hours {_hours(b.get('hours_per_year'))} → {_hours(a.get('hours_per_year'))}")
+    if b.get("sizes") != a.get("sizes"):
+        parts.append("the sizes its schedules set")
     return "changed: " + ", ".join(parts)
 
 
@@ -92,10 +131,13 @@ def assumptions_differ(result: GateResult, gate_cfg: dict) -> bool:
     return assumed and tuple(map(float, now)) != tuple(map(float, _assumed(result, gate_cfg)))
 
 
-def _types(change: ResourceChange, factors: Factors) -> list[str]:
-    """The instance types of one change that have figures, the present one first."""
-    names = [side.get("instance_type") for side in (change.before, change.after)]
-    return [n for n in names if n and factors.has_instance(n)]
+def _groups(side: dict[str, str], factors: Factors) -> tuple[fleet.Nodes, ...]:
+    """What one side of a change runs, if all of it has figures."""
+    if "nodes" in side:
+        groups = fleet.parse(side["nodes"]) or ()
+    else:
+        groups = (fleet.Nodes(((side.get("instance_type", ""), 1),)),)
+    return groups if all(factors.has_instance(t) for g in groups for t in g.types) else ()
 
 
 def basis(
@@ -106,7 +148,11 @@ def basis(
     lookback_days: int,
 ) -> str:
     text = _load(p, change, assumed, factors, lookback_days)
-    if all(factors.instance(t).value.rated for t in _types(change, factors)):
+    sides = (_groups(change.before, factors), _groups(change.after, factors))
+    types = [t for groups in sides for g in groups for t in g.types]
+    if any("|" in side.get("nodes", "") for side in (change.before, change.after)):
+        text += "; mean of the types it may run, the range covers each"
+    if all(factors.instance(t).value.rated for t in types):
         return text
     return f"{text}; processor not rated by CCF, its average is used"
 
@@ -122,17 +168,40 @@ def _load(
         return "configuration (storage size and class; no utilisation needed)"
     if p.basis == "assumed":
         lo, hi, gpu = assumed
-        default = cpu = factors.constant("default_cpu_utilization").value
-        for present in _types(change, factors)[:1]:
-            cpu = factors.assumed_cpu(present).value
-        source = "CCF default" if cpu == default else "burstable baseline, CCF"
+        default = factors.constant("default_cpu_utilization").value
+        band = {"assumed_utilisation_band": [lo, hi]}
+        sides = (_groups(change.before, factors), _groups(change.after, factors))
+        if any(len(s) > 1 for s in sides) and any(len(s) == 1 and not s[0].role for s in sides):
+            # one side is a group beside which there was none: its role is the other side's first
+            named = next(s[0].role for s in sides if len(s) > 1)
+            sides = tuple((replace(s[0], role=named),) if len(s) == 1 else s for s in sides)  # type: ignore[assignment]
+        loads = fleet.assumed_loads(factors, *sides, band) or {"": (lo, default, hi)}
+        cpus = {cpu for _, cpu, _ in loads.values()}
+        single = all(len(set(g.types)) == 1 for s in sides for g in s)
+        source = "burstable baseline, CCF" if single else "mean of its types, CCF"
+        if default in cpus:
+            source = "CCF default" if len(cpus) == 1 else f"CCF default; {source}"
+        shown = (
+            f"{cpus.pop():.0%}"
+            if len(cpus) == 1
+            else ", ".join(
+                f"{cpu:.0%}{f' {role}' if role else ''}" for role, (_, cpu, _) in loads.items()
+            )
+        )
+        several = [x for x in ("nodes", "sizes") if x in change.before or x in change.after]
+        why = {"nodes": "several types or groups", "sizes": "several sizes"}
+        why_text = f"{why[several[0]]}: telemetry is not used" if several else "no telemetry"
         return (
-            f"**assumed** (no telemetry): CPU {cpu:.0%} ({source}), GPU {gpu:.0%}; "
-            f"range {min(lo, cpu):.0%}–{max(hi, cpu):.0%}"
+            f"**assumed** ({why_text}): CPU {shown} ({source}), GPU {gpu:.0%}; "
+            f"range {min(x[0] for x in loads.values()):.0%}–{max(x[2] for x in loads.values()):.0%}"
         )
     if p.basis == "observed_projected":
         return "observed, projected (total work held constant)"
     return f"observed ({lookback_days}-day telemetry)"
+
+
+def _usage_based(address: str) -> bool:
+    return address.rsplit("[", 1)[0].rpartition(".")[0].rpartition(".")[2] in USAGE_BASED
 
 
 def gate_comment(
@@ -192,7 +261,7 @@ def gate_comment(
         listed=MAX_LISTED,
         suggestions=result.suggestions,
         not_quantified=not_quantified,
-        other=other,
+        other=[(c, _usage_based(c.address)) for c in other],
         seen=seen,
         gate=gate_cfg,
         reason=reason,

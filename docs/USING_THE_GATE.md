@@ -257,7 +257,8 @@ Without the Action, copy the workflows:
   screen has a safe way to plan them.
 - **Provider version.** Only the AWS provider `~> 6.0` from [`versions.tf`](../src/emissiongate/data/tofu/versions.tf) is
   mirrored; other pins fail to initialise.
-- **Coverage.** S3, Lambda, EKS and other resource types are listed as not assessed.
+- **Coverage.** [GATE.md](GATE.md) §3 lists the resource types that get a figure. Lambda, S3 and other types are
+  listed as not assessed.
   Only AWS factors are vendored; Azure and Google Cloud need their own factor files.
 - **Real utilisation data** (step 3) and a **pinned version** (step 2).
 - **Cost figures** are synthetic list prices, labelled as such. Without a price the cost is reported as

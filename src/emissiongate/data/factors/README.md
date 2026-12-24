@@ -7,7 +7,8 @@ SHA-256 of each source file:
 - `packages/aws/src/domain/AwsFootprintEstimationConstants.ts` — PUE, memory/network/storage
   coefficients, min/max watts per processor, replication factors, regional annual factors
 - `packages/core/src/FootprintEstimationConstants.ts` — US NERC subregion factors
-- `packages/aws/src/lib/AWSInstanceTypes.ts` — vCPU, memory, processor and GPU mapping, burstable baselines
+- `packages/aws/src/lib/AWSInstanceTypes.ts` — vCPU, memory, processor and GPU mapping, burstable baselines,
+  Redshift node types
 - `packages/core/src/compute/ComputeProcessorTypes.ts` — processor display names
 - `packages/aws/src/lib/AWSRegions.ts` — region names
 

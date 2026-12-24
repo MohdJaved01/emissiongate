@@ -20,10 +20,15 @@ from emissiongate.contracts import Provenance
 
 FACTORS_FILE = "ccf_aws_f584c54_all.json"
 ARM_PREFIXES = ("AWS Graviton", "Nvidia Grace")
+UNKNOWN = "Unknown"  # CCF's name for a processor nobody has said; it is in unrated_processors
 # How a managed service names the EC2 type its node runs on (METHODOLOGY §1).
 _SERVICE_NAME = re.compile(
     r"(?:(?:db|cache|ml|kafka|express)\.)?(?P<ec2>[^.]+\.[^.]+?)(?:\.(?:search|elasticsearch))?"
 )
+
+
+# A Fargate task has no machine type: its name here is its size, in CPU units and MiB.
+_FARGATE = re.compile(r"fargate(?P<arm>-arm64)?\.(?P<cpu>[0-9]{3,5})-(?P<mib>[0-9]{3,6})")
 
 
 class FactorNotFound(LookupError):
@@ -39,7 +44,7 @@ class Sourced[T]:
 @dataclass(frozen=True)
 class InstanceSpec:
     instance_type: str
-    vcpu: int
+    vcpu: float
     memory_gib: float
     processors: tuple[str, ...]
     min_watts_per_vcpu: float  # averaged over processors, as CCF does
@@ -144,7 +149,11 @@ class Factors:
         return Sourced((sum(mins) / len(mins), sum(maxs) / len(maxs)), self.provenance())
 
     def has_instance(self, instance_type: str) -> bool:
-        return self._ec2_type(instance_type) in self._data["instance_types"]
+        return (
+            self._ec2_type(instance_type) in self._data["instance_types"]
+            or instance_type in self._data["redshift_instance_types"]
+            or _FARGATE.fullmatch(instance_type) is not None
+        )
 
     def instance_types(self) -> list[str]:
         """Every EC2 type and every RDS class with figures. Other services' names are read too
@@ -158,8 +167,18 @@ class Factors:
 
     def instance(self, instance_type: str) -> Sourced[InstanceSpec]:
         ec2 = self._ec2_type(instance_type)
+        fargate = _FARGATE.fullmatch(instance_type)
         try:
-            raw = self._data["instance_types"][ec2]
+            raw = (
+                {
+                    "vcpu": int(fargate["cpu"]) / 1024,
+                    "memory_gib": int(fargate["mib"]) / 1024,
+                    "cpu": [UNKNOWN],
+                }
+                if fargate
+                else self._data["redshift_instance_types"].get(instance_type)
+                or self._data["instance_types"][ec2]
+            )
         except KeyError as exc:
             excluded = self._data["excluded_instance_types"]
             why = excluded.get(instance_type) or excluded.get(ec2)
@@ -180,11 +199,13 @@ class Factors:
         if gpu:
             gpu_lo, gpu_hi, _ = self.processor(gpu).value
         arch: Literal["x86_64", "arm64"] = (
-            "arm64" if all(p.startswith(ARM_PREFIXES) for p in processors) else "x86_64"
+            "arm64"
+            if all(p.startswith(ARM_PREFIXES) for p in processors) or (fargate and fargate["arm"])
+            else "x86_64"
         )
         spec = InstanceSpec(
             instance_type=instance_type,
-            vcpu=int(raw["vcpu"]),
+            vcpu=raw["vcpu"],
             memory_gib=float(raw["memory_gib"]),
             processors=processors,
             min_watts_per_vcpu=lo,
