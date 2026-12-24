@@ -35,6 +35,9 @@ processor of `r5.large`, `m5.large` or `m7g.large`. CCF reads RDS, ElastiCache a
 SageMaker and MSK Express it takes the same vCPU but does not recognise the processor or GPU, and uses its
 average; the type's own watts are used here.
 
+Two kinds of node have no EC2 type. A Fargate task has the vCPU and memory of its task definition, and CCF's
+average processor, as in CCF; so has a Redshift node, with the vCPU and memory of CCF's table (ADR-0038).
+
 Some types that CCF lists have an accelerator that CCF does not rate (`inf`, `trn`, `dl`, `f`, `vt` and the
 fractional `g6f`). Their CPU alone would look like the whole machine, so they have no figure:
 "not quantified". So do the Apple types (`mac2` and later): CCF's 6.8 to 39 W for them looks like a whole
@@ -97,10 +100,28 @@ The gate compares two configurations, so for some resources there is no utilisat
 | existing resource, no telemetry | the load of its present type, as above, for both sides, whatever changes: a load for each type would show a change of assumption as a change of the machine | `assumed` |
 | removed resource | current observed energy, as a negative delta | `observed` |
 
-Hours come from `aws_autoscaling_schedule` recurrences (24×7 when none), one weekly on time and one weekly
-off time. Over one week, `hours = Σ (next switch − on switch)`, scaled by 8760 / 168. Example: on Monday
-08:00, off Friday 20:00 is 108 hours a week, 5,631 a year. Anything else (several times, monthly, only on or
-only off, two time zones, an end time) has no known hours, so the group is "not quantified". So is a
+**Several types (ADR-0038).** A group with a mixed instances policy, or an EKS node group with several types, runs one
+of them or a mix. With `n_t` instances of type `t`, for the types `T` it may run:
+
+```
+kg         = mean over T of kg(t, n_t, u)              # EG-simplification-5
+range      = min over T of kg(t, n_t, u_low)  …  max over T of kg(t, n_t, u_high)
+u          = mean over T of the assumed load of t      # one load for both sides, as above
+delta range= min … max of kg(after) − kg(before), over u_low, u, u_high and every pair of types
+```
+
+Where both sides have the same list of types, a pair is one type with itself. `n_t` is the group's size, divided by
+the type's weight and rounded up if the policy has weights. A resource with several groups of nodes, such as data and
+master nodes, is the sum of its groups. All of it is `assumed`.
+
+**How many.** A Multi-AZ database counts twice, as in CCF, and a Multi-AZ DB cluster three times. An ElastiCache
+replication group has `shards × (1 + replicas)` nodes.
+
+Hours come from `aws_autoscaling_schedule` recurrences (24×7 when none). Each weekly time sets a size that holds until
+the next one. Over one week, `instance hours = Σ size × (next time − this time)`; the count is the largest size, and
+`hours = instance hours / count`, scaled by 8760 / 168. Example: 4 on Monday 08:00, 0 on Friday 20:00 is 108 hours a
+week, 5,631 a year. An action without a recurrence happens once and is no part of a year. Anything else (monthly, two
+time zones, two sizes at one time, an end time) has no known hours, so the group is "not quantified". So is a
 scheduled size outside the bounds that hold at that time: the action's own `min_size` and `max_size`, or the
 group's when no action changes them. A `start_time` in the future is ignored: the figure is for a full year
 of the schedule. While a schedule applies, the group's size is the scheduled one; otherwise it is
@@ -191,6 +212,22 @@ base `kwh 1290.470`, `kg 393.593`; head `kwh 1484.549`, `kg 452.788`; delta **+5
 **G10 — gate, type change without telemetry (assumed).** 1 × `m5.large` → `t3.large`, eu-west-1, 24×7, both at
 the present type's 0.50: `kg 14.283` → `kg 14.404`; delta **+0.121**.
 
+**G11 — gate, several types (assumed).** 2 × one of `m5.large`, `m5a.large`, `m6i.large`, eu-west-1, 24×7: each alone is
+`kg 28.566`, `20.924`, `25.716` at 0.50, so `kg 25.069`, range `11.633` (`m5.large`, 0.10) to `45.500` (`m5.large`, 0.90).
+From 2 × `m5.large` to that mix: delta **−3.497**, range `−16.084` (`m5a.large`, 0.90) to `+0.801` (`m5a.large`, 0.10).
+
+**G12 — gate, standby (assumed).** `db.r5.large` in eu-west-1 becomes Multi-AZ: 1 → 2 instances at 0.50, `kg 23.854` → `47.707`;
+delta **+23.854**.
+
+**G13 — gate, Fargate (assumed).** 2 tasks of 1 vCPU and 8 GB, eu-west-1, at the average processor (0.74–3.5 W): per task
+`cpu 2.12`, `mem 1.568`, `wall 4.1859`; together at 0.50 `kg 22.368`; 0.10 → `15.672`; 0.90 → `29.063`.
+
+**G14 — gate, managed services (assumed).** 2 × `ra3.xlplus`, eu-west-1, at 0.50: `kg 89.471`. A domain of 3 × `r6g.large.search` and
+3 × `m6g.large.search` masters: `kg 48.180 + 19.651 = 67.831`.
+
+**G15 — gate, a week with three sizes.** Weekdays 4 from 08:00, 2 from 18:00, 0 from 22:00: 240 instance hours a week, so 4 for
+60 hours a week, `3128.571` hours a year.
+
 ### Scale check
 
 Per-resource figures are tens to low hundreds of kgCO2e per year. That is what the published
@@ -207,5 +244,8 @@ resources" in the pitch; never inflate a per-resource figure.
 - **EG-simplification-4** — a burstable type's idle power is counted for all its vCPUs. CCF scales the vCPU
   hours by baseline ÷ 0.50 instead, idle power included, so its figure for these types is lower
   (`t3.medium` at its baseline: 27.1 kWh a year here, 18.9 in CCF).
-- Hourly averages hide sub-hour peaks. Multi-AZ standby compute is not modelled. Embodied carbon of cloud
+- **EG-simplification-5** — where AWS picks one of several types, each is as likely as the next, and the
+  standby of a database has the load of the instance it stands by for.
+- Storage inside a managed service (database, search, cache volumes) is not counted.
+- Hourly averages hide sub-hour peaks. Embodied carbon of cloud
   hardware is excluded.

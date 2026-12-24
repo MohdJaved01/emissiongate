@@ -40,3 +40,5 @@ Short, immutable records. To change a decision, add a new ADR that supersedes th
 | [0034](0034-local-use.md) | The gate before a push: same check, trusted inputs, informs by default | accepted |
 | [0035](0035-release-pipeline.md) | Releases: one tested image, signed by the workflow that built it | accepted |
 | [0036](0036-every-instance-type-ccf-knows.md) | Every instance type CCF knows, and a separate rule for what may be proposed | accepted |
+| [0037](0037-a-corpus-of-plans-from-public-modules.md) | A corpus of plans from public modules, and following a group to its template | accepted |
+| [0038](0038-what-a-resource-runs.md) | What a resource runs: several types, several groups, and managed services | accepted; amends 0031 (Multi-AZ, mixed groups) |

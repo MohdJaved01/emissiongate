@@ -61,6 +61,8 @@ KG_FIELDS = (
     "kg_co2e_yr_after_high",
     "kg_co2e_yr_before_low",
     "kg_co2e_yr_before_high",
+    "kg_co2e_yr_delta_low",
+    "kg_co2e_yr_delta_high",
 )
 
 

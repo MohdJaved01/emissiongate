@@ -1,23 +1,20 @@
 """Diff Collector (gate): pair two sides by address; extract carbon-relevant attributes.
 
-GATE §3: launch template + ASG (instance_type, desired_capacity, region), autoscaling schedules
-(hours on, and the size while on), aws_instance, aws_db_instance, aws_ebs_volume, in every module.
-Everything else is listed as not assessed, and so are changes that do not move carbon, such as tags.
-`core/planjson.py` reads the plans; an attribute it does not know is `missing`, never defaulted.
+GATE §3: what a resource runs (`core/runs.py`: groups, servers, databases, containers, caches), its
+region and its hours, and EBS volumes, in every module. Everything else is listed as not assessed,
+and so are changes that do not move carbon, such as tags. `core/planjson.py` reads the plans; an
+attribute it does not know is `missing`, never defaulted.
 """
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 from emissiongate.contracts import ResourceChange
-from emissiongate.core import planjson
-from emissiongate.core.projection import hours_per_year
+from emissiongate.core import fleet, planjson, runs
 
 STORAGE_TYPES = ("aws_ebs_volume",)
-MAX_COUNT = 1_000_000
 
 
 @dataclass(frozen=True)
@@ -30,6 +27,7 @@ class Unit:
     module: str = ""
     instance_type: str | None = None
     count: int = 1
+    nodes: tuple[fleet.Nodes, ...] = ()  # what it runs, if not just `count` of `instance_type`
     hours_per_year: float = 8760.0
     schedules: tuple[tuple[str, str, int], ...] = ()
     tags: dict[str, str] = field(default_factory=dict)
@@ -49,7 +47,12 @@ class Unit:
 
     def attrs(self) -> dict[str, str]:
         out = {"region": self.region or "unknown"}
-        if self.tf_type not in STORAGE_TYPES:
+        if self.nodes:
+            out |= {
+                "nodes": fleet.text(self.nodes),
+                "hours_per_year": f"{self.hours_per_year:.1f}",
+            }
+        elif self.tf_type not in STORAGE_TYPES:
             out |= {
                 "instance_type": self.instance_type or "unknown",
                 "count": str(self.count),
@@ -106,83 +109,10 @@ def _unclear_tags(values: dict, raw: dict) -> frozenset[str]:
     return frozenset("*" if k is None else str(k) for k, v in pairs if k is None or v is None)
 
 
-def _number(value: Any, whole: bool = True) -> float | None:
-    """A finite number from 0 to a sane maximum, else None (unknown)."""
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    if not 0 <= value <= MAX_COUNT or not math.isfinite(value):
-        return None
-    return None if whole and value != int(value) else value
-
-
-def _text(value: Any) -> str | None:
-    return value if isinstance(value, str) and value else None
-
-
-SIZES = ("desired_capacity", "min_size", "max_size")
-
-
-def _within_bounds(values: dict, gaps: list[str]) -> int | None:
-    """The size an Auto Scaling group runs at. AWS keeps it within the minimum and the maximum, also
-    when only a bound changes; in real state `desired_capacity` is then still the old one."""
-    sizes = [_number(values.get(k)) for k in SIZES]
-    gaps += [k for k, x in zip(SIZES, sizes, strict=True) if x is None]
-    desired, low, high = sizes
-    if desired is None or low is None or high is None:
-        return None
-    return int(min(max(desired, low), high))
-
-
-STANDBY = "Multi-AZ standby"  # known, but not in the figures
-
-
-def _standby(db: planjson.Instance, side: planjson.Side) -> list[str]:
-    """What is missing about a database's standby. There is none unless the configuration asks."""
-    if isinstance(db.values.get("multi_az"), bool):
-        return [STANDBY] if db.values["multi_az"] else []
-    if "multi_az" not in db.values and side.config and side.config.omits(db, "multi_az"):
-        return []
-    return ["whether it has a Multi-AZ standby"]
-
-
-def _written(i: planjson.Instance, name: str, side: planjson.Side) -> bool:
-    return side.config is not None and side.config.expression(i, name) is not None
-
-
-def _scheduled(
-    group: planjson.Instance, actions: list[planjson.Instance], side: planjson.Side
-) -> tuple[tuple[tuple[str, str, int], ...], int | None, float]:
-    """(schedules, size while on, hours per year); ValueError unless none, or one on and one off.
-
-    While a schedule applies, its size is the group's size. The desired capacity in real state is
-    only what it happened to be when the plan ran: 0 at night. A size outside the bounds that then
-    hold is not what the group would run at, so it is not known.
-    """
-    bounds = [[a.values.get(k) for a in actions] for k in ("min_size", "max_size")]
-    for n, key in enumerate(("min_size", "max_size")):
-        if all(x == -1 for x in bounds[n]):  # no action changes this one, so the group's own holds
-            bounds[n] = [group.values.get(key)] * len(actions)
-    found = []
-    for a, low, high in zip(actions, *bounds, strict=True):
-        size, low, high = (_number(x) for x in (a.values.get("desired_capacity"), low, high))
-        if size is None or low is None or high is None or not low <= size <= high:
-            raise ValueError("the scheduled size is not known")
-        ends = a.values.get("end_time")
-        if ends or ("end_time" not in a.values and _written(a, "end_time", side)):
-            raise ValueError("the schedule ends")
-        found.append((str(a.values.get("recurrence")), str(a.values.get("time_zone")), int(size)))
-    schedules = tuple(sorted(found))
-    if len({s[1] for s in schedules}) > 1:
-        raise ValueError("the times are in different time zones")
-    hours = hours_per_year(list(schedules))
-    return schedules, max((s[2] for s in schedules), default=None), hours
-
-
 def view(side: planjson.Side) -> PlanView:
     units: dict[str, Unit] = {}
     other: dict[str, dict[str, dict]] = {}
     used: set[str] = set()
-    actions, unclear = planjson.schedules(side)
     for i in side.instances:
         v = i.values
         gaps: list[str] = [i.problem] if i.problem else []
@@ -198,40 +128,28 @@ def view(side: planjson.Side) -> PlanView:
             raw=(i.raw,),
             parts=((i.module, i.short),),
         )
-        if i.type == "aws_autoscaling_group":
-            template, unknown = planjson.launch_template(i, side)
-            itype = _text(template.values.get("instance_type")) if template else None
-            gaps += [(None if template else unknown) or "instance_type"] if itype is None else []
-            used |= {template.address} if template and itype else set()
-            desired = _within_bounds(v, gaps)
-            applied = actions.get(i.address, [])
-            schedules, size, hours = (), None, 8760.0
-            try:
-                if i.address in unclear:
-                    raise ValueError("a schedule may apply")
-                schedules, size, hours = _scheduled(i, applied, side)
-                used |= {s.address for s in applied}
-            except ValueError:
-                gaps.append("schedule")
-            if size is not None:  # a schedule sets the size, whatever the group says
-                gaps = [g for g in gaps if g not in SIZES]
+        found = runs.read(i, side)
+        if found:
+            gaps += found.gaps
+            used |= {r.address for r in found.read}
+            only = found.nodes[0] if len(found.nodes) == 1 else None
+            simple = only.options[0] if only and len(only.options) == 1 else None
             unit = replace(
                 unit,
-                instance_type=itype,
-                count=int(size if size is not None else desired or 0),
-                hours_per_year=hours,
-                schedules=schedules,
-                raw=(i.raw, template.raw if template else None, *(s.raw for s in applied)),
-                parts=tuple((x.module, x.short) for x in (i, template, *applied) if x is not None),
-                first_version=unknown == planjson.FIRST,
+                instance_type=simple[0] if simple else None,
+                count=simple[1] if simple else 0,
+                nodes=() if simple else found.nodes,
+                hours_per_year=found.hours_per_year,
+                schedules=found.schedules,
+                raw=(i.raw, *(r.raw for r in found.read)),
+                parts=tuple((x.module, x.short) for x in (i, *found.read)),
+                first_version=found.first_version,
             )
-        elif i.type in ("aws_instance", "aws_db_instance"):
-            key = "instance_type" if i.type == "aws_instance" else "instance_class"
-            unit = replace(unit, instance_type=_text(v.get(key)))
-            gaps += [] if unit.instance_type else ["instance_type"]
-            gaps += _standby(i, side) if i.type == "aws_db_instance" else []
         elif i.type in STORAGE_TYPES:
-            size_gb, storage_type = _number(v.get("size"), whole=False), _text(v.get("type"))
+            size_gb, storage_type = (
+                runs.number(v.get("size"), whole=False),
+                runs.text(v.get("type")),
+            )
             unit = replace(
                 unit,
                 storage_gb=None if size_gb is None else float(size_gb),
@@ -264,8 +182,14 @@ def _rows(base: PlanView, head: PlanView) -> tuple[dict[str, Unit], dict[str, Un
             if together and units:
                 total = sum(u.count for u in units)
                 raw = tuple(u.raw for u in units)
+                nodes = tuple(g.times(len(units)) for g in units[0].nodes)
                 rows[group] = replace(
-                    units[0], address=group, count=total, raw=raw, instances=tuple(units)
+                    units[0],
+                    address=group,
+                    count=total,
+                    nodes=nodes,
+                    raw=raw,
+                    instances=tuple(units),
                 )
             elif units:
                 rows.update({u.address: u for u in units})
@@ -300,9 +224,7 @@ def compare(base: PlanView, head: PlanView) -> Comparison:
             )
         else:
             # Something not known on both sides may still have changed: list it, never drop it.
-            unread = bool({*b.missing, *h.missing} - {STANDBY}) and (
-                _untagged(b.raw) != _untagged(h.raw)
-            )
+            unread = bool(b.missing or h.missing) and _untagged(b.raw) != _untagged(h.raw)
             relevant = b.attrs() != h.attrs() or b.missing != h.missing or unread
             changes.append(
                 ResourceChange(

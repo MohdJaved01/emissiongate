@@ -33,6 +33,7 @@ its tag. It holds the source code of OpenTofu, the AWS provider and every Debian
 | Component | Use | Licence |
 |---|---|---|
 | trivy-checks (Aqua Security), `examples/terraform-plan/tfplan.json` at commit `ebd9a0071b037376575e81198c9ee99a9ee403fb` | a plan written by Terraform 1.9.8, unchanged, in `tests/fixtures/plans/`; not in the wheel or the image | MIT, notice in `tests/fixtures/plans/LICENSE-trivy-checks` |
+| Plans of the examples of 18 modules by terraform-aws-modules (Anton Babenko and contributors) and Cloud Posse, LLC, and of the modules they call; repositories and commits in `tests/corpus/sources.json` and the manifests | made by OpenTofu from their code and shortened, in `tests/corpus/plans/`; not in the wheel or the image | Apache-2.0, text in `tests/corpus/LICENSE-apache-2.0` |
 
 ## Python libraries
 

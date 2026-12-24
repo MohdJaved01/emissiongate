@@ -197,10 +197,11 @@ def test_an_unknown_type_is_missing_not_a_removal(tf_type: str, key: str) -> Non
     assert sides["after"][f"{tf_type}.a"].missing == ("instance_type",)
 
 
-def test_a_multi_az_database_is_not_quantified_as_one_instance() -> None:
+def test_a_multi_az_database_runs_two_instances() -> None:
     v = {"instance_class": "db.r5.xlarge", "multi_az": True}
     sides, _ = one(d.plan([d.change("aws_db_instance.a", "create", None, v)]))
-    assert sides["after"]["aws_db_instance.a"].missing == ("Multi-AZ standby",)
+    unit = sides["after"]["aws_db_instance.a"]
+    assert (unit.instance_type, unit.count, unit.missing) == ("db.r5.xlarge", 2, ())
 
 
 @pytest.mark.parametrize(
@@ -265,7 +266,7 @@ def test_a_capacity_that_is_not_a_plain_count_is_missing(bad: object) -> None:
 @pytest.mark.parametrize(
     ("extra", "reason"),
     [
-        ({"mixed_instances_policy": [{"x": 1}]}, "mixed instances policy"),
+        ({"mixed_instances_policy": [{"x": 1}]}, "instance_type"),
         ({"launch_configuration": "lc-1"}, "launch configuration"),
     ],
 )
@@ -277,7 +278,8 @@ def test_other_ways_to_launch_are_named(extra: dict, reason: str) -> None:
 
 def test_a_change_to_something_unknown_on_both_sides_is_still_listed() -> None:
     def mixed(itype: str) -> dict:
-        policy = [{"launch_template": [{"override": [{"instance_type": itype}]}]}]
+        override = [{"instance_type": itype}, {"weighted_capacity": "2"}]
+        policy = [{"launch_template": [{"override": override}]}]
         return d.asg(6, launch_template=[], mixed_instances_policy=policy)
 
     _, changes = one(d.plan([d.change(WEB, "update", mixed("m5.large"), mixed("m5.2xlarge"))]))
@@ -285,7 +287,7 @@ def test_a_change_to_something_unknown_on_both_sides_is_still_listed() -> None:
 
 
 def test_a_launch_template_no_group_accounts_for_is_listed() -> None:
-    """For example the one of an EKS node group, a type this check does not read yet."""
+    """For example the one of a fleet, a type this check does not read."""
     res = d.change("aws_launch_template.t", "update", d.template(), d.template("m5.large", None))
     _, changes = one(d.plan([res]))
     assert [(c.address, c.change) for c in changes] == [("aws_launch_template.t", "changed")]
@@ -655,20 +657,34 @@ def test_a_schedule_sets_hours_and_the_scheduled_size(name: object) -> None:
 @pytest.mark.parametrize(
     "sizes",
     [
-        (ON, OFF, ("0 18 * * 1-5", 2)),
-        (ON, OFF, ("0 12 * * 1-5", 0)),
         (ON, ("0 20 * * 1-5", None)),
         (ON, ("@daily", 0)),
-        (ON, ("0 18 * * 1-5", 2)),
-        (ON,),
-        (OFF,),
+        (ON, ("0 8 * * 1-5", 2)),  # two sizes at one time
         (ON, ("0 20 1 * *", 0)),
         (("0 8 * 12 *", 4), OFF),
+        (("", 4),),  # once, and nothing ever changes it back
     ],
 )
-def test_a_schedule_that_is_not_one_on_and_one_off_time_is_missing(sizes: tuple) -> None:
+def test_a_schedule_without_a_known_week_is_missing(sizes: tuple) -> None:
     sides, _ = one(_schedules(*sizes))
     assert sides["after"][WEB].missing == ("schedule",)
+
+
+@pytest.mark.parametrize(
+    ("sizes", "count", "weekly_hours"),
+    [
+        ((ON, OFF, ("0 18 * * 1-5", 2)), 4, 5 * (10 + 1)),
+        ((ON, OFF, ("0 12 * * 1-5", 0)), 4, 5 * 4),
+        ((ON, ("0 18 * * 1-5", 2)), 4, 5 * 10 + (168 - 50) / 2),
+        ((ON,), 4, 168),
+        ((OFF,), 0, 168),
+        ((ON, OFF, ("", 9)), 4, 5 * 12),  # once a year is not part of the week
+    ],
+)
+def test_a_schedule_with_other_times(sizes: tuple, count: int, weekly_hours: float) -> None:
+    unit = one(_schedules(*sizes))[0]["after"][WEB]
+    assert (unit.count, unit.missing) == (count, ())
+    assert unit.hours_per_year == pytest.approx(weekly_hours * 8760 / 168)
 
 
 KEEP = {"min_size": -1, "max_size": -1}

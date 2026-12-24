@@ -80,6 +80,28 @@ def _week(recurrence: str) -> list[int]:
     return [day * 1440 + hour * 60 + minute for day in _days(fields[4])]
 
 
+def weekly_size(schedules: list[tuple[str, str, int]]) -> tuple[int, float]:
+    """(largest size, hours per year) of a group whose weekly schedules set its size: that many
+    instances for that long are all its instance hours. ValueError if the week is not known."""
+    if not schedules:
+        raise ValueError("no schedules")
+    sizes: dict[int, int] = {}
+    for recurrence, _, size in schedules:
+        for at in _week(recurrence):
+            if sizes.setdefault(at, size) != size:
+                raise ValueError("two sizes at the same time")
+    largest = max(sizes.values())
+    if not largest:
+        return 0, HOURS_PER_YEAR
+    times = sorted(sizes)
+    week = 7 * 1440
+    minutes = sum(
+        ((following - start) % week or week) * sizes[start]  # one time in the week: all of it
+        for start, following in zip(times, times[1:] + times[:1], strict=True)
+    )
+    return largest, minutes / largest / 60.0 * HOURS_PER_YEAR / HOURS_PER_WEEK
+
+
 def hours_per_year(schedules: list[tuple[str, str, int]]) -> float:
     """Instance hours per year from (recurrence, time_zone, desired_capacity) pairs; none = 24×7.
 

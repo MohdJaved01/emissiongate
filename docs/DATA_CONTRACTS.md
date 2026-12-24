@@ -260,6 +260,8 @@ class Projection(Frozen):
     kg_co2e_yr_after_high: float | None = None
     kg_co2e_yr_before_low: float | None = None  # assumed basis only (same band as after)
     kg_co2e_yr_before_high: float | None = None
+    kg_co2e_yr_delta_low: float | None = None  # range of the change, where several types may run
+    kg_co2e_yr_delta_high: float | None = None  # (ADR-0038); else after minus before
     kwh_yr_delta: float
     usd_synthetic_yr_delta: float | None  # None: a price is missing, so the cost is unknown
     provenance: list[Provenance]

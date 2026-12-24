@@ -546,33 +546,80 @@ def _first(value: Any) -> dict:
 
 
 FIRST = "first version"
+POLICY = ("mixed_instances_policy", "launch_template", "launch_template_specification")
 
 
-def launch_template(asg: Instance, side: Side) -> tuple[Instance | None, str | None]:
-    """(the launch template an Auto Scaling group runs, None), or (None, what is not known).
+def _made(i: Instance, side: Side, tf_type: str, expression: Any) -> list[Instance]:
+    """The instances of `tf_type` that `i` can mean by a value only known after apply, so one that
+    this plan makes: in the module of `i`, or where its reference leads."""
+    if side.config is None:
+        return []
+    return _referenced(i, expression, tf_type, side) or (
+        _led_to(i.module, _references(expression), tf_type, side) or []
+    )
 
-    (template, FIRST) says that the group gets this template's first version, and would not get a
-    second one: true of a new group, but it hides a change to an existing one.
+
+def _named(i: Instance, side: Side, argument: str, tf_type: str) -> list[Instance]:
+    """The instances of `tf_type` that an argument of `i` names, by name, id or ARN."""
+    value = i.values.get(argument)
+    if isinstance(value, str) and value:
+        return [
+            t for t in side.of(tf_type) if value in [t.values.get(k) for k in ("name", "id", "arn")]
+        ]
+    if argument in i.values or side.config is None:  # null or sensitive
+        return []
+    return _made(i, side, tf_type, side.config.expression(i, argument))
+
+
+def _only(found: list[Instance], *attributes: str) -> Instance | None:
+    """One instance for several that say the same, else None."""
+    said = {json.dumps([t.values.get(a) for a in attributes], sort_keys=True) for t in found}
+    return found[0] if len(said) == 1 else None
+
+
+def launch_configuration(i: Instance, side: Side) -> Instance | None:
+    found = _named(i, side, "launch_configuration", "aws_launch_configuration")
+    return _only(found, "instance_type")
+
+
+def task_definition(i: Instance, side: Side) -> Instance | None:
+    found = _named(i, side, "task_definition", "aws_ecs_task_definition")
+    return _only(found, "cpu", "memory", "runtime_platform", "requires_compatibilities")
+
+
+def endpoint_configuration(i: Instance, side: Side) -> Instance | None:
+    found = _named(i, side, "endpoint_config_name", "aws_sagemaker_endpoint_configuration")
+    return _only(found, "production_variants", "shadow_production_variants")
+
+
+def launch_template(i: Instance, side: Side) -> tuple[Instance | None, str | None]:
+    """(the launch template a group, a server or a node group runs, None), or (None, what is not
+    known).
+
+    (template, FIRST) says that it gets this template's first version, and would not get a second
+    one: true of a new group, but it hides a change to an existing one.
     """
-    if asg.values.get("mixed_instances_policy"):
-        return None, "mixed instances policy"
-    if asg.values.get("launch_configuration"):
-        return None, "launch configuration"
-    block = _first(asg.values.get("launch_template"))
-    templates = side.of("aws_launch_template")
-    known = next((k for k in ("id", "name") if isinstance(block.get(k), str) and block[k]), None)
+    path = POLICY if i.values.get(POLICY[0]) else POLICY[1:2]
+    keys = ("launch_template_id", "launch_template_name") if path is POLICY else ("id", "name")
+    block: dict = i.values
+    written: Any = side.config.expression(i, path[0]) if side.config else None
+    for step in path:
+        block = _first(block.get(step))
+    for step in path[1:]:
+        written = _first(written).get(step)
+    known = next(
+        ((k, name) for k, name in zip(keys, ("id", "name"), strict=True) if block.get(k)), None
+    )
     if known:
-        found = [t for t in templates if t.values.get(known) == block[known]]
-    elif side.config:
-        written = side.config.expression(asg, "launch_template")
-        source = _first(written)
-        named = [source.get("id"), source.get("name")] if source else written
-        found = _referenced(asg, named, "aws_launch_template", side)
-        new = asg.values.get("launch_template") and not {"id", "name"} & set(block)
-        if not found and new:  # its template is being made, somewhere the group can see
-            found = _led_to(asg.module, _references(named), "aws_launch_template", side) or []
+        found = [
+            t for t in side.of("aws_launch_template") if t.values.get(known[1]) == block[known[0]]
+        ]
     else:
-        found = []
+        source = _first(written)
+        named = [source.get(k) for k in keys] if source else written
+        found = _referenced(i, named, "aws_launch_template", side) if side.config else []
+        if not found and i.values.get(path[0]) and not set(keys) & set(block):  # it is being made
+            found = _made(i, side, "aws_launch_template", named)
     if len({str(t.values.get("instance_type")) for t in found}) != 1:
         return None, "instance_type"
     versions = {_version(block, t.values) for t in found}

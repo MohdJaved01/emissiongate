@@ -1,0 +1,197 @@
+"""What a resource runs, when that is more than one kind of machine (METHODOLOGY §3b). Pure.
+
+A resource has one or more groups of nodes: the data nodes and the master nodes of a search domain,
+for example. For each group the plan says which types it may run, and how many it needs of each. An
+Auto Scaling group with a mixed instances policy, or an EKS node group with several types, runs one
+of them or a mix, and only AWS decides which.
+
+`text()` and `parse()` are one format for plan values in a result: `4*m5.large|4*m5a.large`, groups
+joined by `+`, each with its role in front if it has one: `data:3*r5.large.search`.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, replace
+from itertools import product
+
+from emissiongate.contracts import Projection
+from emissiongate.core import projection as pj
+from emissiongate.core.factors import FactorNotFound, Factors
+
+MAX_NODES = 1_000_000
+MAX_OPTIONS = 100
+_LABEL = r"[a-z0-9]+(?:-[a-z0-9]+)*"
+# An EC2 type, alone or in the name a managed service gives its node.
+NODE_TYPE = (
+    rf"(?:(?:db|cache|ml|kafka|express)\.)?{_LABEL}\.{_LABEL}(?:\.(?:search|elasticsearch))?"
+)
+_OPTION = rf"(?:[0-9]{{1,12}}\*{NODE_TYPE})"
+_GROUP = re.compile(rf"(?:(?P<role>[a-z]{{1,12}}):)?(?P<options>{_OPTION}(?:\|{_OPTION})*)")
+
+
+@dataclass(frozen=True)
+class Nodes:
+    options: tuple[tuple[str, int], ...]  # (type, how many of it): it runs one of these, or a mix
+    role: str = ""
+
+    def times(self, n: int) -> Nodes:
+        return replace(self, options=tuple((t, count * n) for t, count in self.options))
+
+    @property
+    def types(self) -> tuple[str, ...]:
+        return tuple(t for t, _ in self.options)
+
+
+@dataclass(frozen=True)
+class Fleet:
+    nodes: tuple[Nodes, ...]
+    region: str
+    hours_per_year: float = pj.HOURS_PER_YEAR
+
+
+def text(nodes: tuple[Nodes, ...]) -> str:
+    return "+".join(
+        (f"{g.role}:" if g.role else "") + "|".join(f"{n}*{t}" for t, n in g.options) for g in nodes
+    )
+
+
+def parse(value: str) -> tuple[Nodes, ...] | None:
+    """The groups `text` wrote, or None for anything else: a result can come from outside."""
+    out = []
+    for part in value.split("+") if len(value) <= 20_000 else [""]:
+        m = _GROUP.fullmatch(part)
+        if m is None:
+            return None
+        pairs = (o.split("*", 1) for o in m["options"].split("|"))
+        out.append(Nodes(tuple((t, int(n)) for n, t in pairs), m["role"] or ""))
+    return tuple(out)
+
+
+def assumed_loads(
+    factors: Factors, nodes: tuple[Nodes, ...], gate: dict
+) -> tuple[float, float, float]:
+    """(lowest, central, highest) CPU load where nobody has measured one: the mean over the types,
+    and the policy's band, wider when a type's own load is outside it."""
+    found = [pj.assumed_loads(factors, t, gate) for g in nodes for t in g.types]
+    if not found:
+        raise ValueError("no instance type")
+    return (
+        min(low for low, _, _ in found),
+        sum(cpu for _, cpu, _ in found) / len(found),
+        max(high for _, _, high in found),
+    )
+
+
+def _spread(before: Nodes | None, after: Nodes | None) -> list[tuple[int | None, int | None]]:
+    """Which options can stand beside each other. A group that keeps its list of types keeps the
+    type it runs; with another list it may run any of the new ones."""
+    b = range(len(before.options)) if before else [None]
+    a = range(len(after.options)) if after else [None]
+    if before and after and before.types == after.types:
+        return [(n, n) for n in b]
+    return list(product(b, a))
+
+
+def project(
+    address: str,
+    before: Fleet | None,
+    after: Fleet | None,
+    factors: Factors,
+    gate: dict,
+    usd_per_hour: dict[str, float] | None = None,
+) -> Projection:
+    """A projection for groups of nodes that nobody has measured. Always assumed.
+
+    The central value is the mean over each group's types. The range runs from the type that uses
+    the least at the lowest load to the one that uses the most at the highest, and the range of the
+    change is over every pair of types that can stand before and after.
+    """
+    try:
+        present = before or after
+        if present is None:
+            raise ValueError("nothing to project")
+        low, central, high = assumed_loads(factors, present.nodes, gate)
+        loads = (
+            (low, low),
+            (central, float(gate["assumed_gpu_utilisation"])),
+            (high, high),
+        )
+        roles = list(dict.fromkeys(g.role for f in (before, after) if f for g in f.nodes))
+        sums = {k: 0.0 for k in ("b", "b_lo", "b_hi", "a", "a_lo", "a_hi", "d_lo", "d_hi", "kwh")}
+        provenance: dict = {}
+        for role in roles:
+            sides: list[Nodes | None] = []
+            energies: list[list[tuple[pj.Energy, ...]]] = []
+            for name, fleet in (("b", before), ("a", after)):
+                g = next((g for g in fleet.nodes if g.role == role), None) if fleet else None
+                sides.append(g)
+                if g is None or fleet is None:
+                    energies.append([])
+                    continue
+                found = [
+                    tuple(
+                        pj.energy_kg(
+                            factors, pj.UnitState(t, n, fleet.region, fleet.hours_per_year), u, gpu
+                        )
+                        for u, gpu in loads
+                    )
+                    for t, n in g.options
+                ]
+                energies.append(found)
+                sums[name] += sum(e[1].kg for e in found) / len(found)
+                sums[f"{name}_lo"] += min(e[0].kg for e in found)
+                sums[f"{name}_hi"] += max(e[2].kg for e in found)
+                sign = 1 if name == "a" else -1
+                sums["kwh"] += sign * sum(e[1].kwh for e in found) / len(found)
+                if name == "a" or after is None:
+                    provenance |= dict.fromkeys(p for e in found for p in e[1].provenance)
+            deltas = [
+                (energies[1][a][end].kg if a is not None else 0.0)
+                - (energies[0][b][end].kg if b is not None else 0.0)
+                for b, a in _spread(*sides)
+                for end in range(3)  # the central one too: a CPU and a GPU load can pull apart
+            ]
+            sums["d_lo"] += min(deltas)
+            sums["d_hi"] += max(deltas)
+        return Projection(
+            address=address,
+            basis="assumed",
+            kg_co2e_yr_before=sums["b"],
+            kg_co2e_yr_after=sums["a"],
+            kg_co2e_yr_before_low=sums["b_lo"],
+            kg_co2e_yr_before_high=sums["b_hi"],
+            kg_co2e_yr_after_low=sums["a_lo"],
+            kg_co2e_yr_after_high=sums["a_hi"],
+            kg_co2e_yr_delta_low=sums["d_lo"],
+            kg_co2e_yr_delta_high=sums["d_hi"],
+            kwh_yr_delta=sums["kwh"],
+            usd_synthetic_yr_delta=_usd(before, after, usd_per_hour or {}),
+            provenance=list(provenance),
+        )
+    except (FactorNotFound, ValueError) as exc:
+        return Projection(
+            address=address,
+            basis="assumed",
+            kg_co2e_yr_before=0.0,
+            kg_co2e_yr_after=0.0,
+            kwh_yr_delta=0.0,
+            usd_synthetic_yr_delta=None,
+            provenance=[],
+            quantified=False,
+            reason=str(exc),
+        )
+
+
+def _usd(before: Fleet | None, after: Fleet | None, prices: dict[str, float]) -> float | None:
+    """Change in yearly cost at the mean price of each group's types, or None: unknown."""
+    if before == after:
+        return 0.0
+    total = 0.0
+    for sign, fleet in ((-1, before), (1, after)):
+        for g in fleet.nodes if fleet else ():
+            if any(t not in prices for t in g.types):
+                return None
+            mean = sum(prices[t] * n for t, n in g.options) / len(g.options)
+            total += sign * mean * fleet.hours_per_year  # type: ignore[union-attr]
+    return total

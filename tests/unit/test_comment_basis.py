@@ -2,7 +2,7 @@
 
 import pytest
 
-from emissiongate.agents.reporter import basis
+from emissiongate.agents.reporter import basis, describe
 from emissiongate.contracts import Projection, ResourceChange
 from emissiongate.core.factors import Factors
 
@@ -41,3 +41,59 @@ def test_the_basis_names_the_load(before: str | None, after: str, says: str) -> 
     text = basis(ASSUMED, change, (0.1, 0.9, 0.5), Factors.load(), 35)
     assert says in text
     assert ("not rated" in text) == (after == "m6i.large")
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "says"),
+    [
+        (
+            {},
+            {"instance_type": "db.r5.large", "count": "2"},
+            "added: 2 × db.r5.large, eu-west-1, ?",
+        ),
+        (
+            {},
+            {"instance_type": "fargate.512-1024", "count": "2"},
+            "added: 2 × Fargate 0.5 vCPU 1 GB,",
+        ),
+        (
+            {"instance_type": "fargate.512-1024", "count": "2"},
+            {"instance_type": "fargate-arm64.512-1024", "count": "2"},
+            "type fargate.512-1024 → fargate-arm64.512-1024",
+        ),
+        (
+            {},
+            {"nodes": "4*m5.large|4*m5a.large|4*m6i.large"},
+            "4 × m5.large, m5a.large or m6i.large,",
+        ),
+        ({}, {"nodes": "4*m5.large|2*m5.xlarge"}, "added: 4 × m5.large or 2 × m5.xlarge,"),
+        ({}, {"nodes": "|".join(f"1*m5.x{n}" for n in range(9))}, "m5.x2 or 6 other types"),
+        (
+            {"instance_type": "m5.large", "count": "4"},
+            {"nodes": "4*m5.large|4*m5a.large"},
+            "changed: 4 × m5.large → 4 × m5.large or m5a.large",
+        ),
+        (
+            {"nodes": "data:3*r5.large.search+masters:3*m5.large.search"},
+            {"nodes": "data:5*r5.large.search+masters:3*m5.large.search"},
+            "→ 5 × r5.large.search (data) + 3 × m5.large.search (masters)",
+        ),
+        ({}, {"nodes": "4*<img src=x>"}, "added: (invalid value),"),
+        ({"nodes": "4*m5.large|4*m5a.large"}, {}, "removed: 4 × m5.large or m5a.large, eu-west-1"),
+    ],
+)
+def test_what_a_resource_runs_is_described(before: dict, after: dict, says: str) -> None:
+    kind = "changed" if before and after else "added" if after else "removed"
+    before, after = ({**side, "region": "eu-west-1"} if side else {} for side in (before, after))
+    change = ResourceChange(
+        address="x", change=kind, carbon_relevant=True, before=before, after=after
+    )
+    assert says in describe(change)
+
+
+def test_the_basis_of_several_types_names_their_mean() -> None:
+    after = {"nodes": "4*m5.large|4*t3.nano"}
+    change = ResourceChange(address="x", change="added", carbon_relevant=True, after=after)
+    text = basis(ASSUMED, change, (0.1, 0.9, 0.5), Factors.load(), 35)
+    assert "CPU 28% (mean of its types, CCF)" in text and "range 5%–90%" in text
+    assert "mean of the types it may run, the range covers each" in text

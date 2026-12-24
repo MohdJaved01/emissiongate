@@ -78,19 +78,35 @@ number when they are alike, and separate rows when they are not.
 | Resource | Attributes read | Delta comes from |
 |---|---|---|
 | `aws_launch_template` + `aws_autoscaling_group` | `instance_type`, `desired_capacity` within `min_size` and `max_size`, `region` | type, count, region |
-| `aws_autoscaling_schedule` | `recurrence`, `time_zone`, `desired_capacity` within its `min_size` and `max_size`, `end_time` | hours on, and the size while on |
-| `aws_instance` | `instance_type`, `region` | type, region |
-| `aws_db_instance` | `instance_class`; with `multi_az` it is "not quantified", because the standby is not modelled yet | class |
+| `aws_autoscaling_group` with a mixed instances policy | the types of its overrides and their weights; types chosen by requirements are "not quantified" | types, count, region |
+| `aws_autoscaling_schedule` | `recurrence`, `time_zone`, `desired_capacity` within its `min_size` and `max_size`, `end_time` | the size at each time of the week |
+| `aws_instance`, `aws_spot_instance_request` | `instance_type`, or its launch template's; `region` | type, region |
+| `aws_eks_node_group` | `instance_types`, or its launch template's; `desired_size` | types, count |
+| `aws_ecs_service` + `aws_ecs_task_definition` | on Fargate: `cpu`, `memory`, architecture, `desired_count`. On EC2 its instances are counted, so it is "not assessed" | task size, count |
+| `aws_db_instance` | `instance_class`, `multi_az` (a second instance) | class, count |
+| `aws_rds_cluster`, and cluster instances of Aurora, DocumentDB and Neptune | `db_cluster_instance_class` (three instances); `instance_class`. Serverless capacity is "not quantified" | class, count |
+| `aws_elasticache_cluster`, `aws_elasticache_replication_group` | `node_type`, number of nodes, or shards and replicas | type, count |
+| `aws_opensearch_domain`, `aws_elasticsearch_domain` | data, master and warm nodes (warm types have no figure in CCF) | types, counts |
+| `aws_redshift_cluster`, `aws_msk_cluster` | node type and number | type, count |
+| `aws_sagemaker_endpoint` + its configuration | each variant's instance type and count | types, counts |
 | `aws_ebs_volume` | `size`, `type` | storage |
-| `aws_s3_bucket_lifecycle_configuration` | transitions, expiration | storage class (≈ 0 under CCF) |
+| Lambda, S3, serverless caches and warehouses | — | "not assessed": their energy follows their use, which a plan does not say |
 | anything else | — | listed as "not assessed" |
+
+Where a group may run several types, the figure is their mean and the range covers each of them (METHODOLOGY §3b,
+ADR-0038). On the examples of 18 public module repositories, over 90% of the EC2, Auto Scaling, RDS and EBS resources get a
+figure (`tests/corpus`, ADR-0037).
+
+A group often names its launch template through a local, an output or a `dynamic` block, which a plan does not show.
+For a template made in the same plan, the gate then takes the one the module makes or is given, and only when all it could
+be have the same type (ADR-0037).
 
 Region comes from the resource itself when the plan has it (its `region` attribute or ARN), then from its
 provider: a constant region, or the one region the provider's other resources are in. The availability zone
 comes last. If none settles it, the resource is "not quantified", and the comment says that a move to
 another region would not show. A value the plan does not
-give is never replaced by a default: a group pinned to an older launch template version, or one with a mixed
-instances policy, is "not quantified" too. A change that moves no figure, to a tag or a disk size, is listed as "not assessed".
+give is never replaced by a default: a group pinned to an older launch template version is "not quantified" too, and
+so is a node group without `instance_types`, although AWS has a default. A change that moves no figure, to a tag or a disk size, is listed as "not assessed".
 
 ## 4. Projection rules (METHODOLOGY §3b)
 

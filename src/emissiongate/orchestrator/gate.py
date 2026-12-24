@@ -33,7 +33,17 @@ from emissiongate.contracts import (
     Resource,
     SourceBlock,
 )
-from emissiongate.core import energy, hcl, hclparse, locate, patches, planjson, safety, targets
+from emissiongate.core import (
+    energy,
+    fleet,
+    hcl,
+    hclparse,
+    locate,
+    patches,
+    planjson,
+    safety,
+    targets,
+)
 from emissiongate.core import projection as pj
 from emissiongate.core.consumer import ConfigError
 from emissiongate.core.factors import FACTORS_FILE, FactorNotFound, Factors
@@ -114,6 +124,13 @@ def _state(u: Unit | None) -> pj.UnitState | None:
     if u is None or not u.instance_type or not u.region:
         return None
     return pj.UnitState(u.instance_type, u.count, u.region, u.hours_per_year)
+
+
+def _fleet(u: Unit | None) -> fleet.Fleet | None:
+    if u is None or not u.region:
+        return None
+    one = (fleet.Nodes(((u.instance_type, u.count),)),) if u.instance_type else ()
+    return fleet.Fleet(u.nodes or one, u.region, u.hours_per_year)
 
 
 def _not_quantified(address: str, reason: str) -> Projection:
@@ -745,6 +762,16 @@ class Gate:
             if unit.tf_type in diff_collector.STORAGE_TYPES:
                 projections.append(_storage_projection(c, ch.address, b, h))
                 continue
+            hourly = c.prices.get("instance_usd_per_hour_synthetic")
+            if any(
+                u is not None and u.nodes for u in (b, h)
+            ):  # telemetry is of one kind of machine
+                projections.append(
+                    fleet.project(
+                        ch.address, _fleet(b), _fleet(h), c.factors, c.policy.gate, hourly
+                    )
+                )
+                continue
             obs = _observed(c, s.data_dir, unit) if b is not None else None
             observed[ch.address] = obs
             projections.append(
@@ -755,7 +782,7 @@ class Gate:
                     obs,
                     c.factors,
                     c.policy.gate,
-                    c.prices.get("instance_usd_per_hour_synthetic"),
+                    hourly,
                 )
             )
         event = c.ledger.append(

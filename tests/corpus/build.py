@@ -28,6 +28,7 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+NEWEST = "1.13.0"  # the version every example is planned with
 FLAGS = (
     "skip_credentials_validation",
     "skip_metadata_api_check",

@@ -50,6 +50,7 @@ SCALARS = {
     "max_watts_per_vcpu_fallback": "MAX_WATTS_AVG",
     "server_expected_lifespan_hours": "SERVER_EXPECTED_LIFESPAN",
 }
+UNKNOWN = "COMPUTE_PROCESSOR_TYPES.UNKNOWN"
 NOTES = [
     "CPU watts are per vCPU; GPU watts are per GPU (idle = min, 100% = max), as in CCF.",
     "Where an instance maps to several processors, CCF averages their watts; do the same.",
@@ -63,6 +64,7 @@ NOTES = [
     "memory and processor are the EC2 type's, as in CCF's usage reports.",
     "burstable_baseline is CCF's baseline CPU share of the T types, from "
     "BURSTABLE_INSTANCE_BASELINE_UTILIZATION (percent there).",
+    "redshift_instance_types are CCF REDSHIFT_INSTANCE_TYPES. CCF does not say their processor.",
     "excluded_instance_types are known to CCF and left out here, each with its reason.",
     "default_cpu_utilization is CCF's AVG_CPU_UTILIZATION_2020 (50%), used by the PR gate only for "
     "resources with no observed utilisation; it is an assumption and always reported as one.",
@@ -244,6 +246,18 @@ def _instance_types(text: str, names: dict[str, object]) -> tuple[dict, list[str
     return types, rds, excluded
 
 
+def _redshift(text: str, names: dict[str, object]) -> dict:
+    return {
+        f"{family}.{size}": {
+            "vcpu": _whole(vcpu, f"vCPU of {family}.{size}"),
+            "memory_gib": _number(memory),
+            "cpu": [names[UNKNOWN]],
+        }
+        for family, sizes in sorted(_const(text, "REDSHIFT_INSTANCE_TYPES", {}).items())
+        for size, (vcpu, memory) in sorted(sizes.items())
+    }
+
+
 def extract(source: Path) -> dict:
     raw = {name: (source / Path(name).name).read_bytes() for name in FILES}
     found = {name: hashlib.sha256(data).hexdigest() for name, data in raw.items()}
@@ -267,7 +281,10 @@ def extract(source: Path) -> dict:
     baseline = _const(text[TYPES], "BURSTABLE_INSTANCE_BASELINE_UTILIZATION", names)
     if missing := set(baseline) - set(types):
         raise ExtractError(f"burstable types that CCF does not describe: {sorted(missing)}")
-    used = {p for t in types.values() for p in t["cpu"]}
+    redshift = _redshift(text[TYPES], names)
+    if double := set(redshift) & set(types):
+        raise ExtractError(f"Redshift and EC2 types with one name: {sorted(double)}")
+    used = {p for t in types.values() for p in t["cpu"]} | {names[UNKNOWN]}
     # CCF takes the median, not the average, when a type may run on one of these two.
     median = {"Sandy Bridge", "Ivy Bridge"}
     if any(len(t["cpu"]) > 1 and median & set(t["cpu"]) for t in types.values()):
@@ -314,6 +331,7 @@ def extract(source: Path) -> dict:
         "unrated_processors": sorted(used - set(low)),
         "instance_types": types,
         "rds_instance_types": rds,
+        "redshift_instance_types": redshift,
         "burstable_baseline": {k: v / 100 for k, v in baseline.items()},
         "excluded_instance_types": excluded,
         "regions": grid,

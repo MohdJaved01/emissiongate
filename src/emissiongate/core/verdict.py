@@ -30,6 +30,9 @@ class Totals:
 
 
 def _band(p: Projection, which: str) -> float:
+    delta = getattr(p, f"kg_co2e_yr_delta_{which}")
+    if delta is not None:
+        return delta
     after = getattr(p, f"kg_co2e_yr_after_{which}")
     before = getattr(p, f"kg_co2e_yr_before_{which}")
     a = p.kg_co2e_yr_after if after is None else after

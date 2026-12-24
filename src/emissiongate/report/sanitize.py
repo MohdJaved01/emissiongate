@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import re
 
+from emissiongate.core.fleet import NODE_TYPE
+
 ZWSP = "​"
 ELLIPSIS = "…"
 _MD = re.compile(r"([\\`*_{}\[\]()#+!|~])")
@@ -18,7 +20,7 @@ _SCHEME = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*):(?=//)")
 _WWW = re.compile(r"(?i)\bwww\.")
 _ISSUE = re.compile(r"#(?=\d)")
 _FORMATS = {
-    "instance_type": re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\.[a-z0-9]+(?:-[a-z0-9]+)*"),
+    "instance_type": re.compile(NODE_TYPE),
     "region": re.compile(r"[a-z]{2}(?:-[a-z]+)+-\d{1,2}"),
     "number": re.compile(r"\d{1,9}(?:\.\d{1,6})?"),
     "volume_type": re.compile(r"[a-z0-9]{2,12}"),
