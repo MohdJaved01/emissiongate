@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import shutil
 import subprocess
 import tempfile
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
@@ -139,6 +141,18 @@ def _writable(root: Path) -> None:
             path.chmod(0o644)
 
 
+def copy_folders(src: Path, dest: Path, folders: Iterable[str]) -> None:
+    """These directories of a repository, each with everything below it, at the same place."""
+    for folder in folders:
+        if (src / folder).is_dir():
+            shutil.copytree(
+                src / folder,
+                dest / folder,
+                ignore=shutil.ignore_patterns(*SKIP_NAMES, "*.tfstate"),
+                dirs_exist_ok=True,
+            )
+
+
 def copy_estate(src: Path, dest: Path) -> None:
     for item in src.iterdir():
         if item.name in SKIP_NAMES or item.name.endswith(".tfstate"):
@@ -165,18 +179,41 @@ class CommandResult:
 class Workspace:
     """A temporary copy of an estate directory with providers initialised from the mirror."""
 
-    def __init__(self, cfg: TofuConfig, estate_dir: Path) -> None:
+    def __init__(
+        self,
+        cfg: TofuConfig,
+        estate_dir: Path,
+        folder: str = "",
+        folders: Iterable[str] = ("",),
+        select: str | None = None,
+        var_files: Iterable[str] = (),
+    ) -> None:
+        """`folder` is the directory to plan, `folders` what it needs of the repository (""  is all
+        of it), `select` the OpenTofu workspace, and `var_files` paths from the top."""
         self.cfg = cfg
+        self.select = select
+        self.var_args = tuple(
+            f"-var-file={posixpath.relpath(name, folder or '.')}" for name in var_files
+        )
         self.estate_dir = estate_dir
         self.bin = check_ready(cfg)
         self._tmp = tempfile.TemporaryDirectory(prefix="eg-tofu-")
-        self.dir = Path(self._tmp.name)
+        self.top = Path(self._tmp.name)
+        self.dir = self.top / folder
         # tofu's home is outside the configuration it plans, so nothing in it can be read as input
         self._home = tempfile.TemporaryDirectory(prefix="eg-tofu-home-")
         self.home = Path(self._home.name)
-        copy_estate(estate_dir, self.dir)
+        wanted = set(folders)
+        if "" in wanted:
+            copy_estate(estate_dir, self.top)
+        else:
+            copy_folders(estate_dir, self.top, sorted(wanted))
+        for name in var_files:
+            if not (self.top / name).exists():
+                (self.top / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(estate_dir / name, self.top / name)
         if cfg.sandbox:
-            read_only(self.dir)
+            read_only(self.top)
         self.history: list[CommandResult] = []
         self._initialised = False
 
@@ -193,7 +230,7 @@ class Workspace:
 
     def close(self) -> None:
         if self.cfg.sandbox:
-            _writable(self.dir)  # Windows cannot delete read-only files
+            _writable(self.top)  # Windows cannot delete read-only files
         self._tmp.cleanup()
         self._home.cleanup()
 
@@ -210,7 +247,8 @@ class Workspace:
                 encoding="utf-8",
                 errors="replace",
                 timeout=self.cfg.timeout_s,
-                env=_env(self.home, self.cfg.data_dir),
+                env=_env(self.home, self.cfg.data_dir)
+                | ({"TF_WORKSPACE": self.select} if self.select else {}),
                 check=False,
             )
             code, out, err = proc.returncode, proc.stdout, proc.stderr
@@ -262,7 +300,8 @@ class Workspace:
             steps = [
                 ("fmt", "-check", "-no-color"),
                 ("validate", "-no-color"),
-                ("plan", "-refresh=false", "-input=false", "-no-color", "-lock=false"),
+                ("plan", "-refresh=false", "-input=false", "-no-color", "-lock=false")
+                + self.var_args,
             ]
             for step in steps:
                 result = self.run(*step)
@@ -294,7 +333,13 @@ class Workspace:
         """Plan to a file and return `tofu show -json` of it (PR gate, M6.5)."""
         self._ensure_init()
         plan = self.run(
-            "plan", "-refresh=false", "-input=false", "-no-color", "-lock=false", "-out=plan.bin"
+            "plan",
+            "-refresh=false",
+            "-input=false",
+            "-no-color",
+            "-lock=false",
+            "-out=plan.bin",
+            *self.var_args,
         )
         if plan.exit_code != 0:
             return (
