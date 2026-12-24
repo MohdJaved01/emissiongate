@@ -33,7 +33,17 @@ def test_the_text_reads_back(nodes: tuple) -> None:
 
 @pytest.mark.parametrize(
     "value",
-    ["", "4", "4*", "m5.large", "4*m5.large|", "x y:4*m5.large", "4*<b>.large", "4*a.b.c.d.e"],
+    [
+        "",
+        "4",
+        "4*",
+        "approved:4*m5.large",
+        "m5.large",
+        "4*m5.large|",
+        "x y:4*m5.large",
+        "4*<b>.large",
+        "4*a.b.c.d.e",
+    ],
 )
 def test_other_text_is_refused(value: str) -> None:
     assert fleet.parse(value) is None

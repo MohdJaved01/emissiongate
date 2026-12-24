@@ -19,7 +19,7 @@ nothing to measure it on. The synthetic estate is written in the shape the gate 
   every data source a value and writes the plan as JSON. Nothing is applied. It runs on GitHub with no secrets and
   a read-only token, because it runs other people's code. A person commits the result.
 - **The plans are shortened** to what a reader of plans can use. A test checks that every type the gate reads is kept whole.
-- **`gaps.json` lists every resource without a figure**, and the test compares it exactly. So a regression
+- **`gaps.json` lists every resource without a figure that should have one**, and the test compares it exactly. So a regression
   shows, and so does an improvement that the documentation does not mention.
 - **Two examples are planned with OpenTofu 1.8, 1.10 and 1.13**, and must read the same.
 
@@ -29,14 +29,17 @@ variable, an output or a `dynamic` block, and a plan shows none of these. For a 
 - **the gate follows variables and outputs** through the module calls that the plan does contain;
 - **where a reference is hidden**, the template can only be one that the module makes, or one it is given in an
   argument that names a template. If all of those have one instance type, that is the type. If they differ, or the
-  module looks up an existing template with a data source, it is "not quantified".
+  module looks up an existing template with a data source, it is "not quantified";
+- **what cannot be followed ends the search**: a reference to another kind of resource or to any data source, or an
+  argument that names a template and leads to neither, also makes it "not quantified". `each.value.id` is followed to
+  what `for_each` goes over. That is one object with many parts, so there only references to templates count.
 
 ## Consequences
 
 - With the code before this change the gate gave a figure to 42% of the target types, and now to over 90%. What is
   left cannot be read from the plan: types chosen by requirements, serverless capacity, a size that AWS sets.
 - Hidden references are an inference, not a reading. It is wrong only where a module makes a template of one type
-  for something else, is given another one in an argument whose name does not mention a template, and hides
+  for something else, is given another one in an argument whose name does not mention a template (`lt_id`), and hides
   which of them the group uses.
 - The examples are all new resources of a few module authors. They say little about changes to existing
   infrastructure, and nothing about how often a type is used. Pilots (E10) will.

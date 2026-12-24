@@ -118,6 +118,12 @@ def test_the_builder_keeps_what_the_reader_reads() -> None:
     assert not {t for t in read if not build.WHOLE.fullmatch(t)}
 
 
+def test_no_plan_names_a_real_account_or_resource() -> None:
+    for path in PLANS.glob("*.json.gz"):
+        text = gzip.decompress(path.read_bytes()).decode()
+        assert build.clean(text) == text, path.name
+
+
 def test_the_plans_are_the_ones_sources_json_names() -> None:
     sources = json.loads((PLANS.parent / "sources.json").read_text(encoding="utf-8"))
     commits = {r["name"]: r["commit"] for r in sources["repositories"]}

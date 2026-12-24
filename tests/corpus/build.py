@@ -196,10 +196,16 @@ def keep(doc: dict) -> dict:
     return {k: doc[k] for k in parts if k in doc} | {"resource_changes": changes}
 
 
+def clean(text: str) -> str:
+    """Without the account numbers and resource ids that some examples are written with."""
+    text = re.sub(r"(?<![0-9])[0-9]{12}(?![0-9])", ACCOUNT, text)
+    ids = r"\b(ami|eni|i|igw|lt|sg|subnet|vol|vpc)-([0-9a-f]{17}|[0-9a-f]{8})\b"
+    return re.sub(ids, lambda m: f"{m[1]}-{'0' * len(m[2])}", text)
+
+
 def write(path: Path, doc: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    raw = json.dumps(doc, separators=(",", ":"), sort_keys=True)
-    raw = re.sub(r"(?<![0-9])[0-9]{12}(?![0-9])", ACCOUNT, raw)  # no real account, not a public one
+    raw = clean(json.dumps(doc, separators=(",", ":"), sort_keys=True))
     path.write_bytes(gzip.compress(raw.encode(), 9, mtime=0))
 
 

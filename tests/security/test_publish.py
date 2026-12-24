@@ -409,8 +409,9 @@ def test_a_change_that_may_save_is_published(tmp_path: Path) -> None:
     run = _publish(tmp_path, _artefact(tmp_path, doc))
     assert run.status == "ack_required"
     assert f"(range {MINUS}40.0 – 155.0, assumed load)" in api.comments[0]
-    p["kg_co2e_yr_delta_low"] = -1e16
-    assert _publish(tmp_path, _artefact(tmp_path, doc, "run2")).status is None
+    for n, wrong in enumerate(((-1e16, 155.0), (900.0, 800.0), (900.0, 1000.0), (None, 155.0))):
+        p["kg_co2e_yr_delta_low"], p["kg_co2e_yr_delta_high"] = wrong
+        assert _publish(tmp_path, _artefact(tmp_path, doc, f"wrong{n}")).status is None, wrong
 
 
 @respx.mock

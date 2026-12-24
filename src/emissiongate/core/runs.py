@@ -67,10 +67,18 @@ def _server(i: Instance, side: Side) -> Runs:
     itype = text(i.values.get("instance_type"))
     if itype:
         return _one(itype, 1, "instance_type", "")
-    template, _ = planjson.launch_template(i, side)
-    found = _one(template.values.get("instance_type") if template else None, 1, "instance_type", "")
-    found.read = (template,) if template and found.nodes else ()
-    return found
+    return _from_template(i, side, "instance_type", 1, "")
+
+
+def _from_template(i: Instance, side: Side, own: str, count: Any, of: str) -> Runs:
+    """The type of its launch template, for one whose `own` type is not set."""
+    if own not in i.values and not planjson.is_null(i, own, side):
+        return _one(None, count, own, of)
+    template, note = planjson.launch_template(i, side)
+    out = _one(template.values.get("instance_type") if template else None, count, own, of)
+    out.read = (template,) if template and out.nodes else ()
+    out.first_version = note == planjson.FIRST
+    return out
 
 
 def _within_bounds(values: dict, gaps: list[str]) -> int | None:
@@ -135,14 +143,19 @@ class Requirements(ValueError):
 def _listed(policy: dict) -> list[tuple[str, int]]:
     """(type, weight) of the overrides of a mixed instances policy; empty when there are none, and
     then the group runs its template's type. ValueError when one is not known."""
-    overrides = _block(policy, "launch_template").get("override") or []
+    template = _block(policy, "launch_template")
+    if "override" not in template:
+        raise ValueError
+    overrides = template["override"] or []
     if not isinstance(overrides, list) or not all(isinstance(o, dict) for o in overrides):
         raise ValueError
     out = []
     for o in overrides[:MAX_OPTIONS]:
         if o.get("instance_requirements"):
             raise Requirements
-        itype, weight = text(o.get("instance_type")), o.get("weighted_capacity") or 1
+        if "weighted_capacity" not in o:
+            raise ValueError
+        itype, weight = text(o.get("instance_type")), o["weighted_capacity"] or 1
         weight = int(weight) if isinstance(weight, str) and weight.isdigit() else weight
         if itype is None or not number(weight):
             raise ValueError
@@ -219,11 +232,7 @@ def _node_group(i: Instance, side: Side) -> Runs:
         if gaps or n is None:
             return Runs((), gaps)
         return Runs((Nodes(tuple((t, int(n)) for t in dict.fromkeys(types) if t)),))
-    template, _ = planjson.launch_template(i, side)
-    found = template.values.get("instance_type") if template else None
-    out = _one(found, count, "instance_types", "desired_size")
-    out.read = (template,) if template and out.nodes else ()
-    return out
+    return _from_template(i, side, "instance_types", count, "desired_size")
 
 
 # ---- containers ----
@@ -237,12 +246,12 @@ def _texts(value: Any) -> bool:
 
 def _units(value: Any) -> int | None:
     """A task's CPU units or MiB: `1024`, `1 vCPU` and `1 GB` are the same number."""
-    m = _SIZE.fullmatch(value) if isinstance(value, str) else None
+    m = _SIZE.fullmatch(value) if isinstance(value, str) and len(value) < 20 else None
     n = float(m[1]) * (1024 if m[2] else 1) if m else 0
     return int(n) if 0 < n < 10_000_000 and n == int(n) else None
 
 
-ELSEWHERE = "elsewhere"  # it runs on instances that have a figure of their own
+ELSEWHERE = "it runs on instances that are counted themselves"  # so it has no figure of its own
 
 
 def _service(i: Instance, side: Side) -> Runs:
@@ -315,19 +324,31 @@ def _database_cluster(i: Instance, side: Side) -> Runs | None:
 
 
 def _cache(i: Instance, side: Side) -> Runs:
+    group = "replication_group_id"
+    unknown = group not in i.values and not planjson.is_null(i, group, side)
+    if i.values.get(group) or (unknown and side.of("aws_elasticache_replication_group")):
+        return Runs((), ["whether its replication group counts it"])
     return _one(i.values.get("node_type"), i.values.get("num_cache_nodes"), "node_type", "nodes")
 
 
 def _cache_group(i: Instance, side: Side) -> Runs:
-    """A replication group: so many clusters, or shards with replicas."""
+    """A replication group: so many clusters, or shards with replicas. A plan has both, and the one
+    the code does not set is still the old number. So the one that is set counts, and if that is
+    not clear, they must agree."""
     v = i.values
-    count = number(v.get("num_cache_clusters"))
-    if count is None:
-        shards, replicas = (
-            number(v.get("num_node_groups")),
-            number(v.get("replicas_per_node_group")),
-        )
-        count = shards * (1 + replicas) if shards is not None and replicas is not None else None
+    clusters, shards, replicas = (
+        number(v.get(k))
+        for k in ("num_cache_clusters", "num_node_groups", "replicas_per_node_group")
+    )
+    product = shards * (1 + replicas) if shards is not None and replicas is not None else None
+    flat = _written(i, "num_cache_clusters", side)
+    sharded = _written(i, "num_node_groups", side) or _written(i, "replicas_per_node_group", side)
+    if flat != sharded:
+        count = clusters if flat else product
+    elif None in (clusters, product) or clusters == product:
+        count = product if clusters is None else clusters
+    else:
+        count = None
     return _one(v.get("node_type"), count, "node_type", "number of nodes")
 
 
@@ -347,6 +368,21 @@ def _search(i: Instance, side: Side) -> Runs:
         found = _one(c.get(f"{name}_type"), c.get(f"{name}_count"), f"{name}_type", f"{name}_count")
         gaps += found.gaps
         nodes += [Nodes(g.options, role) for g in found.nodes]
+    written = side.config.expression(i, "cluster_config") if side.config else None
+    if "node_options" not in c and "node_options" in planjson.nested(written):
+        gaps.append("node_options")
+    others = [
+        (o.get("node_type"), _block(o, "node_config")) if isinstance(o, dict) else (None, {})
+        for o in (c.get("node_options") or [])
+    ]
+    for role, node in others:
+        if role == "coordinator" and node.get("enabled") is False:
+            continue
+        found = _one(node.get("type"), node.get("count"), "coordinator type", "coordinator count")
+        gaps += found.gaps if role == "coordinator" else ["node_options"]
+        nodes += [Nodes(g.options, "coordinators") for g in found.nodes]
+    if len(others) > 1:
+        gaps.append("node_options")
     return Runs(() if gaps else tuple(nodes), gaps)
 
 
@@ -369,12 +405,9 @@ def _endpoint(i: Instance, side: Side) -> Runs:
     found = planjson.endpoint_configuration(i, side)
     if found is None:
         return Runs((), ["endpoint configuration"])
-    nodes, gaps = [], []
-    for n, v in enumerate(
-        x
-        for name in ("production_variants", "shadow_production_variants")
-        for x in (found.values.get(name) or [])
-    ):
+    names = ("production_variants", "shadow_production_variants")
+    nodes, gaps = [], [k.replace("_", " ") for k in names if k not in found.values]
+    for n, v in enumerate(x for k in names for x in (found.values.get(k) or [])):
         if v.get("serverless_config"):
             gaps.append("serverless: it depends on use")
             continue
@@ -420,7 +453,6 @@ USAGE_BASED = frozenset(
 
 
 def read(i: Instance, side: Side) -> Runs | None:
-    """What `i` runs, or None when it runs nothing of its own."""
+    """What `i` runs, or None when it runs nothing."""
     reader = READERS.get(i.type)
-    found = reader(i, side) if reader else None
-    return None if found is None or found.gaps == [ELSEWHERE] else found
+    return reader(i, side) if reader else None

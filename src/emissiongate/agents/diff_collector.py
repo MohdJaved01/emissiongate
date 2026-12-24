@@ -83,6 +83,7 @@ class PlanView:
     other: dict[str, dict[str, dict]] = field(repr=False)  # group -> address -> values
     config: planjson.Config | None = field(default=None, repr=False)
     used: set[str] = field(default_factory=set)  # addresses of templates and schedules in a unit
+    elsewhere: set[str] = field(default_factory=set)  # addresses that run on instances of others
 
 
 @dataclass
@@ -123,6 +124,7 @@ def view(side: planjson.Side) -> PlanView:
     units: dict[str, Unit] = {}
     other: dict[str, dict[str, dict]] = {}
     used: set[str] = set()
+    elsewhere: set[str] = set()
     for i in side.instances:
         v = i.values
         gaps: list[str] = [i.problem] if i.problem else []
@@ -139,6 +141,9 @@ def view(side: planjson.Side) -> PlanView:
             parts=((i.module, i.short),),
         )
         found = runs.read(i, side)
+        if found and found.gaps == [runs.ELSEWHERE]:
+            elsewhere |= {i.address, i.group}
+            found = None
         if found:
             gaps += found.gaps
             used |= {r.address for r in found.read}
@@ -172,7 +177,7 @@ def view(side: planjson.Side) -> PlanView:
             other.setdefault(i.group, {})[i.address] = i.raw
             continue
         units[i.address] = replace(unit, missing=tuple(gaps))
-    return PlanView(units, other, side.config, used)
+    return PlanView(units, other, side.config, used, elsewhere)
 
 
 def _alike(units: list[Unit]) -> bool:
@@ -222,6 +227,12 @@ def compare(base: PlanView, head: PlanView) -> Comparison:
     changes: list[ResourceChange] = []
     for addr in sorted(set(before) | set(after)):
         b, h = before.get(addr), after.get(addr)
+        # An ECS service that moves between Fargate and EC2 still runs. On EC2 it adds to the load
+        # of instances that are counted themselves, by nobody knows how much.
+        if b and h is None and addr in head.elsewhere:
+            h = after[addr] = replace(b, missing=(runs.ELSEWHERE,))
+        elif h and b is None and addr in base.elsewhere:
+            b = before[addr] = replace(h, missing=(runs.ELSEWHERE,))
         if b and h and b.instance_type != h.instance_type and (b.first_version or h.first_version):
             h = after[addr] = replace(h, missing=(*h.missing, "launch template version"))
         if b is None:
@@ -249,7 +260,8 @@ def compare(base: PlanView, head: PlanView) -> Comparison:
             )
     # A launch template or schedule that a unit above accounts for is not listed again.
     used = base.used | head.used
-    for group in sorted(set(base.other) | set(head.other)):
+    listed = {u.group for u in (*before.values(), *after.values())}
+    for group in sorted((set(base.other) | set(head.other)) - listed):
         old, new = (
             {a: v for a, v in side.other.get(group, {}).items() if a not in used}
             for side in (base, head)

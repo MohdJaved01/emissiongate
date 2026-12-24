@@ -82,11 +82,11 @@ number when they are alike, and separate rows when they are not.
 | `aws_autoscaling_schedule` | `recurrence`, `time_zone`, `desired_capacity` within its `min_size` and `max_size`, `end_time` | the size at each time of the week |
 | `aws_instance`, `aws_spot_instance_request` | `instance_type`, or its launch template's; `region` | type, region |
 | `aws_eks_node_group` | `instance_types`, or its launch template's; `desired_size` | types, count |
-| `aws_ecs_service` + `aws_ecs_task_definition` | on Fargate: `cpu`, `memory`, architecture, `desired_count`. On EC2 its instances are counted, so it is "not assessed" | task size, count |
+| `aws_ecs_service` + `aws_ecs_task_definition` | on Fargate: `cpu`, `memory`, architecture, `desired_count`. On EC2 its instances are counted, so it is "not assessed", and a move between the two is "not quantified" | task size, count |
 | `aws_db_instance` | `instance_class`, `multi_az` (a second instance) | class, count |
 | `aws_rds_cluster`, and cluster instances of Aurora, DocumentDB and Neptune | `db_cluster_instance_class` (three instances); `instance_class`. Serverless capacity is "not quantified" | class, count |
 | `aws_elasticache_cluster`, `aws_elasticache_replication_group` | `node_type`, number of nodes, or shards and replicas | type, count |
-| `aws_opensearch_domain`, `aws_elasticsearch_domain` | data, master and warm nodes (warm types have no figure in CCF) | types, counts |
+| `aws_opensearch_domain`, `aws_elasticsearch_domain` | data, master, coordinator and warm nodes (warm types have no figure in CCF) | types, counts |
 | `aws_redshift_cluster`, `aws_msk_cluster` | node type and number | type, count |
 | `aws_sagemaker_endpoint` + its configuration | each variant's instance type and count | types, counts |
 | `aws_ebs_volume` | `size`, `type` | storage |
@@ -99,7 +99,8 @@ figure (`tests/corpus`, ADR-0037).
 
 A group often names its launch template through a local, an output or a `dynamic` block, which a plan does not show.
 For a template made in the same plan, the gate then takes the one the module makes or is given, and only when all it could
-be have the same type (ADR-0037).
+be have the same type (ADR-0037). This is an inference. It can be wrong for a module that makes a template for something
+else and is given the group's own in an argument whose name does not mention a template.
 
 Region comes from the resource itself when the plan has it (its `region` attribute or ARN), then from its
 provider: a constant region, or the one region the provider's other resources are in. The availability zone

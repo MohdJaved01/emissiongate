@@ -151,6 +151,12 @@ def load_evaluation(path: Path) -> tuple[GateEvaluation, str, int]:
         # Finite numbers can still add up to infinity, and no real figure is near this.
         if any(abs(getattr(p, f) or 0.0) > MAX_FIGURE for f in CHANGES):
             raise InvalidEvaluation("evaluation has an out-of-range figure")
+        low, high = p.kg_co2e_yr_delta_low, p.kg_co2e_yr_delta_high
+        net = p.kg_co2e_yr_after - p.kg_co2e_yr_before
+        if (low is None) != (high is None):
+            raise InvalidEvaluation("evaluation has half a range")
+        if low is not None and high is not None and not low - 0.01 <= net <= high + 0.01:
+            raise InvalidEvaluation("evaluation has a change outside its range")
     return ev, hashlib.sha256(data).hexdigest(), size
 
 

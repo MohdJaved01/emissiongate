@@ -27,7 +27,8 @@ NODE_TYPE = (
     rf"(?:(?:db|cache|ml|kafka|express)\.)?{_LABEL}\.{_LABEL}(?:\.(?:search|elasticsearch))?"
 )
 _OPTION = rf"(?:[0-9]{{1,12}}\*{NODE_TYPE})"
-_GROUP = re.compile(rf"(?:(?P<role>[a-z]{{1,12}}):)?(?P<options>{_OPTION}(?:\|{_OPTION})*)")
+ROLE = "data|masters|warm|coordinators|v[a-z]"  # the last is a variant of a SageMaker endpoint
+_GROUP = re.compile(rf"(?:(?P<role>{ROLE}):)?(?P<options>{_OPTION}(?:\|{_OPTION})*)")
 
 
 @dataclass(frozen=True)

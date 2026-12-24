@@ -9,7 +9,7 @@ can put a figure on (ADR-0021's target, ADR-0037).
 | `build.py` | plans every example of every repository, without an AWS account |
 | `plans/*.json.gz` | the plans, shortened by `build.keep` |
 | `plans/manifest-*.json` | for each example: its commit, the module versions, and the file or the error |
-| `plans/gaps.json` | every resource that has no figure, with the reason |
+| `plans/gaps.json` | every resource that has no figure but should have one, with the reason |
 | `test_corpus.py` | the coverage, the known gaps, and that three OpenTofu versions read the same |
 
 **The rules.** Every example of a chosen repository is in, whether or not the gate can read it. An example that does
@@ -17,7 +17,11 @@ not plan offline stays in the manifest with its error, and is not in the share. 
 examples.
 
 **What the plans are not.** They are examples, not a customer's infrastructure. Every resource in them is new.
-Data sources return made-up values, and the account number is `123456789012`, the placeholder in AWS's documentation.
+Data sources return made-up values, the account number is `123456789012`, the placeholder in AWS's documentation, and
+the ids of resources that some examples name are zeros.
+
+What a resource cannot have a figure for is not in `gaps.json`: Lambda and S3, whose energy follows their use, ECS tasks
+on instances that are counted themselves, and an Aurora cluster, whose members are resources of their own.
 
 ## Make them again
 

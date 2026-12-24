@@ -27,14 +27,14 @@ a machine.
   counts Fargate's memory as SSD storage, which gives it almost no energy. Here memory is memory.
 - **Redshift nodes** have the vCPU and memory of CCF's table, also at the average processor, since CCF names none.
 - **ECS tasks on EC2 have no figure of their own.** Their instances are in the plan as a group, and would be
-  counted twice.
+  counted twice. A service that moves between Fargate and EC2 is "not quantified": it still runs, so it is no saving.
 - **Schedules may have any number of weekly times and sizes.** The figure counts instance hours. An action
   without a recurrence happens once and is left out, if there are weekly ones. With several sizes a measured load
   is not used, because it does not say at which size it was measured.
 - **What follows use has no figure**: Lambda, S3, the serverless kinds. A plan does not say how much they are
   used, and any number would be ours. They are listed as "not assessed" with that reason, and never make a check
   fail by themselves.
-- **Nothing is taken from AWS's defaults.** A node group without `instance_types` runs `t3.medium` today, but the
+- **No figure is taken from AWS's defaults.** A node group without `instance_types` runs `t3.medium` today, but the
   plan does not say so, and it is "not quantified".
 
 ## Consequences
