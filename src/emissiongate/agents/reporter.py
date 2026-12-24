@@ -113,6 +113,8 @@ def describe(c: ResourceChange) -> str:
             parts.append(f"{label} {b.get(key)} → {a.get(key)}")
     if b.get("hours_per_year") != a.get("hours_per_year"):
         parts.append(f"hours {_hours(b.get('hours_per_year'))} → {_hours(a.get('hours_per_year'))}")
+    if b.get("sizes") != a.get("sizes"):
+        parts.append("the sizes its schedules set")
     return "changed: " + ", ".join(parts)
 
 

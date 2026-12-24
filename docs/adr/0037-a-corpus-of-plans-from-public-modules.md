@@ -40,6 +40,7 @@ variable, an output or a `dynamic` block, and a plan shows none of these. For a 
   left cannot be read from the plan: types chosen by requirements, serverless capacity, a size that AWS sets.
 - Hidden references are an inference, not a reading. It is wrong only where a module makes a template of one type
   for something else, is given another one in an argument whose name does not mention a template (`lt_id`), and hides
-  which of them the group uses.
+  which of them the group uses; or where a module goes over an object in which only some groups take their template from
+  the plan. With such an object, a reference to anything but a template is taken to belong to another part of it.
 - The examples are all new resources of a few module authors. They say little about changes to existing
   infrastructure, and nothing about how often a type is used. Pilots (E10) will.

@@ -511,6 +511,20 @@ def test_a_template_from_another_modules_output() -> None:
     assert _through(made, [d.config(T)], calls).instance_type == "m5.large"
 
 
+def test_a_module_inside_the_one_that_has_the_output() -> None:
+    made = {
+        f"module.g.{G}": None,
+        f'module.a["x"].{T}': "m5.large",
+        'module.a["x"].module.b["y"].aws_iam_role.r': "",
+    }
+    out = {"id": {"expression": d.refs(f"{T}.id", T)}}
+    inner = _called("b", [d.config("aws_iam_role.r")])
+    calls = _called("a", [d.config(T)], outputs=out, module_calls=inner) | _called(
+        "g", [HIDDEN], launch_template_id=d.refs('module.a["x"].id', 'module.a["x"]', "module.a")
+    )
+    assert _through(made, [], calls).instance_type == "m5.large"
+
+
 def test_a_template_that_may_already_exist_is_missing() -> None:
     """The module looks one up. Which of the two it uses is not in the plan."""
     data = d.config(T) | {"mode": "data"}

@@ -513,7 +513,7 @@ def _children(module: str, name: str, side: Side) -> set[str]:
     """The addresses of a module called in `module`: one for each of its keys, or the one without a
     key for a module that makes nothing."""
     here = f"{module}." if module else ""
-    child = re.compile(re.escape(here) + rf"module\.{re.escape(name)}(?:\[.*\])?")
+    child = re.compile(re.escape(here) + rf"module\.{re.escape(name)}(?:\[[^\]]*\])?")
     found = {t.module for t in side.instances if child.fullmatch(t.module)}
     return found or {f"{here}module.{name}"}
 

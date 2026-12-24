@@ -100,7 +100,9 @@ figure (`tests/corpus`, ADR-0037).
 A group often names its launch template through a local, an output or a `dynamic` block, which a plan does not show.
 For a template made in the same plan, the gate then takes the one the module makes or is given, and only when all it could
 be have the same type (ADR-0037). This is an inference. It can be wrong for a module that makes a template for something
-else and is given the group's own in an argument whose name does not mention a template.
+else and is given the group's own in an argument whose name does not mention a template. It can also be wrong for a module called
+with `for_each` over an object in which some groups take a template from the plan and others from somewhere else: a plan
+lists the references of all of them together.
 
 Region comes from the resource itself when the plan has it (its `region` attribute or ARN), then from its
 provider: a constant region, or the one region the provider's other resources are in. The availability zone

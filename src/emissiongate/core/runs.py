@@ -345,10 +345,10 @@ def _cache_group(i: Instance, side: Side) -> Runs:
     sharded = _written(i, "num_node_groups", side) or _written(i, "replicas_per_node_group", side)
     if flat != sharded:
         count = clusters if flat else product
-    elif None in (clusters, product) or clusters == product:
-        count = product if clusters is None else clusters
-    else:
-        count = None
+    elif clusters is None or clusters == product:
+        count = product
+    else:  # half of the other two may be a new number that is not known yet
+        count = clusters if shards is None and replicas is None else None
     return _one(v.get("node_type"), count, "node_type", "number of nodes")
 
 
@@ -378,6 +378,8 @@ def _search(i: Instance, side: Side) -> Runs:
     for role, node in others:
         if role == "coordinator" and node.get("enabled") is False:
             continue
+        if role == "coordinator" and node.get("enabled") is not True:
+            gaps.append("coordinator enabled")
         found = _one(node.get("type"), node.get("count"), "coordinator type", "coordinator count")
         gaps += found.gaps if role == "coordinator" else ["node_options"]
         nodes += [Nodes(g.options, "coordinators") for g in found.nodes]
