@@ -7,10 +7,11 @@ from __future__ import annotations
 import posixpath
 import re
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 
 from emissiongate.contracts import SourceBlock
 from emissiongate.core import hclparse
-from emissiongate.core.planjson import Config
+from emissiongate.core.planjson import Config, Side, is_region
 
 NATIVE = (".tf", ".tofu")
 JSON = (".tf.json", ".tofu.json")
@@ -59,6 +60,10 @@ class Sources:
         self.config = config
         self.declared = _declared(files)
         self.root = root
+        # Every directory with configuration could be read, so none fits without being seen.
+        self.whole = all(
+            posixpath.dirname(f) in self.declared for f in files if f.endswith((*NATIVE, *JSON))
+        )
         if root is None and config is not None:
             wanted = config.declares(())
             fits = [d for d, names in self.declared.items() if wanted and wanted <= set(names)]
@@ -72,6 +77,71 @@ class Sources:
         folder = self.config.directory(module, self.root)
         found = self.declared.get(folder, {}).get(name, []) if folder is not None else []
         return found[0] if len(found) == 1 else None
+
+
+def declares(files: Mapping[str, str | None], config: Config | None, root: str) -> bool:
+    """Whether the code in `root` has everything that the plan's root module has."""
+    there = _declared(files).get(root)
+    return config is not None and there is not None and config.declares(()) <= set(there)
+
+
+def _variable(tokens: tuple[hclparse.Token, ...]) -> str | None:
+    """`x` for an expression that is `var.x` or `"${var.x}"` and nothing else."""
+    toks = [t for t in tokens if t.kind != "newline"]
+    if len(toks) == 1 and toks[0].kind == "template" and len(toks[0].parts) == 1:
+        return _variable(toks[0].parts[0].tokens)
+    if [(t.kind, t.value) for t in toks[:2]] != [("ident", "var"), ("op", ".")]:
+        return None
+    return toks[2].value if len(toks) == 3 and toks[2].kind == "ident" else None
+
+
+def regions(files: Mapping[str, str | None], config: Config, root: str) -> dict[str, str]:
+    """Region by provider (`aws`, `aws.us`), for those whose region is a variable of the plan.
+
+    A plan lists the variables a region refers to, not what is done with them, so every provider
+    block in the planned directory is read. If one cannot be, or two differ, nothing is known.
+    """
+    found: dict[str, set[str | None]] = {}
+    for path, text in files.items():
+        if posixpath.dirname(path) != root or not path.endswith((*NATIVE, *JSON)):
+            continue
+        parse = hclparse.parse_json if path.endswith(JSON) else hclparse.parse_native
+        try:
+            items = parse(text) if text is not None else None
+        except hclparse.HCLSyntaxError:
+            items = None
+        if items is None:
+            return {}
+        for item in items:
+            if item.name != "provider" or not item.labels:
+                continue
+            body = {sub.name: sub.expr for sub in item.body or ()}
+            alias = hclparse.literal(body["alias"]) if "alias" in body else ""
+            if alias is None:
+                return {}
+            key = ".".join(filter(None, (item.labels[0], alias)))
+            if "region" in body:
+                found.setdefault(key, set()).add(_variable(body["region"]))
+    out = {}
+    for key, names in found.items():
+        name = next(iter(names)) if len(names) == 1 else None
+        value = config.variables.get(name) if name else None
+        if is_region(value):
+            out[key] = value
+    return out
+
+
+def with_regions(side: Side, files: Mapping[str, str | None], root: str | None) -> Side:
+    """`side` with the provider regions that the code of the same commit confirms. `root` is the
+    planned directory; None finds it, as `Sources` does."""
+    if side.config is None or not files:
+        return side
+    sources = Sources(files, side.config, root)
+    where = sources.root
+    if where is None or (root is None and not sources.whole):  # a figure depends on it
+        return side
+    known = regions(files, side.config, where)
+    return replace(side, config=replace(side.config, regions=known))
 
 
 TEMPLATE = "aws_launch_template"

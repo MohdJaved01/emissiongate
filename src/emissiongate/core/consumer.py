@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import copy
 import json
+import posixpath
 import re
+from dataclasses import replace
 from datetime import date
 from typing import Annotated, Any, Literal
 
@@ -28,6 +30,7 @@ from pydantic import (
 from emissiongate.contracts import Intervention
 from emissiongate.core.policy import Policy, PolicyError
 from emissiongate.core.projection import hours_per_year
+from emissiongate.core.projects import Project, label
 
 NAMES = ("config.yml", "config.yaml")  # only the first is read; the second is refused by name
 MAX_BYTES = 256 * 1024
@@ -101,6 +104,41 @@ class Suppression(_Strict):
     reason: Annotated[str, Field(max_length=500)] | None = None
 
 
+def _inside(path: str) -> str:
+    """A path as git writes it, from the top of the repository; "" is the top."""
+    clean = posixpath.normpath(path)
+    if path.startswith("/") or "\\" in path or ":" in path or clean.split("/")[0] == "..":
+        raise ValueError("it must be a path inside the repository, with `/`")
+    return "" if clean == "." else clean
+
+
+ProjectPath = Annotated[str, Field(min_length=1, max_length=500, pattern=r"^[^\x00-\x1f\x7f]+$")]
+
+
+class ProjectConfig(_Strict):
+    """A directory that is planned on its own."""
+
+    dir: ProjectPath = Field(description="From the top of the repository; `.` is the top.")
+    name: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,99}$")] | None = Field(
+        None, description="What the comment calls it. Without it: the directory and workspace."
+    )
+    workspace: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,89}$")] | None = Field(
+        None, description="The OpenTofu workspace, for code that uses `terraform.workspace`."
+    )
+    var_files: list[ProjectPath] = Field(
+        [], description="Variable files for `-var-file`, in order, as paths from `dir`."
+    )
+
+    def project(self) -> Project:
+        folder = _inside(self.dir)
+        files = tuple(_inside(posixpath.join(folder, f)) for f in self.var_files)
+        for name in files:
+            if not name.endswith((".tfvars", ".tfvars.json")):
+                raise ValueError(f"{name[:100]} is not a .tfvars or .tfvars.json file")
+        found = Project(folder, self.name or "", self.workspace, files)
+        return replace(found, name=found.name or label(found))
+
+
 def _whole_number(value: Any) -> Any:
     if isinstance(value, bool):  # True equals 1 in Python, and `version: yes` is no version
         raise ValueError("it must be the number 1")
@@ -122,6 +160,20 @@ class ConsumerConfig(_Strict):
         [], description="Resources never, or only partly, touched. Added to the defaults."
     )
     suppressions: list[Suppression] = Field([], description="Added to the defaults.")
+    projects: Annotated[list[ProjectConfig], Field(max_length=200)] = Field(
+        [],
+        description="The root modules of this repository. Without it, they are found. Only in a "
+        "repository's own file.",
+    )
+
+    @model_validator(mode="after")
+    def _projects_differ(self) -> ConsumerConfig:
+        found = [p.project() for p in self.projects]
+        names = [p.stem for p in found]  # `a/b` and `a-b` would have the same plan file
+        twice = [p.name for p in found if names.count(p.stem) > 1]
+        if twice:
+            raise ValueError(f"projects: two have the name {twice[-1]!r}; give them a `name`")
+        return self
 
     @model_validator(mode="after")
     def _band_in_order(self) -> ConsumerConfig:

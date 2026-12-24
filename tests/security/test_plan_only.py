@@ -97,23 +97,24 @@ def test_the_gate_plans_in_sandbox_mode(tmp_path: Path, monkeypatch: pytest.Monk
 
     seen: list[tf.TofuConfig] = []
 
-    def workspace(cfg: tf.TofuConfig, _dir: Path) -> None:
+    def workspace(cfg: tf.TofuConfig, *_: object) -> None:
         seen.append(cfg)
         raise Stop
 
     monkeypatch.setattr(tf, "Workspace", workspace)
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / "main.tf").write_text("locals {}\n", encoding="utf-8")
-    for args in (
-        ("init", "-b", "main", "-q"),
-        ("add", "-A"),
-        ("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "c"),
-    ):
-        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+    subprocess.run(["git", "init", "-b", "main", "-q", str(repo)], check=True, capture_output=True)
+    for text in ("locals {}\n", "locals {\n  a = 1\n}\n"):  # only a change is planned
+        (repo / "main.tf").write_text(text, encoding="utf-8")
+        for args in (
+            ("add", "-A"),
+            ("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "c"),
+        ):
+            subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
     settings = dataclasses.replace(load_settings(ROOT, ci=True), runs_dir=tmp_path / "runs")
     with pytest.raises(Stop):
-        Gate(settings, repo, "main", "main").run()
+        Gate(settings, repo, "main~1", "main").run()
     (cfg,) = seen
     assert cfg.sandbox
     assert cfg.data_dir is not None and not cfg.data_dir.is_relative_to(repo)

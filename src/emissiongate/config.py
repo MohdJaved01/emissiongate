@@ -18,6 +18,7 @@ import yaml
 from dotenv import dotenv_values
 
 from emissiongate.contracts import DataOrigin
+from emissiongate.core.projects import Project
 
 # Factors, the default policy, the provider constraint, the grid snapshot and default settings ship
 # inside the package (ADR-0026), so an installed wheel needs no checkout. Read-only: a run never
@@ -83,6 +84,7 @@ class Settings:
     device_lifespan_years: float
     grid_snapshot_dir: Path
     predictions_dir: Path
+    projects: tuple[Project, ...] = ()  # the repository's own list (ADR-0039); () finds them
     org_config: Path | None = None  # a file, or a directory with config.yml (ADR-0033)
     ci: bool = False
     data_origin: DataOrigin | None = None  # None: not declared, and reported as such

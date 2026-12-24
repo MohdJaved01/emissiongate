@@ -192,3 +192,36 @@ def test_every_git_call_is_hardened(repo: Path, monkeypatch: pytest.MonkeyPatch)
     assert settings["protocol.allow"] == "never" and settings["core.fsmonitor"] == "false"
     assert settings["core.hooksPath"] == os.devnull
     assert env["GIT_NO_LAZY_FETCH"] == "1"
+
+
+@pytest.mark.parametrize("kind", ["120000", "160000"], ids=["symlink", "submodule"])
+@pytest.mark.parametrize("folder", ["", "envs/prod", "a: b"])
+def test_a_project_replaced_by_a_link_is_not_a_project_removed(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, folder: str
+) -> None:
+    """It would show as a saving, and hide whatever the link brings."""
+    if ":" in folder and os.name == "nt":
+        pytest.skip("Windows has no such file name")
+    monkeypatch.setattr(tf, "Workspace", lambda *_a, **_k: pytest.fail("it was planned"))
+    path = f"{folder}/main.tf" if folder else "main.tf"
+    (repo / path).parent.mkdir(parents=True, exist_ok=True)
+    text = 'provider "aws" {\n  region = "eu-west-1"\n}\n'
+    (repo / path).write_text(text, encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "base")
+    if kind == "120000":
+        done = subprocess.run(
+            ["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
+            input=b"elsewhere.tf",
+            capture_output=True,
+            check=True,
+        )
+        entry, blob = path, done.stdout.decode().strip()
+    else:
+        entry, blob = folder or "main.tf", "1" * 40
+    _git(repo, "rm", "-q", "--cached", path)
+    _git(repo, "update-index", "--add", "--cacheinfo", f"{kind},{blob},{entry}")
+    _git(repo, "commit", "-q", "-m", "head")
+    settings = dataclasses.replace(load_settings(ROOT), cwd=ROOT, runs_dir=tmp_path / "runs")
+    run = Gate(settings, repo, "HEAD~1", "HEAD").run()
+    assert run.result.status == "not_evaluated" and run.result.projections == []

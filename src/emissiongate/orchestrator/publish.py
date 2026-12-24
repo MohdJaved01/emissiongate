@@ -43,7 +43,7 @@ from emissiongate.core import locate
 from emissiongate.core.consumer import ConfigError
 from emissiongate.core.factors import FACTORS_FILE, Factors
 from emissiongate.core.ledger import Ledger
-from emissiongate.core.verdict import conclusion, verdict
+from emissiongate.core.verdict import accepted_status, conclusion, verdict
 from emissiongate.orchestrator.configuration import trusted_settings
 from emissiongate.orchestrator.gate import accept, upsert
 from emissiongate.tools.scm import MARKER, Annotation, ChangedFile, PullRequest, Scm, ScmError
@@ -145,6 +145,11 @@ def load_evaluation(path: Path) -> tuple[GateEvaluation, str, int]:
     r = ev.result
     if r.status == "accepted" or r.accepted_by is not None or r.accepted_reason is not None:
         raise InvalidEvaluation("an evaluation cannot carry an acceptance")
+    names = {p.name for p in r.projects}
+    if len(names) != len(r.projects) or "" in names:
+        raise InvalidEvaluation("evaluation has projects without a name of their own")
+    if any(x.project not in (names or {""}) for x in [*r.changes, *r.projections, *r.suggestions]):
+        raise InvalidEvaluation("evaluation has a figure for a project it does not list")
     for p in r.projections:
         if any((getattr(p, f) or 0.0) < 0 for f in KG_FIELDS):
             raise InvalidEvaluation("evaluation has a negative emissions figure")
@@ -450,7 +455,9 @@ class Publisher:
             ledger.close()
             return PublishRun(None, "failure", None, run_dir, 1, None, check_url, touched)
         gate_cfg = policy.gate
-        prior = "not_evaluated" if ev.result.status == "not_evaluated" else "pass"
+        whole = ev.result.status != "not_evaluated" and ev.reason is None
+        whole = whole and not any(p.reason for p in ev.result.projects)
+        prior = "pass" if whole else "not_evaluated"
         try:
             status, why, totals = verdict(prior, list(ev.result.projections), gate_cfg)
             conclusion(status, gate_cfg)  # an invalid policy value fails here, not later
@@ -486,7 +493,7 @@ class Publisher:
                 ledger, self.scm, pr, gate_cfg["ack_label"], self.head_sha, totals.net, STATE
             )
             if by:
-                status = "accepted"
+                status = accepted_status(prior)
                 result = result.model_copy(
                     update={"status": status, "accepted_by": by, "accepted_reason": why_accepted}
                 )

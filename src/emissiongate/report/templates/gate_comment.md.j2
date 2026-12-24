@@ -1,3 +1,25 @@
+{% macro table(rows) %}
+| Resource | Change | Utilisation basis | Before | After (kgCO2e/yr) | Delta |
+|---|---|---|---:|---:|---:|
+{% for row in rows %}
+| {{ row.address | code }} | {{ row.what | text }} | {{ row.basis }} | {{ row.p.kg_co2e_yr_before | kg }} | {{ row.p.kg_co2e_yr_after | kg }}{% if row.p.kg_co2e_yr_after_low is not none %} ({{ row.p.kg_co2e_yr_after_low | kg }}–{{ row.p.kg_co2e_yr_after_high | kg }}){% endif %} | **{{ row.delta | signed }}** |
+{% endfor %}
+{% endmacro %}
+{% macro unquantified(items) %}
+
+**Not quantified** (listed, never guessed):
+{% for p in items[:listed] %}
+- {{ p.address | code }}: {{ p.reason | text }}
+{% endfor %}
+{% if items | length > listed %}
+- and {{ items | length - listed }} more, in the run's `gate_result.json`
+{% endif %}
+{% endmacro %}
+{% macro unassessed(items) %}
+
+**Not assessed** (types this check has no figures for, and changes such as tags): {% for c in items[:listed] %}{{ c.address | code }} ({{ c.change }}{% if usage_based(c.address) %}; its energy follows its use, which a plan does not say{% endif %}){% if not loop.last %}, {% endif %}{% endfor %}{% if items | length > listed %}, and {{ items | length - listed }} more in the run's `gate_result.json`{% endif %}
+
+{% endmacro %}
 {{ marker }}
 ## EmissionGate — carbon at merge time: {{ icon }} {{ label }}
 
@@ -8,21 +30,54 @@
 {% endif %}
 
 {% if r.status == "not_evaluated" %}
-This pull request was **not evaluated**: {{ reason | text(400) }}.{% if unevaluated_conclusion == "neutral" %} The check passes as neutral; other CI owns syntax errors.{% else %} The check fails until it can be evaluated (`gate.not_evaluated_conclusion`).{% endif %}
-{% else %}
-**Net change: {{ net | signed }} kgCO2e/yr**{% if assumed %} (range {{ r.net_kg_co2e_yr_low | kg }} – {{ r.net_kg_co2e_yr_high | kg }}, assumed load){% endif %} · {{ kwh | signed }} kWh/yr · {% if usd is none %}cost unknown (no price for these resources){% else %}{{ usd | signed(0) }} USD/yr (synthetic prices{% if cost_unknown %}, unknown for {{ cost_unknown }} of {{ cost_rows }} resources{% endif %}){% endif %}
+This pull request was **not evaluated**: {{ reason | text(400) }}.{% if unevaluated_conclusion == "neutral" %} The check passes as neutral; other CI owns syntax errors.{% else %} The check fails until it can be evaluated (`gate.not_evaluated_conclusion`).{% endif %}{% if r.accepted_by %} The increase of the projects that were evaluated is accepted by @{{ r.accepted_by | checked_login }}: “{{ r.accepted_reason | text(500) }}”.{% endif %}
 
-| Resource | Change | Utilisation basis | Before | After (kgCO2e/yr) | Delta |
-|---|---|---|---:|---:|---:|
-{% for row in rows %}
-| {{ row.address | code }} | {{ row.what | text }} | {{ row.basis }} | {{ row.p.kg_co2e_yr_before | kg }} | {{ row.p.kg_co2e_yr_after | kg }}{% if row.p.kg_co2e_yr_after_low is not none %} ({{ row.p.kg_co2e_yr_after_low | kg }}–{{ row.p.kg_co2e_yr_after_high | kg }}){% endif %} | **{{ row.delta | signed }}** |
-{% endfor %}
+{% endif %}
+{% if r.status != "not_evaluated" or r.projects %}
+{% if r.status != "not_evaluated" or quantified %}
+
+**Net change{% if r.projects %} of {{ evaluated }} of {{ r.projects | length }} changed projects{% endif %}: {{ net | signed }} kgCO2e/yr**{% if assumed %} (range {{ r.net_kg_co2e_yr_low | kg }} – {{ r.net_kg_co2e_yr_high | kg }}, assumed load){% endif %} · {{ kwh | signed }} kWh/yr · {% if usd is none %}cost unknown (no price for these resources){% else %}{{ usd | signed(0) }} USD/yr (synthetic prices{% if cost_unknown %}, unknown for {{ cost_unknown }} of {{ cost_rows }} resources{% endif %}){% endif %}
+{% endif %}
+
+{% if reason and r.status != "not_evaluated" %}
+**Also not evaluated:** {{ reason | text(400) }}.
+
+{% endif %}
+{% if not r.projects %}
+{{ table(rows) }}
+{% endif %}
 {% if quantified > rows | length %}
 
 The {{ rows | length }} largest of {{ quantified }} changes are shown. The net change covers all of them.
 {% endif %}
 
+{% for s in sections %}
+
+### {{ s.p.name | code }}{% if s.p.reason %}: not evaluated{% elif s.quantified %}: {{ s.net | signed }} kgCO2e/yr{% endif %}
+
+
+{% if s.p.reason %}
+{{ s.p.reason | text(400) }}.
+{% elif s.rows %}
+{{ table(s.rows) }}
+{% elif s.quantified %}
+{{ s.quantified }} changes, smaller than those listed in the other projects.
+{% elif not s.not_quantified %}
+No change that this check has a figure for.
+{% endif %}
+{% if s.not_quantified %}
+{{ unquantified(s.not_quantified) }}
+{% endif %}
+{% if s.other %}
+{{ unassessed(s.other) }}
+{% endif %}
+{% endfor %}
+{% if projects_left_out %}
+
+{{ projects_left_out }} more projects changed. They are in the net change, and in the run's `gate_result.json`.
+{% endif %}
 {% if r.status == "ack_required" %}
+
 **What to do.** The net increase is at or above {{ gate.ack_kg_co2e_yr | kg }} kgCO2e/yr, so this check fails until a human {% if suggestions %}either commits one of the suggestions below **or** {% endif %}adds the label `{{ gate.ack_label }}` and, as the same person, submits a pull-request review (Comment or Approve) on the latest commit giving the reason. Only someone with write access can accept, and a new push needs a new review. Merging is still your decision.
 {% elif r.status == "accepted" %}
 **Accepted** by @{{ r.accepted_by | checked_login }} for {{ r.head_sha[:7] | code }}: “{{ r.accepted_reason | text(500) }}” — recorded in the ledger ({{ (publish_run_id or r.ledger_run_id) | code }}).
@@ -33,7 +88,7 @@ The {{ rows | length }} largest of {{ quantified }} changes are shown. The net c
 
 ### Lower-carbon suggestions (each rendered from a fixed template and validated with `tofu plan`)
 {% for s in suggestions %}
-{{ loop.index }}. **{{ s.template }}** on {{ s.address | code }} ({% for k, v in s.params | dictsort %}{{ k | text(40) }}={{ v | code }}{% if not loop.last %}, {% endif %}{% endfor %}): **{{ s.kg_co2e_yr_delta_vs_head | signed }} kgCO2e/yr** vs this PR{% if s.basis == "assumed" %} (range {{ s.kg_co2e_yr_delta_high | signed }} to {{ s.kg_co2e_yr_delta_low | signed }}, assumed load){% endif %} · ledger #{{ s.ledger_event_id }}{% if s.template == "schedule" %} — assumes weekday business hours; confirm the real usage window{% endif %}{% if s.template == "graviton" %} — requires an arm64 build{% endif %}
+{{ loop.index }}. **{{ s.template }}** on {{ s.address | code }}{% if s.project %} in {{ s.project | code }}{% endif %} ({% for k, v in s.params | dictsort %}{{ k | text(40) }}={{ v | code }}{% if not loop.last %}, {% endif %}{% endfor %}): **{{ s.kg_co2e_yr_delta_vs_head | signed }} kgCO2e/yr** vs this PR{% if s.basis == "assumed" %} (range {{ s.kg_co2e_yr_delta_high | signed }} to {{ s.kg_co2e_yr_delta_low | signed }}, assumed load){% endif %} · ledger #{{ s.ledger_event_id }}{% if s.template == "schedule" %} — assumes weekday business hours; confirm the real usage window{% endif %}{% if s.template == "graviton" %} — requires an arm64 build{% endif %}
 
 <details><summary>diff</summary>
 
@@ -43,15 +98,8 @@ The {{ rows | length }} largest of {{ quantified }} changes are shown. The net c
 {% endfor %}
 {% endif %}
 {% endif %}
-{% if not_quantified %}
-
-**Not quantified** (listed, never guessed):
-{% for p in not_quantified[:listed] %}
-- {{ p.address | code }}: {{ p.reason | text }}
-{% endfor %}
-{% if not_quantified | length > listed %}
-- and {{ not_quantified | length - listed }} more, in the run's `gate_result.json`
-{% endif %}
+{% if not_quantified and not r.projects %}
+{{ unquantified(not_quantified) }}
 {% endif %}
 {% if r.plan_source == "plan-json" %}
 
@@ -64,10 +112,8 @@ The {{ rows | length }} largest of {{ quantified }} changes are shown. The net c
 
 **Notes:** {% for n in notes %}{{ n | text }}{% if not loop.last %}; {% endif %}{% endfor %}
 {% endif %}
-{% if other %}
-
-**Not assessed** (types this check has no figures for, and changes such as tags): {% for c, by_use in other[:listed] %}{{ c.address | code }} ({{ c.change }}{% if by_use %}; its energy follows its use, which a plan does not say{% endif %}){% if not loop.last %}, {% endif %}{% endfor %}{% if other | length > listed %}, and {{ other | length - listed }} more in the run's `gate_result.json`{% endif %}
-
+{% if other and not r.projects %}
+{{ unassessed(other) }}
 {% endif %}
 
 <sub>Deterministic check, no LLM in CI. Annual, location-based estimates from Cloud Carbon Footprint coefficients (`{{ factors_source }}`), grid tier `annual`. Assumed figures are always shown with their range. Data origin: {{ r.data_origin or "not declared" }}.{% if usd is not none %} Prices are synthetic.{% endif %} This check ran in {{ "%.1f" | format(runtime_s) }} s{% if energy_wh is not none %}; its own energy ≈ {{ "%.3f" | format(energy_wh) }} Wh ({{ energy_label | text(20) }}, CodeCarbon; hosted runners expose no hardware counters){% endif %}. EmissionGate never pushes, approves or merges. Ledger run {{ r.ledger_run_id | code }}{% if r.projection_event_id %}, projections #{{ r.projection_event_id }}{% endif %}{% if publish_run_id %}; published by run {{ publish_run_id | code }}{% endif %}{% if r.base_sha and r.plan_source != "plan-json" %}; base {{ r.base_sha[:7] | code }}{% endif %}{% if r.head_sha %}; head {{ r.head_sha[:7] | code }}{% endif %}.</sub>

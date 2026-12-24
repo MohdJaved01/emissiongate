@@ -37,6 +37,7 @@ suppressions:
 | `schedule_allowed_environments` | `Environment` tags where a schedule may be suggested; replaces the list | dev, test, staging |
 | `required_tags` | a resource without one is protected; **added** to the defaults | Environment, Owner |
 | `protected_tags` | resources that are never touched (`refuse`) or only partly (`restrict`); **added** | [`policy.yaml`](../src/emissiongate/data/policy.yaml) |
+| `projects` | the directories that are planned on their own, see [below](#several-projects); at most 200. Not in an organisation's file | found by the gate |
 | `suppressions` | suggestions you do not want, until a date or for good. `resource_id` is the address in the code, `intervention` is `*` or one of `rightsize`, `schedule`, `graviton`, `storage_tier`, `time_shift`; **added** | none |
 
 Tags and suppressions limit what the gate **suggests**, never what it measures: a protected resource
@@ -64,6 +65,35 @@ something you wrote.
 
 Outside the Action, `emissiongate gate` reads the file only with `--config-from-base`, and says so when it
 does not.
+
+## Several projects
+
+If a repository has several root modules, the gate finds them: the top directory, and every directory with a
+`provider`, `backend` or `cloud` block that no other directory calls as a module. List them when that is not right, or when
+a project needs a workspace or variable files:
+
+```yaml
+version: 1
+projects:
+  - dir: network
+  - dir: app
+    workspace: prod
+    var_files: [env/prod.tfvars]
+  - dir: app
+    workspace: test
+    var_files: [env/test.tfvars]
+```
+
+| Key | Meaning |
+|---|---|
+| `dir` | the directory, from the top of the repository; `.` is the top |
+| `name` | what the comment calls it. Default: the directory, and the workspace in brackets: `app (prod)` |
+| `workspace` | the workspace to plan with, for code that uses `terraform.workspace` |
+| `var_files` | variable files (`.tfvars`, `.tfvars.json`), in order, as paths from `dir` |
+
+The comment names changed code that is in none of the listed projects. A pull request is checked with the list as it was
+before, plus any new directory it adds that is a project by the rule above.
+The comment has a section per changed project, and the thresholds apply to the total. Details: [GATE.md](GATE.md), section 3c.
 
 ## An organisation's defaults
 

@@ -15,7 +15,8 @@ import json
 import re
 import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,8 +31,11 @@ from emissiongate.contracts import (
     GateSuggestion,
     PlanSource,
     Projection,
+    ProjectResult,
     Resource,
+    ResourceChange,
     SourceBlock,
+    in_project,
 )
 from emissiongate.core import (
     energy,
@@ -41,6 +45,7 @@ from emissiongate.core import (
     locate,
     patches,
     planjson,
+    projects,
     safety,
     targets,
 )
@@ -49,9 +54,10 @@ from emissiongate.core.consumer import ConfigError
 from emissiongate.core.factors import FACTORS_FILE, FactorNotFound, Factors
 from emissiongate.core.ledger import Ledger
 from emissiongate.core.policy import Policy
+from emissiongate.core.projects import Project
 from emissiongate.core.regions import region_time_zone
 from emissiongate.core.utilisation import summarise
-from emissiongate.core.verdict import conclusion, verdict
+from emissiongate.core.verdict import accepted_status, conclusion, verdict
 from emissiongate.orchestrator.budget import Budget, BudgetExceeded
 from emissiongate.orchestrator.configuration import trusted_settings, unread
 from emissiongate.orchestrator.local import Local
@@ -61,6 +67,8 @@ from emissiongate.tools.scm import Scm, ScmError
 
 STATE = "EVALUATING"
 SHA = re.compile(r"[0-9a-f]{40}")
+PLAN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._()-]{0,99}")  # shown in the comment
+MAX_PLANS = 200
 TELEMETRY_ID = re.compile(r"[A-Za-z0-9_-]{1,255}")  # names a file: never a path
 
 
@@ -81,6 +89,38 @@ class PlanFiles:
     def source(self) -> PlanSource:
         return "plan-json" if self.plan else "plan-pair"
 
+    def each(self) -> list[tuple[str, PlanFiles]]:
+        """(project, its plans). A directory has a `.json` file for each project, with its name."""
+        given = self.files()
+        if not any(path.is_dir() for _, path in given):
+            return [("", self)]
+        if not all(path.is_dir() for _, path in given):
+            raise planjson.PlanError("one is a directory and the other is a file")
+        inside = [sorted(path.iterdir()) for _, path in given]
+        for f in (f for files in inside for f in files):
+            if f.suffix != ".json" or not f.is_file():  # it may be a plan, under a wrong name
+                raise planjson.PlanError(f"{f.name[:100]!r} in the directory is not a .json file")
+        named = [{f.stem: f for f in files} for files in inside]
+        names = sorted(named[0])
+        if not names or any(sorted(n) != names for n in named):
+            raise planjson.PlanError(
+                "the directory has no .json file"
+                if not any(named)
+                else "the two directories do not have a plan for the same projects"
+            )
+        wrong = [n for n in names if not PLAN_NAME.fullmatch(n)]
+        if wrong or len(names) > MAX_PLANS:
+            raise planjson.PlanError(
+                f"a file name is not a usable project name: {wrong[0][:100]!r}"
+                if wrong
+                else f"there are more than {MAX_PLANS} plans"
+            )
+        sides = ("plan",) if self.plan else ("base", "head")
+        return [
+            (n, PlanFiles(**{side: found[n] for side, found in zip(sides, named, strict=True)}))
+            for n in names
+        ]
+
     def files(self) -> list[tuple[str, Path]]:
         sides = (("plan", self.plan), ("base", self.base), ("head", self.head))
         return [(side, path) for side, path in sides if path is not None]
@@ -92,7 +132,7 @@ class PlanFiles:
         for side, path in self.files():
             real = path.resolve()
             inside = checkout is not None and real.is_relative_to(checkout.resolve())
-            if inside or any((parent / ".git").exists() for parent in real.parents):
+            if inside or any((place / ".git").exists() for place in (real, *real.parents)):
                 found.append(f"{side} plan ({path}) is inside a checkout; write it outside of one")
         return found
 
@@ -109,6 +149,18 @@ class GateRun:
 
 
 @dataclass
+class Outcome:
+    """What one project of a pull request gives (GATE §3c). `reason`: why it was not evaluated."""
+
+    project: Project = field(default_factory=Project)
+    changes: list[ResourceChange] = field(default_factory=list)
+    projections: list[Projection] = field(default_factory=list)
+    suggestions: list[GateSuggestion] = field(default_factory=list)
+    reason: str | None = None
+    nothing: bool = False  # nothing changed at all, and nothing could have changed unseen
+
+
+@dataclass
 class _Ctx:
     ledger: Ledger
     budget: Budget
@@ -117,7 +169,17 @@ class _Ctx:
     prices: dict
     notes: list[str] = field(default_factory=list)
     head_files: dict[str, str | None] = field(default_factory=dict)  # the code, by path
+    base_files: dict[str, str | None] = field(default_factory=dict)
+    links: dict[str, str | None] = field(default_factory=dict)  # entries that were not exported
+    left_out: bool = False  # whether a note says that something was not evaluated
     sources: dict[str, list[SourceBlock]] = field(default_factory=dict)
+    # Telemetry and suggestions find a resource by its name. In several projects the same name can
+    # be two resources, and one file can be the code of several.
+    alone: bool = True
+    shared: frozenset[str] = frozenset()
+
+    def note(self, project: Project, text: str) -> None:
+        self.notes.append(f"{project.name}: {text}" if project.name else text)
 
 
 def _state(u: Unit | None) -> pj.UnitState | None:
@@ -165,11 +227,40 @@ def _screen_text(path: Path) -> str | None:
         return None
 
 
+def _texts(where: Path, tree: gitrefs.ExportedTree) -> dict[str, str | None]:
+    """The files of a commit. One with configuration that was not exported is there without its
+    text, so that its directory counts as one that cannot be read."""
+    out: dict[str, str | None] = {f: _screen_text(where / f) for f in tree.files}
+    return out | {r.path: None for r in tree.refused if r.path and r.path.endswith(safety.CONFIG)}
+
+
+def _concerns(refused: gitrefs.Refused, dirs: frozenset[str], project: Project) -> bool:
+    """Whether a tree entry that was not exported is in, or in place of, what a project uses."""
+    path = refused.path
+    if path is None:  # its name is not text, so nothing is known of its place
+        return True
+    return any(not d or path == d or f"{path}/".startswith(f"{d}/") for d in dirs) or any(
+        f"{x}/".startswith(f"{path}/") for x in (*dirs, *project.var_files)
+    )
+
+
 def _find_file(head_dir: Path, tf_type: str, name: str) -> str | None:
     for path in sorted(head_dir.glob("*.tf")):
         if (tf_type, name) in hcl.block_names(path.read_text(encoding="utf-8"), "resource"):
             return path.name
     return None
+
+
+def _left_out(selection: projects.Selection) -> list[str]:
+    """What the comment says of changes that belong to no project, and of the list itself."""
+    out = []
+    if n := len(selection.orphans):
+        some = ", ".join(selection.orphans[:3]) + (", ..." if n > 3 else "")
+        out.append(f"no project uses {n} of the changed files ({some})")
+    if n := len(selection.absent):
+        some = ", ".join(selection.absent[:3]) + (", ..." if n > 3 else "")
+        out.append(f"{n} listed project{'s have' if n > 1 else ' has'} no configuration ({some})")
+    return out
 
 
 def _ledger_history(c: _Ctx, ws: tf.Workspace, start: int, agent: str, **detail: object) -> int:
@@ -506,36 +597,103 @@ class Gate:
             )
         finish = self._finisher(c, run_dir, tracker, t0, started, base_sha, head_sha)
 
-        # Refused tree entries (symlinks, submodules) and every file OpenTofu loads, in every
-        # directory, go through the screen (THREAT_MODEL B1). Other files are passed too, as the
-        # templates `templatefile()` may read.
         texts = {
-            side: {f: _screen_text(d / f) for f in tree.files}
+            side: _texts(d, tree)
             for side, d, tree in (("base", base_dir, base_tree), ("head", head_dir, head_tree))
         }
-        unsafe = [
-            f"{side}/{p}"
-            for side, tree in (("base", base_tree), ("head", head_tree))
-            for p in tree.refused
-        ] + [f"{side}/{p}" for side in ("base", "head") for p in safety.problems(texts[side])]
         c.head_files = texts["head"]
+        names = gitrefs.changed(self.estate_dir, base_sha, head_sha)
+        c.links = {r.path: r.target for t in (base_tree, head_tree) for r in t.refused if r.path}
+        selection = projects.select(s.projects, texts["base"], texts["head"], names, c.links)
+        c.alone, c.shared = selection.known == 1, selection.shared
+        c.ledger.append(
+            state=STATE,
+            kind="decision",
+            agent="diff_collector",
+            payload={
+                "projects": [p.name or "." for p in selection.projects],
+                "files_of_none": list(selection.orphans),
+            },
+            detail={
+                "configured": len(s.projects),
+                "known": selection.known,
+                "changed": len(selection.projects),
+                "files_of_none": len(selection.orphans),
+            },
+        )
+        trees = {"base": (base_dir, base_tree), "head": (head_dir, head_tree)}
+        if len(selection.projects) > MAX_PLANS:
+            return finish([], reason=f"it changes more than {MAX_PLANS} projects")
+        outcomes = [self._planned(c, s, cfg, p, texts, trees) for p in selection.projects]
+        what = _left_out(selection)
+        if what and s.projects:  # the repository says what its projects are
+            c.notes += what
+        reason = "; ".join(what) if not s.projects else ""  # changes nobody looked at
+        if reason:
+            reason += "; list the projects in .emissiongate/config.yml"
+        return finish(outcomes, reason=reason or None, told=bool(selection.orphans))
+
+    def _planned(
+        self,
+        c: _Ctx,
+        s: Settings,
+        cfg: tf.TofuConfig,
+        project: Project,
+        texts: dict[str, dict[str, str | None]],
+        trees: dict[str, tuple[Path, gitrefs.ExportedTree]],
+    ) -> Outcome:
+        """One project, planned offline from the base's code and from the pull request's."""
+
+        def refuse(reason: str) -> Outcome:
+            return Outcome(project, reason=reason)
+
+        # Refused tree entries (symlinks, submodules) and every file OpenTofu loads, in every
+        # directory the project uses, go through the screen (THREAT_MODEL B1). The other files are
+        # passed too, as the templates `templatefile()` may read.
+        named = {"project": project.name} if project.name else {}
+        sides, unsafe = [], []
+        for side in ("base", "head"):
+            files, (_, tree) = texts[side], trees[side]
+            found = projects.folders(files)
+            dirs = projects.used(project.dir, found)
+            # First: a project that became a symlink or a submodule is not a project removed.
+            refused = [f"{side}/{p}" for p in tree.refused if _concerns(p, dirs, project)]
+            unsafe += refused
+            if project.dir not in found:  # the pull request adds or removes the whole project
+                continue
+            sides.append(side)
+            wrong = safety.problems(files, project.dir, dirs, project.var_files)
+            unsafe += [f"{side}/{p}" for p in wrong]
+        try:
+            c.budget.check()  # each project copies the code and plans twice
+        except BudgetExceeded as exc:
+            return refuse(f"ceiling {exc.ceiling}")
+        if not sides and not unsafe:
+            return refuse(f"there is no configuration in {project.dir or 'the top directory'}")
         if unsafe:
             c.ledger.append(
                 state=STATE,
                 kind="decision",
                 agent="diff_collector",
                 payload={"problems": unsafe},
-                detail={"not_planned": True, "problems": len(unsafe)},
+                detail={"not_planned": True, "problems": len(unsafe), **named},
             )
-            reason = "configuration not planned for safety: " + "; ".join(unsafe[:3])
-            return finish("not_evaluated", [], [], [], reason=reason)
+            return refuse("configuration not planned for safety: " + "; ".join(unsafe[:3]))
 
-        views: dict[str, diff_collector.PlanView] = {}
-        with tf.Workspace(cfg, base_dir) as ws_base, tf.Workspace(cfg, head_dir) as ws_head:
+        views = {side: diff_collector.view(planjson.Side(())) for side in ("base", "head")}
+        with ExitStack() as stack:
+            spaces = {
+                side: stack.enter_context(
+                    tf.Workspace(
+                        cfg, trees[side][0], project.dir, project.workspace, project.var_files
+                    )
+                )
+                for side in sides
+            }
             # The provider settings are the gate's, not the PR's (sandboxed planning, ADR-0024).
-            for side, ws in (("base", ws_base), ("head", ws_head)):
+            for side, ws in spaces.items():
                 try:
-                    override = safety.offline_override(texts[side])
+                    override = safety.offline_override(texts[side], project.dir)
                     ws.add_file(safety.OVERRIDE_FILE, override)
                 except (ValueError, tf.TofuError) as exc:  # fails closed, recorded (ADR-0022)
                     c.ledger.append(
@@ -543,10 +701,9 @@ class Gate:
                         kind="error",
                         agent="diff_collector",
                         payload={"side": side, "error": str(exc)},
-                        detail={"side": side, "offline_override_failed": True},
+                        detail={"side": side, "offline_override_failed": True, **named},
                     )
-                    reason = f"the {side} configuration cannot be planned offline"
-                    return finish("not_evaluated", [], [], [], reason=reason)
+                    return refuse(f"the {side} configuration cannot be planned offline")
                 c.ledger.append(
                     state=STATE,
                     kind="tool_call",
@@ -556,9 +713,10 @@ class Gate:
                         "side": side,
                         "providers": override.count('provider "aws"'),
                         "sha256": hashlib.sha256(override.encode("utf-8")).hexdigest(),
+                        **named,
                     },
                 )
-            for side, ws in (("base", ws_base), ("head", ws_head)):
+            for side, ws in spaces.items():
                 error: str | None = None
                 plan = None
                 try:
@@ -569,31 +727,32 @@ class Gate:
                 except tf.TofuError as exc:
                     error = str(exc)
                 except BudgetExceeded as exc:
-                    return finish("not_evaluated", [], [], [], reason=f"ceiling {exc.ceiling}")
-                _ledger_history(c, ws, 0, "diff_collector", side=side)
+                    return refuse(f"ceiling {exc.ceiling}")
+                _ledger_history(c, ws, 0, "diff_collector", side=side, **named)
                 if plan is None:
                     c.ledger.append(
                         state=STATE,
                         kind="error",
                         agent="diff_collector",
                         payload={"side": side, "stderr_tail": error or ""},
-                        detail={"side": side, "plan_failed": True},
+                        detail={"side": side, "plan_failed": True, **named},
                     )
-                    return finish(
-                        "not_evaluated", [], [], [], reason=_short(side, error or "plan failed")
-                    )
+                    return refuse(_short(side, error or "plan failed"))
                 try:
-                    views[side] = diff_collector.view(planjson.planned(plan))
+                    state = locate.with_regions(planjson.planned(plan), texts[side], project.dir)
+                    views[side] = diff_collector.view(state)
                 except (planjson.PlanError, RecursionError) as exc:
-                    return self._unreadable(c, side, exc, finish)
+                    return self._unreadable(c, project, side, exc)
             found = diff_collector.compare(views["base"], views["head"])
-            return self._quantify(
-                c,
-                s,
-                found,
-                finish,
-                lambda ps, observed: self._suggest(c, ws_head, head_dir, found.after, ps, observed),
-            )
+            suggest = None
+            if "head" in spaces:
+
+                def suggest(ps: list[Projection], observed: dict) -> list[GateSuggestion]:
+                    return self._suggest(
+                        c, project, spaces["head"], trees["head"][0], found.after, ps, observed
+                    )
+
+            return self._quantify(c, s, project, found, suggest, project.dir)
 
     # ---- plans made elsewhere (ADR-0031) -----------------------------------------------------
 
@@ -617,7 +776,7 @@ class Gate:
         )
         return sha
 
-    def _read_plan(self, c: _Ctx, side: str, path: Path) -> tuple[dict, str]:
+    def _read_plan(self, c: _Ctx, project: Project, side: str, path: Path) -> tuple[dict, str]:
         """The plan document and its SHA-256, ledgered. Nothing inside it is: it holds secrets."""
         if not path.is_file():
             raise planjson.PlanError("there is no such file; did the plan job write it?")
@@ -635,77 +794,159 @@ class Gate:
                 "sha256": digest,
                 "format_version": doc["format_version"],
                 "written_by_version": doc["terraform_version"],
+                "project": project.name,
             },
         )
         return doc, digest
 
-    def _unreadable(
-        self, c: _Ctx, side: str, exc: Exception, finish: Callable[..., GateRun]
-    ) -> GateRun:
+    def _unreadable(self, c: _Ctx, project: Project, side: str, exc: Exception) -> Outcome:
         """A plan the reader refuses is not evaluated, and never a carbon verdict (ADR-0022)."""
         why = str(exc) if isinstance(exc, planjson.PlanError) else "it cannot be read"
         c.ledger.append(
             state=STATE,
             kind="error",
             agent="diff_collector",
-            detail={"side": side, "plan_refused": True, "reason": why},
+            detail={"side": side, "plan_refused": True, "reason": why, "project": project.name},
         )
         name = "plan" if side == "plan" else f"{side} plan"
-        return finish("not_evaluated", [], [], [], reason=f"the {name} cannot be used: {why}")
+        return Outcome(project, reason=f"the {name} cannot be used: {why}")
 
     def _from_plans(
         self, c: _Ctx, s: Settings, plans: PlanFiles, finish: Callable[..., GateRun]
     ) -> GateRun:
-        views, digests, drifted = [], set(), frozenset[str]()
+        """The plans of one project, or of several: a file for each in a directory."""
+        try:
+            sets = plans.each()
+        except (planjson.PlanError, OSError) as exc:
+            return finish([self._unreadable(c, Project(), plans.files()[0][0], exc)])
+        several = bool(sets[0][0])  # a directory, also with one plan in it
+        c.alone = not several
+        c.head_files = self._read_code(c, "head", self.head_ref)
+        if plans.base is not None or s.projects:
+            c.base_files = self._read_code(c, "base", self.base_ref)
+        # With a list of the projects it is known which of them need a plan: the job that makes the
+        # plans may have failed for one, and the comment must not look complete then.
+        need = self._need_plans(c, s) if s.projects else ()
+        if not several and len(need) > 1:
+            names = ", ".join(p.name for p in need[:5]) + (", ..." if len(need) > 5 else "")
+            why = f"there is one plan, and {len(need)} projects changed ({names})"
+            return finish([], reason=f"{why}; give a directory with a plan for each")
+        if not several:
+            listed = {"": need[0]} if need else {}
+        else:
+            listed = {p.stem: p for p in (*need, *s.projects)}
+        digests: set[str] = set()
+        # A single file does not say whose plan it is, so then the code has to.
+        others = [p.dir for p in s.projects if p != listed.get("")] if not several else []
+        outcomes = [
+            self._from_plan(c, s, listed.get(n) or Project(name=n), n in listed, x, digests, others)
+            for n, x in sets
+        ]
+        if several:
+            given = {n for n, _ in sets}
+            missing = [p for p in need if p.stem not in given]
+            outcomes += [Outcome(p, reason="there is no plan for it") for p in missing]
+        return finish(outcomes, told=c.left_out)
+
+    def _is_of(self, c: _Ctx, found: diff_collector.Comparison, folder: str) -> bool:
+        return any(locate.declares(f, found.config, folder) for f in (c.head_files, c.base_files))
+
+    def _need_plans(self, c: _Ctx, s: Settings) -> tuple[Project, ...]:
+        """The projects that the pull request changes, in a repository that lists them."""
+        assert self.estate_dir is not None  # the configuration was read from it
+        try:
+            names = gitrefs.changed(self.estate_dir, self.base_ref, self.head_ref)
+        except gitrefs.GitError:
+            names = None
+        if names is None or not c.base_files or not c.head_files:
+            c.notes.append(
+                "the commits are not in the checkout, so it is not known whether every changed "
+                "project has a plan"
+            )
+            c.left_out = True
+            return ()
+        found = projects.select(s.projects, c.base_files, c.head_files, names, c.links)
+        what = _left_out(found)
+        c.notes += what
+        c.left_out = bool(found.orphans)
+        return found.projects
+
+    def _from_plan(
+        self,
+        c: _Ctx,
+        s: Settings,
+        project: Project,
+        listed: bool,
+        plans: PlanFiles,
+        digests: set[str],
+        others: Sequence[str] = (),
+    ) -> Outcome:
+        """`others`: directories of other projects that this could be the plan of instead."""
+        views, drifted = [], frozenset[str]()
+        # A plan does not say which directory it is of; a project of the configuration does.
+        planned = project.dir if listed else None
         for side, path in plans.files():
             try:
                 c.budget.check()
-                doc, digest = self._read_plan(c, side, path)
+                doc, digest = self._read_plan(c, project, side, path)
                 if digest in digests:
-                    raise planjson.PlanError("it is the same file as the base plan")
+                    raise planjson.PlanError(
+                        "it is the same file as "
+                        + ("another project's plan" if side == "plan" else "the base plan")
+                    )
                 digests.add(digest)
                 if side == "plan":
                     sides = planjson.changes(doc)
-                    views = [diff_collector.view(x) for x in (sides.before, sides.after)]
+                    after = locate.with_regions(sides.after, c.head_files, planned)
+                    views = [diff_collector.view(x) for x in (sides.before, after)]
                     drifted = sides.drifted
                 else:
-                    views.append(diff_collector.view(planjson.planned(doc)))
+                    code = c.head_files if side == "head" else c.base_files
+                    state = locate.with_regions(planjson.planned(doc), code, planned)
+                    views.append(diff_collector.view(state))
             except BudgetExceeded as exc:
-                return finish("not_evaluated", [], [], [], reason=f"ceiling {exc.ceiling}")
+                return Outcome(project, reason=f"ceiling {exc.ceiling}")
             except (planjson.PlanError, OSError, RecursionError) as exc:
-                return self._unreadable(c, side, exc, finish)
+                return self._unreadable(c, project, side, exc)
         try:
             found = diff_collector.compare(*views)
         except RecursionError as exc:
-            return self._unreadable(c, plans.files()[-1][0], exc, finish)
+            return self._unreadable(c, project, plans.files()[-1][0], exc)
+        if listed and others:
+            fits = [d for d in (project.dir, *others) if self._is_of(c, found, d)]
+            if fits != [project.dir]:
+                why = "it is not certain that this is its plan"
+                return Outcome(project, reason=f"{why}; give a directory with {project.stem}.json")
         units = found.before | found.after
         moved = {units[ch.address].group for ch in found.changes if ch.carbon_relevant} & drifted
         if moved:
-            c.notes.append(
+            c.note(
+                project,
                 f"{len(moved)} of these resources had also been changed outside the code; the "
-                "figures include undoing that"
+                "figures include undoing that",
             )
-        c.head_files = self._read_head(c)
         # A suggestion needs a plan of the suggested change (invariant 7), which only sandbox mode
         # can make. The comment says so.
-        return self._quantify(c, s, found, finish, None)
+        return self._quantify(c, s, project, found, None, planned)
 
-    def _read_head(self, c: _Ctx) -> dict[str, str | None]:
-        """The pull request's files, only read, to say where a resource is written. Without them,
-        as in a shallow checkout of another commit, the check has no annotations."""
+    def _read_code(self, c: _Ctx, side: str, ref: str) -> dict[str, str | None]:
+        """One side's files, only read: to say where a resource is written, and to confirm a region
+        that is a variable. Without them, as in a shallow checkout of another commit, the check has
+        no annotations and such a region is not known."""
         if self.estate_dir is None:
             return {}
         with tempfile.TemporaryDirectory(prefix="eg-head-") as tmp:
             try:
-                tree = gitrefs.export_tree(self.estate_dir, self.head_ref, Path(tmp))
-                files = {f: _screen_text(Path(tmp) / f) for f in tree.files}
+                tree = gitrefs.export_tree(self.estate_dir, ref, Path(tmp))
+                files = _texts(Path(tmp), tree)
+                c.links |= {r.path: r.target for r in tree.refused if r.path}
             except (gitrefs.GitError, OSError) as exc:
                 c.ledger.append(
                     state=STATE,
                     kind="fallback",
                     agent="diff_collector",
                     tool="git.export_tree",
-                    detail={"side": "head", "reason": str(exc)[:200], "no_annotations": True},
+                    detail={"side": side, "reason": str(exc)[:200], "code_not_read": True},
                 )
                 return {}
         c.ledger.append(
@@ -713,7 +954,7 @@ class Gate:
             kind="tool_call",
             agent="diff_collector",
             tool="git.export_tree",
-            detail={"side": "head", "sha": tree.sha, "files": len(files)},
+            detail={"side": side, "sha": tree.sha, "files": len(files)},
         )
         return files
 
@@ -723,30 +964,32 @@ class Gate:
         self,
         c: _Ctx,
         s: Settings,
+        project: Project,
         found: diff_collector.Comparison,
-        finish: Callable[..., GateRun],
         suggest: Callable[..., list[GateSuggestion]] | None,
-    ) -> GateRun:
+        planned: str | None,
+    ) -> Outcome:
+        """`planned` is the directory of the plan, if it is known."""
         changes = found.changes
         relevant = [ch for ch in changes if ch.carbon_relevant]
         nowhere = sum(not u.region for u in found.after.values())
         if nowhere:
-            c.notes.append(
+            c.note(
+                project,
                 f"the region of {nowhere} resource{'s' if nowhere > 1 else ''} is not known, so a "
-                "move to another region would not show here"
+                "move to another region would not show here",
             )
         if not relevant:
             # Coverage stays visible: no comment only when nothing changed at all (E1), and nothing
             # could have changed unseen.
             seen = nowhere or any(ch.change != "unchanged" for ch in changes)
-            return finish("pass", changes, [], [], no_comment=not seen)
-        # The sandbox plans the checkout's root. A plan made elsewhere does not say what it planned.
-        written = locate.Sources(c.head_files, found.config, None if self.plans else "")
+            return Outcome(project, changes, nothing=not seen)
+        written = locate.Sources(c.head_files, found.config, planned)
         for ch in relevant:
             parts = found.after[ch.address].parts if ch.address in found.after else ()
             blocks = [b for b in map(written.block, dict.fromkeys(parts)) if b is not None]
             if blocks:
-                c.sources[ch.address] = blocks
+                c.sources[in_project(project.name, ch.address)] = blocks
         projections: list[Projection] = []
         observed: dict[str, pj.Observed | None] = {}
         for ch in relevant:
@@ -773,7 +1016,8 @@ class Gate:
                 )
                 continue
             sized = any(u is not None and u.several_sizes for u in (b, h))
-            obs = _observed(c, s.data_dir, unit) if b is not None and not sized else None
+            measured = b is not None and not sized and c.alone
+            obs = _observed(c, s.data_dir, unit) if measured else None
             observed[ch.address] = obs
             projections.append(
                 pj.project(
@@ -786,33 +1030,20 @@ class Gate:
                     hourly,
                 )
             )
-        event = c.ledger.append(
-            state=STATE,
-            kind="decision",
-            agent="quantifier",
-            payload=[p.model_dump(mode="json") for p in projections],
-            detail={
-                "projections": len(projections),
-                "tier": "annual",
-                "cost_unknown": sum(
-                    p.quantified and p.usd_synthetic_yr_delta is None for p in projections
-                ),
-            },
-        )
-        self._projection_event = event.seq
         suggestions: list[GateSuggestion] = []
         if suggest is not None:
             try:
                 suggestions = suggest(projections, observed)
             except BudgetExceeded as exc:
-                c.notes.append(f"suggestions stopped at ceiling {exc.ceiling}")
-        return finish("pass", changes, projections, suggestions)
+                c.note(project, f"suggestions stopped at ceiling {exc.ceiling}")
+        return Outcome(project, changes, projections, suggestions)
 
     # ---- suggestions -----------------------------------------------------------------------
 
     def _suggest(
         self,
         c: _Ctx,
+        project: Project,
         ws: tf.Workspace,
         head_dir: Path,
         head: dict[str, Unit],
@@ -824,6 +1055,13 @@ class Gate:
         on_cron, off_cron = gate_cfg["assumed_schedule"]
         out: list[GateSuggestion] = []
         limited: list[tuple[str, list[str]]] = []
+        if project.dir in c.shared:  # the edit would change another project too
+            return []
+        head_dir = head_dir / project.dir
+        inside = f"{project.dir}/" if project.dir else ""
+        files_here = {
+            f.removeprefix(inside): t for f, t in c.head_files.items() if f.startswith(inside)
+        }
         for p in sorted(projections, key=lambda x: x.kg_co2e_yr_before - x.kg_co2e_yr_after):
             if not p.quantified or p.kg_co2e_yr_after <= p.kg_co2e_yr_before:
                 continue
@@ -873,7 +1111,7 @@ class Gate:
                 limited.append((p.address, blocked))
             if not allowed:
                 continue
-            own_template = _own_template(unit, head, c.head_files)
+            own_template = _own_template(unit, head, files_here)
             spec = factors.instance(unit.instance_type).value
             options: list[tuple[str, dict[str, str], pj.UnitState, float]] = []
             if arm := targets.graviton_equivalent(factors, spec):
@@ -956,6 +1194,7 @@ class Gate:
                         "address": p.address,
                         "suggestion": template,
                         "kg_co2e_yr_delta_vs_head": delta,
+                        **({"project": project.name} if project.name else {}),
                     },
                 )
                 out.append(
@@ -965,7 +1204,7 @@ class Gate:
                         params=params,
                         kg_co2e_yr_delta_vs_head=delta,
                         plan_ok=True,
-                        diff=_diff(file, text, files[file]),
+                        diff=_diff(inside + file, text, files[file]),
                         basis=basis,
                         kg_co2e_yr_delta_low=low,
                         kg_co2e_yr_delta_high=high,
@@ -973,10 +1212,14 @@ class Gate:
                     )
                 )
         if limited:
-            c.notes.append(_limited_note(limited))
+            c.note(project, _limited_note(limited))
         out.sort(key=lambda g: g.kg_co2e_yr_delta_vs_head)
         keep = int(gate_cfg["max_suggestions"])
-        return [g for g in out if g.kg_co2e_yr_delta_vs_head < 0][:keep]
+        return [
+            g.model_copy(update={"project": project.name})
+            for g in out
+            if g.kg_co2e_yr_delta_vs_head < 0
+        ][:keep]
 
     def _guardrails(
         self, c: _Ctx, resource: Resource, unit: Unit
@@ -997,6 +1240,23 @@ class Gate:
 
     # ---- result ----------------------------------------------------------------------------
 
+    def _record(self, c: _Ctx, projections: list[Projection]) -> int:
+        """One event holds every projection, so a published figure names it (invariant 4)."""
+        event = c.ledger.append(
+            state=STATE,
+            kind="decision",
+            agent="quantifier",
+            payload=[p.model_dump(mode="json") for p in projections],
+            detail={
+                "projections": len(projections),
+                "tier": "annual",
+                "cost_unknown": sum(
+                    p.quantified and p.usd_synthetic_yr_delta is None for p in projections
+                ),
+            },
+        )
+        return event.seq
+
     def _finisher(
         self,
         c: _Ctx,
@@ -1008,27 +1268,11 @@ class Gate:
         head_sha: str,
     ) -> Callable[..., GateRun]:
         def finish(
-            status: str,
-            changes: list,
-            projections: list[Projection],
-            suggestions: list[GateSuggestion],
-            reason: str | None = None,
-            no_comment: bool = False,
+            outcomes: list[Outcome], reason: str | None = None, told: bool = False
         ) -> GateRun:
+            """`reason`: why the whole result is not evaluated. `told`: there is a note to show."""
             return self._finish(
-                c,
-                run_dir,
-                tracker,
-                t0,
-                started,
-                base_sha,
-                head_sha,
-                status,
-                changes,
-                projections,
-                suggestions,
-                reason,
-                no_comment,
+                c, run_dir, tracker, t0, started, base_sha, head_sha, outcomes, reason, told
             )
 
         return finish
@@ -1042,15 +1286,28 @@ class Gate:
         started: datetime,
         base_sha: str,
         head_sha: str,
-        status: str,
-        changes: list,
-        projections: list[Projection],
-        suggestions: list[GateSuggestion],
+        outcomes: list[Outcome],
         reason: str | None,
-        no_comment: bool,
+        told: bool,
     ) -> GateRun:
         gate_cfg = c.policy.gate
-        status, why, totals = verdict(status, projections, gate_cfg)
+        changes, projections, suggestions = [], [], []
+        for o in outcomes:
+            name = {"project": o.project.name}
+            changes += [x.model_copy(update=name) for x in o.changes]
+            projections += [x.model_copy(update=name) for x in o.projections]
+            suggestions += o.suggestions
+        suggestions.sort(key=lambda g: g.kg_co2e_yr_delta_vs_head)
+        suggestions = suggestions[: int(gate_cfg["max_suggestions"])]
+        failed = [o for o in outcomes if o.reason]
+        if failed and not reason:
+            reason = failed[0].reason
+            if failed[0].project.name:
+                reason = f"{len(failed)} of {len(outcomes)} projects could not be evaluated"
+        no_comment = not reason and not told and all(o.nothing for o in outcomes)
+        event_id = self._record(c, projections) if any(o.projections for o in outcomes) else None
+        prior = "not_evaluated" if reason else "pass"
+        status, why, totals = verdict(prior, projections, gate_cfg)
         reason = reason or why
         net, low, high = totals.net, totals.low, totals.high
         evaluated = GateResult(
@@ -1064,8 +1321,18 @@ class Gate:
             changes=changes,
             projections=projections,
             suggestions=suggestions,
+            projects=[
+                ProjectResult(
+                    name=o.project.name,
+                    dir=o.project.dir,
+                    workspace=o.project.workspace,
+                    reason=o.reason,
+                )
+                for o in outcomes
+                if o.project.name
+            ],
             ledger_run_id=c.ledger.run_id,
-            projection_event_id=getattr(self, "_projection_event", None),
+            projection_event_id=event_id,
             data_origin=self.s.data_origin,
             plan_source=self.plans.source if self.plans else "sandbox",
             assumed_band=tuple(float(x) for x in gate_cfg["assumed_utilisation_band"]),
@@ -1096,7 +1363,7 @@ class Gate:
                 c.ledger, self.scm, self.pr, gate_cfg["ack_label"], head_sha, net, STATE
             )
             if by:
-                status = "accepted"
+                status = accepted_status(prior)
                 result = evaluated.model_copy(
                     update={"status": status, "accepted_by": by, "accepted_reason": why_accepted}
                 )

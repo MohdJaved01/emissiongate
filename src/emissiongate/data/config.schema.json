@@ -76,6 +76,49 @@
       "title": "Gate",
       "type": "object"
     },
+    "ProjectConfig": {
+      "additionalProperties": false,
+      "description": "A directory that is planned on its own.",
+      "properties": {
+        "dir": {
+          "description": "From the top of the repository; `.` is the top.",
+          "maxLength": 500,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+          "title": "Dir",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,99}$",
+          "type": "string",
+          "description": "What the comment calls it. Without it: the directory and workspace.",
+          "title": "Name"
+        },
+        "workspace": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,89}$",
+          "type": "string",
+          "description": "The OpenTofu workspace, for code that uses `terraform.workspace`.",
+          "title": "Workspace"
+        },
+        "var_files": {
+          "default": [],
+          "description": "Variable files for `-var-file`, in order, as paths from `dir`.",
+          "items": {
+            "maxLength": 500,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "type": "string"
+          },
+          "title": "Var Files",
+          "type": "array"
+        }
+      },
+      "required": [
+        "dir"
+      ],
+      "title": "ProjectConfig",
+      "type": "object"
+    },
     "ProtectedTag": {
       "additionalProperties": false,
       "properties": {
@@ -250,6 +293,16 @@
         "$ref": "#/$defs/Suppression"
       },
       "title": "Suppressions",
+      "type": "array"
+    },
+    "projects": {
+      "default": [],
+      "description": "The root modules of this repository. Without it, they are found. Only in a repository's own file.",
+      "items": {
+        "$ref": "#/$defs/ProjectConfig"
+      },
+      "maxItems": 200,
+      "title": "Projects",
       "type": "array"
     }
   },

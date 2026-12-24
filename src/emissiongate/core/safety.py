@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import posixpath
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
 from emissiongate.core import hclparse as hp
 
@@ -158,8 +158,9 @@ def _inside(rel: str, pattern: re.Pattern[str] = SAFE_PATH) -> bool:
 
 
 class _Screen:
-    def __init__(self, name: str, files: Mapping[str, str | None]) -> None:
+    def __init__(self, name: str, files: Mapping[str, str | None], root: str = "") -> None:
         self.name = name
+        self.root = root  # the directory that is planned
         self.files = files
         self.found: list[str] = []
         self.default_provider = False
@@ -204,7 +205,7 @@ class _Screen:
                         self.problem(
                             req.line, f"provider source {src!r} is not in the vetted mirror"
                         )
-                    elif posixpath.dirname(self.name) == "" and _mentions(
+                    elif posixpath.dirname(self.name) == self.root and _mentions(
                         req, "configuration_aliases"
                     ):
                         # an alias with no provider block in the root gets no offline override
@@ -222,7 +223,7 @@ class _Screen:
         # (`offline_override`, ADR-0024), so they may be left out. Elsewhere it does not reach,
         # so the block must carry them. Either way a value that undoes them is refused: override
         # files merge in name order, and no file may weaken what another one set.
-        root = posixpath.dirname(self.name) == ""
+        root = posixpath.dirname(self.name) == self.root
         for sub in body:
             if sub.name == "endpoints":
                 self.problem(sub.line, "custom provider endpoints")
@@ -307,7 +308,8 @@ class _Screen:
             if template is not None:
                 self.problem(call.line, "templatefile() inside a template", template)
                 return
-            self.template(call.line, posixpath.dirname(self.name) if base == "module" else "", rel)
+            folder = posixpath.dirname(self.name) if base == "module" else self.root
+            self.template(call.line, folder, rel)
 
     def template(self, line: int, base_dir: str, rel: str) -> None:
         """A template is evaluated with every function available, so its calls are screened."""
@@ -342,31 +344,49 @@ def _var_file(name: str, text: str) -> list[str]:
     return out
 
 
-def problems(files: Mapping[str, str | None]) -> list[str]:
-    """Problems found in a tree ({posix path relative to the root: text, or None if the file is
+def problems(
+    files: Mapping[str, str | None],
+    root: str = "",
+    dirs: Collection[str] | None = None,
+    var_files: Collection[str] = (),
+) -> list[str]:
+    """Problems found in a tree ({posix path relative to the top: text, or None if the file is
     not UTF-8 text}); [] means plannable. Only files OpenTofu loads are screened; the others are
-    there for `templatefile()`."""
+    there for `templatefile()`.
+
+    `root` is the directory to plan, and `dirs` every directory that plan loads
+    (`core/projects.used`); without it, the whole tree is screened. `var_files` are given by name.
+    """
     out: list[str] = []
     default_provider = aws_resources = False
-    names = set(files)
+    if dirs is not None:
+        there = {posixpath.dirname(n) for n in files if n.endswith(CONFIG)}
+        # On Windows and macOS `./Net` finds `net`, whose files would then not have been screened.
+        out += [f"{d or '.'}: there is no such module directory" for d in sorted({*dirs} - there)]
+        extra = set(var_files)
+        out += [f"{n}: there is no such variable file" for n in sorted(extra - set(files))]
+        files_in = {n for n in files if posixpath.dirname(n) in dirs or n in extra}
+    else:
+        extra, files_in = set(var_files), set(files)
+    names = files_in
     for name in sorted(names):
         parts = {part.lower() for part in name.split("/")}
         if any(OVERRIDE_STEM + ext in parts for ext in CONFIG):
             out.append(f"{name}: the file name is reserved for the gate's offline override")
-    for name in sorted(n for n in files if loaded_by_tofu(n)):
+    for name in sorted(n for n in files_in if loaded_by_tofu(n) or n in extra):
         text = files[name]
         if text is None:
             out.append(f"{name}: not UTF-8 text, or too large to screen")
             continue
         try:
-            if is_var_file(name):
+            if is_var_file(name) or name in extra:
                 out.extend(_var_file(name, text))
                 continue
             items = hp.parse_json(text) if name.endswith(".json") else hp.parse_native(text)
         except hp.HCLSyntaxError as exc:
             out.append(f"{name}: cannot be screened ({exc})")
             continue
-        screen = _Screen(name, files)
+        screen = _Screen(name, files, root)
         screen.top(items)
         out.extend(screen.found)
         default_provider |= screen.default_provider and not _ignored_by_tofu(name, names)
@@ -376,7 +396,7 @@ def problems(files: Mapping[str, str | None]) -> list[str]:
     return out
 
 
-def offline_override(files: Mapping[str, str | None]) -> str:
+def offline_override(files: Mapping[str, str | None], root: str = "") -> str:
     """The override file the gate writes into the root before planning (ADR-0024).
 
     It sets dummy keys and the offline `skip_*` flags on the default `provider "aws"` and on each
@@ -389,7 +409,7 @@ def offline_override(files: Mapping[str, str | None]) -> str:
     aliases: set[str | None] = set()
     for name in sorted(names):
         text = files[name]
-        if posixpath.dirname(name) or not name.endswith(CONFIG) or text is None:
+        if posixpath.dirname(name) != root or not name.endswith(CONFIG) or text is None:
             continue
         if _ignored_by_tofu(name, names):
             continue

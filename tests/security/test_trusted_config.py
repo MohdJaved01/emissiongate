@@ -308,6 +308,7 @@ def test_config_yml_comes_from_the_base_commit_after_the_organisations(tmp_path:
         ({"config.yml": "version: 1\n", "policy.yaml": "version: 1\n"}, None, "replaces every"),
         ({"suppressions.yaml": "version: 1\n"}, "version: 1\n", "replaces every default"),
         ({}, "version: 1\nmystery: 1\n", "organisation's configuration: mystery"),
+        ({}, "version: 1\nprojects: [{dir: app}]\n", "belongs in a repository's own"),
     ],
 )
 def test_an_unusable_configuration_stops_the_gate(tmp_path: Path, files, org, why: str) -> None:

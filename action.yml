@@ -33,11 +33,11 @@ inputs:
   plan-json:
     description: >-
       evaluate: a plan your job made against real state (`tofu show -json` or `terraform show -json`), read
-      instead of planning. Outside any checkout. It holds secrets: use it in the job that made it, and never
-      upload it.
+      instead of planning. Or a directory with one such file for each project, named after it. Outside any
+      checkout. It holds secrets: use it in the job that made it, and never upload it.
     default: ""
   base-plan:
-    description: "evaluate: with `head-plan`, two plans to compare instead of one `plan-json`."
+    description: "evaluate: with `head-plan`, two plans (or directories) to compare instead of one `plan-json`."
     default: ""
   head-plan:
     description: "evaluate: see `base-plan`."

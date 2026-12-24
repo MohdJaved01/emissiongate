@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
-from emissiongate.contracts import GateResult, Projection, ResourceChange, SourceBlock
+from emissiongate.contracts import GateResult, Projection, ResourceChange, SourceBlock, in_project
 from emissiongate.core import fleet, locate
 from emissiongate.core.factors import Factors
 from emissiongate.core.runs import USAGE_BASED
@@ -46,6 +46,7 @@ _KINDS = {
 # GitHub refuses a comment over 65,536 characters, and a real plan can change hundreds of resources.
 # Each list shows this many and says how many more there are; every total covers all of them.
 MAX_LISTED = 40
+MAX_PROJECTS = 30  # sections in one comment
 
 
 def _checked(attrs: dict[str, str]) -> dict[str, str]:
@@ -204,6 +205,31 @@ def _usage_based(address: str) -> bool:
     return address.rsplit("[", 1)[0].rpartition(".")[0].rpartition(".")[2] in USAGE_BASED
 
 
+def _sections(
+    result: GateResult,
+    shown: list[dict],
+    rows: list[dict],
+    not_quantified: list[Projection],
+    other: list[ResourceChange],
+) -> list[dict]:
+    """One per project: those not evaluated first, then by the size of their change."""
+    out = []
+    for p in result.projects:
+        mine = [r for r in rows if r["project"] == p.name]
+        out.append(
+            {
+                "p": p,
+                "net": sum(r["delta"] for r in mine),
+                "rows": [r for r in shown if r["project"] == p.name],
+                "quantified": len(mine),
+                "not_quantified": [x for x in not_quantified if x.project == p.name],
+                "other": [x for x in other if x.project == p.name],
+            }
+        )
+    out.sort(key=lambda s: (s["p"].reason is None, -abs(s["net"]), s["p"].name))
+    return out[:MAX_PROJECTS]
+
+
 def gate_comment(
     result: GateResult,
     gate_cfg: dict,
@@ -217,18 +243,19 @@ def gate_comment(
     publish_run_id: str | None = None,
 ) -> str:
     icon, label = STATUS[result.status]
-    by_addr = {p.address: p for p in result.projections}
+    by_addr = {(p.project, p.address): p for p in result.projections}
     rows = []
     for c in result.changes:
         if not c.carbon_relevant:
             continue
-        p = by_addr.get(c.address)
+        p = by_addr.get((c.project, c.address))
         if p is None or not p.quantified:
             continue
         delta = published_delta(p.kg_co2e_yr_before, p.kg_co2e_yr_after)
         rows.append(
             {
                 "address": c.address,
+                "project": c.project,
                 "what": describe(c),
                 "basis": basis(p, c, _assumed(result, gate_cfg), factors, lookback_days),
                 "p": p,
@@ -244,8 +271,12 @@ def gate_comment(
     net = sum(r["delta"] for r in rows)
     long = len(rows) > MAX_LISTED
     seen = sum(1 for c in result.changes if c.change != "unchanged")
+    shown = sorted(rows, key=lambda r: -abs(r["delta"]))[:MAX_LISTED] if long else rows
     return render_markdown(
         "gate_comment.md.j2",
+        sections=_sections(result, shown, rows, not_quantified, other),
+        evaluated=sum(1 for p in result.projects if not p.reason),
+        projects_left_out=max(len(result.projects) - MAX_PROJECTS, 0),
         marker=MARKER,
         icon=icon,
         label=label,
@@ -256,12 +287,13 @@ def gate_comment(
         usd=None if costs and not known else sum(known),  # nothing changed costs nothing
         cost_rows=len(costs),
         cost_unknown=len(costs) - len(known),
-        rows=sorted(rows, key=lambda r: -abs(r["delta"]))[:MAX_LISTED] if long else rows,
+        rows=shown,
         quantified=len(rows),
-        listed=MAX_LISTED,
+        listed=max(MAX_LISTED // max(len(result.projects), 1), 3),
         suggestions=result.suggestions,
         not_quantified=not_quantified,
-        other=[(c, _usage_based(c.address)) for c in other],
+        other=other,
+        usage_based=_usage_based,
         seen=seen,
         gate=gate_cfg,
         reason=reason,
@@ -301,6 +333,9 @@ def check_output(
     seen = sum(1 for c in result.changes if c.change != "unchanged")
     quantified = sum(1 for p in result.projections if p.quantified)
     lines.append(f"Coverage: {seen} changed resources seen, {quantified} quantified.")
+    if result.projects:
+        failed = sum(1 for p in result.projects if p.reason)
+        lines.append(f"Projects: {len(result.projects)} changed, {failed} not evaluated.")
     if result.status == "accepted":
         lines.append(f"Accepted by {checked('login', result.accepted_by or '')} on this commit.")
     projections = (
@@ -335,23 +370,25 @@ def annotations(
     `sources` is untrusted: a path or a line that the platform does not list as added is not used.
     A resource without such a line (a removal, or a value set elsewhere) is in the comment only.
     """
-    changed = {c.address: c for c in result.changes}
+    changed = {in_project(c.project, c.address): c for c in result.changes}
     event = f" event {result.projection_event_id}" if result.projection_event_id else ""
     found = []
     for p in result.projections:
-        where = locate.first_added(sources.get(p.address, ()), added)
-        if where is None or p.address not in changed:
+        key = in_project(p.project, p.address)
+        where = locate.first_added(sources.get(key, ()), added)
+        if where is None or key not in changed:
             continue
+        name = f"{plain(p.project)}: {plain(p.address)}" if p.project else plain(p.address)
         if p.quantified:
             delta = published_delta(p.kg_co2e_yr_before, p.kg_co2e_yr_after)
             title = f"{delta:+,.1f} kgCO2e/yr"
             if p.basis == "assumed":
                 band = totals([p])
                 title += f" (assumed utilisation, range {band.low:+,.1f} to {band.high:+,.1f})"
-            body = f"{plain(p.address)} {describe(changed[p.address])}."
+            body = f"{name} {describe(changed[key])}."
         else:
             delta, title = 0.0, "carbon not quantified"
-            body = f"{plain(p.address)}: {plain(p.reason or 'no reason recorded')}."
+            body = f"{name}: {plain(p.reason or 'no reason recorded')}."
         message = (
             f"{body} Estimated with Cloud Carbon Footprint coefficients ({factors.source}), "
             f"annual grid tier; data origin {result.data_origin or 'not declared'}; "
@@ -359,7 +396,7 @@ def annotations(
             f"{plain(result.ledger_run_id)}{event}."
         )
         level = "notice" if outcome == "success" else "warning"
-        found.append((-abs(delta), p.address, Annotation(*where, level, title, message)))
+        found.append((-abs(delta), key, Annotation(*where, level, title, message)))
     return [a for _, _, a in sorted(found, key=lambda x: x[:2])][:MAX_ANNOTATIONS]
 
 
