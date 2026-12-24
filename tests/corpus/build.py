@@ -106,6 +106,9 @@ def _tofu(args: list[str], cwd: Path, seconds: int) -> subprocess.CompletedProce
 
 def prepare(example: Path) -> tuple[str | None, list[str], dict[str, str]]:
     """(error, arguments for the plan, module versions). Writes the offline provider and test."""
+    (example / "outputs.tf").unlink(
+        missing_ok=True
+    )  # they make no resource, and some no longer plan
     text = "\n".join(p.read_text(encoding="utf-8") for p in sorted(example.glob("*.tf")))
     var_files = sorted(p.name for p in example.glob("*.tfvars"))
     given = "\n".join((example / n).read_text(encoding="utf-8") for n in var_files)
@@ -133,13 +136,20 @@ def prepare(example: Path) -> tuple[str | None, list[str], dict[str, str]]:
         if m.get("Version"):
             versions[f"{m['Source']}"] = m["Version"]
         for f in sorted((example / m["Dir"]).glob("*.tf")):
-            for tf_type, name in re.findall(
-                r'^\s*data\s+"(\w+)"\s+"([\w-]+)"', f.read_text(encoding="utf-8"), re.M
+            code = f.read_text(encoding="utf-8")
+            for tf_type, name, written in re.findall(
+                r'^data\s+"(\w+)"\s+"([\w-]+)"\s*\{(.*?)^\}', code + "\n", re.S | re.M
             ):
                 if tf_type in LOCAL or not tf_type.startswith("aws_"):
                     continue
-                pairs = values(tf_type, region).items()
-                body = "".join(f"    {k} = {_hcl(v)}\n" for k, v in pairs)
+                pairs = values(tf_type, region)
+                if tf_type == "aws_ssm_parameter" and f"jsondecode(data.{tf_type}" in code:
+                    pairs = dict.fromkeys(pairs, json.dumps({"image_id": AMI}))
+                body = "".join(  # an argument of the block cannot be given a value
+                    f"    {k} = {_hcl(v)}\n"
+                    for k, v in pairs.items()
+                    if not re.search(rf"^\s*{k}\s*=", written, re.M)
+                )
                 overrides.append(
                     f"override_data {{\n  target = {prefix}data.{tf_type}.{name}\n"
                     f"  values = {{\n{body}  }}\n}}\n"
