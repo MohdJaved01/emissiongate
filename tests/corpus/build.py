@@ -139,7 +139,7 @@ def prepare(example: Path) -> tuple[str | None, list[str], dict[str, str]]:
         for f in sorted((example / m["Dir"]).glob("*.tf")):
             code = f.read_text(encoding="utf-8")
             for tf_type, name, written in re.findall(
-                r'^data\s+"(\w+)"\s+"([\w-]+)"\s*\{(.*?)^\}', code + "\n", re.S | re.M
+                r'^data\s+"(\w+)"\s+"([\w-]+)"\s*\{(\}|.*?^\})', code + "\n", re.S | re.M
             ):
                 if tf_type in LOCAL or not tf_type.startswith("aws_"):
                     continue
@@ -198,8 +198,9 @@ def keep(doc: dict) -> dict:
 
 def write(path: Path, doc: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    raw = json.dumps(doc, separators=(",", ":"), sort_keys=True).encode()
-    path.write_bytes(gzip.compress(raw, 9, mtime=0))
+    raw = json.dumps(doc, separators=(",", ":"), sort_keys=True)
+    raw = re.sub(r"(?<![0-9])[0-9]{12}(?![0-9])", ACCOUNT, raw)  # no real account, not a public one
+    path.write_bytes(gzip.compress(raw.encode(), 9, mtime=0))
 
 
 def fetch(repository: dict, into: Path) -> Path:

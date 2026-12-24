@@ -249,8 +249,9 @@ def _service(i: Instance, side: Side) -> Runs:
     EC2 its tasks run on instances that are counted themselves, so it has no figure of its own."""
     v = i.values
     strategy = v.get("capacity_provider_strategy")
+    # A provider whose name is only known after apply is one that this plan makes, so not Fargate.
     providers = {
-        s.get("capacity_provider") if isinstance(s, dict) else None
+        s.get("capacity_provider", "made here") if isinstance(s, dict) else None
         for s in (strategy if isinstance(strategy, list) else [])
     }
     ours = {p for p in providers if isinstance(p, str) and p.startswith("FARGATE")}

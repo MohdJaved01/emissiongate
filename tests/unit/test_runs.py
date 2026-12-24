@@ -167,6 +167,7 @@ def test_an_ecs_service(task: dict, values: dict, runs: str) -> None:
         ({}, {"launch_type": "EC2"}),
         ({"requires_compatibilities": ["EC2"]}, {}),
         ({}, {"capacity_provider_strategy": [{"capacity_provider": "my-ec2"}]}),
+        ({}, {"capacity_provider_strategy": [{"weight": 1}]}),  # made by this plan
         ({}, {"scheduling_strategy": "DAEMON"}),
     ],
 )
