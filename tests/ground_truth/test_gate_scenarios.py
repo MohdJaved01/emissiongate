@@ -323,3 +323,102 @@ def test_a_monorepo_gets_one_comment_with_a_section_for_each_changed_project(
     )
     ev, _, _ = load_evaluation(run.run_dir / "evaluation.json")
     assert ev.result == r
+
+
+# ---- suggestions on code that people wrote (ADR-0040) ----
+
+WRITTEN = {
+    "providers.tf": PROVIDER % '"eu-west-1"',
+    # Not formatted, with comments, a heredoc and Windows line endings, in a file of its own.
+    "template.tf": """locals { env = "staging" }
+resource "aws_launch_template" "fleet" {
+    name_prefix = "web-${local.env}-" # instance_type = "no"
+    image_id = var.ami_x86_64
+    instance_type =   "m5.xlarge"  # chosen in 2021
+    user_data = base64encode(<<-EOT
+      instance_type = "nor this"
+    EOT
+    )
+}
+variable "ami_x86_64" { default = "ami-0synthetic" }
+variable "ami_arm64"  { default = "ami-1synthetic" }
+""".replace("\n", "\r\n"),
+    "group.tf": """resource "aws_autoscaling_group" "web" {
+  min_size           = 1
+  max_size           = 20
+  desired_capacity   = %d
+  availability_zones = ["eu-west-1a"]
+  launch_template {
+    id      = aws_launch_template.fleet.id
+    version = aws_launch_template.fleet.latest_version
+  }
+  tag {
+    key                 = "Environment"
+    value               = "staging"
+    propagate_at_launch = true
+  }
+  tag {
+    key                 = "Owner"
+    value               = "web"
+    propagate_at_launch = true
+  }
+}
+""",
+}
+OVERRIDE = 'resource "aws_launch_template" "fleet" {\n  instance_type = "m5.xlarge"\n}\n'
+
+
+JSON_OVERRIDE = '{"resource": {"aws_launch_template": {"fleet": {"image_id": "ami-0synthetic"}}}}'
+OF_INSTANCES = (
+    '\n  tag_specifications {\n    resource_type = "instance"\n    tags = { %s }\n  }\n}\n'
+)
+NO_EDIT_OF_THE_TEMPLATE = {
+    "an override file": {"size_override.tf": OVERRIDE},
+    "an override file in JSON": {"image_override.tf.json": JSON_OVERRIDE},
+    "a protected template": {"template.tf": '\n  tags = { Criticality = "prod-critical" }\n}\n'},
+    "an ignored template": {"template.tf": '\n  tags = { EmissionGate = "ignore" }\n}\n'},
+    "protected instances": {"template.tf": OF_INSTANCES % 'Role = "DR"'},
+}
+
+
+@pytest.mark.parametrize("extra", [None, *NO_EDIT_OF_THE_TEMPLATE])
+def test_suggestions_on_code_that_people_wrote(tmp_path, extra: str | None) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    files = dict(WRITTEN)
+    for name, text in (NO_EDIT_OF_THE_TEMPLATE[extra] if extra else {}).items():
+        if name in files:  # in the launch template, before its last brace
+            text = files[name].replace("\r\n}\r\nvariable", text.rstrip() + "\nvariable", 1)
+            assert text != files[name]
+        files[name] = text
+    _git(repo, "init", "-b", "main", "-q")
+    _git(repo, "config", "user.email", "test@example.invalid")
+    _git(repo, "config", "user.name", "gate-test")
+    _git(repo, "config", "core.autocrlf", "false")
+    for size, branch in ((2, "main"), (8, "change")):
+        _git(repo, "checkout", "-q", "-B", branch)
+        for name, text in files.items():
+            text = text % size if name == "group.tf" else text
+            (repo / name).write_text(text, encoding="utf-8", newline="")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", branch)
+    settings = dataclasses.replace(load_settings(ROOT), cwd=ROOT, runs_dir=tmp_path / "runs")
+    run = Gate(settings, repo, "main", "change").run()
+    found = {s.template: s for s in run.result.suggestions}
+    assert run.result.status in ("pass", "warn", "ack_required"), run.comment
+    if extra:  # it may not be edited, or an edit of template.tf would not have the effect
+        protected = "override" not in extra  # and so is what the group starts
+        assert set(found) == (set() if protected else {"schedule"}), run.comment
+        assert ("policy limits the suggestions" in run.comment) == protected
+        return
+    assert set(found) == {"schedule", "graviton"}, run.comment
+    diff = found["graviton"].diff
+    assert "a/template.tf" in diff and "\r" not in diff
+    changed = [ln for ln in diff.splitlines() if ln[:1] in "+-" and ln[:3] not in ("+++", "---")]
+    assert changed == [
+        "-    image_id = var.ami_x86_64",
+        '-    instance_type =   "m5.xlarge"  # chosen in 2021',
+        "+    image_id = var.ami_arm64",
+        '+    instance_type =   "m7g.xlarge"  # chosen in 2021',
+    ]
+    assert "a/group.tf" in found["schedule"].diff and "provider" not in found["schedule"].diff

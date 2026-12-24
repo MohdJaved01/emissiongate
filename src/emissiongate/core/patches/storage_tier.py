@@ -3,21 +3,19 @@
 from __future__ import annotations
 
 from emissiongate.contracts import Resource
-from emissiongate.core.hcl import Attr, Block, get_attribute, q
+from emissiongate.core.hcl import Attr, Block, append_blocks, get_attribute, q
 from emissiongate.core.hcl import render as render_block
-from emissiongate.core.patches._common import append_blocks, tf_name
+from emissiongate.core.patches._common import tf_name
 
 
 def render(resource: Resource, text: str, params: dict[str, str], inject_bad: bool) -> str:
     name = tf_name(resource)
     provider = get_attribute(text, "resource", ("aws_s3_bucket", name), "provider")
-    if provider is None:
-        raise ValueError(f"{name}: bucket has no provider attribute")
     block = Block(
         "resource",
         ("aws_s3_bucket_lifecycle_configuration", name),
         (
-            Attr("provider", provider),
+            *([Attr("provider", provider)] if provider else []),  # else the default, as the bucket
             Attr("bucket", f"aws_s3_bucket.{name}.id"),
             None,
             Block(

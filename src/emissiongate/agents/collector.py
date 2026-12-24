@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from emissiongate.agents.context import RunContext
 from emissiongate.contracts import Resource, ResourceKind
-from emissiongate.core import hcl
+from emissiongate.core import hcl, locate
 from emissiongate.core.interventions import ResourceFacts
 from emissiongate.core.utilisation import summarise
 from emissiongate.tools import cur, metrics
@@ -16,6 +17,8 @@ from emissiongate.tools import cur, metrics
 log = logging.getLogger(__name__)
 HOURS_PER_YEAR = 8760.0
 GB_PER_TB = 1000.0  # decimal, as in METHODOLOGY G4 (500 GB = 0.5 TB)
+SCHEDULE = "aws_autoscaling_schedule"
+GROUP_OF = re.compile(r"aws_autoscaling_group\.([A-Za-z0-9_-]+)\.(?:name|id)")
 TF_KINDS: dict[str, ResourceKind] = {
     "aws_autoscaling_group": "ec2_asg",
     "aws_db_instance": "rds",
@@ -34,26 +37,45 @@ class TfRef:
 
 
 def scan_terraform(estate_dir: Path) -> dict[str, TfRef]:
-    refs: dict[str, TfRef] = {}
-    for path in sorted(estate_dir.glob("*.tf")):
-        text = path.read_text(encoding="utf-8")
-        schedules: dict[str, dict] = {}
-        for labels in hcl.block_names(text, "resource", "aws_autoscaling_schedule"):
+    texts: dict[str, str] = {}
+    schedules: dict[str, dict] = {}  # by group: they may be in different files
+    unsure = False  # a schedule may be somewhere that is not read, or of a group that is not clear
+    for path in sorted(estate_dir.iterdir()):
+        if not path.is_file() or not path.name.endswith((*locate.NATIVE, *locate.JSON)):
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        try:
+            if path.name.endswith(locate.JSON):
+                raise ValueError("it is JSON")
+            scheduled = hcl.block_names(text, "resource", SCHEDULE)
+        except ValueError as exc:  # its resources then have no code, and get no pull request
+            log.warning("%s is not read: %s", path.name, exc)
+            unsure = unsure or SCHEDULE in text
+            continue
+        texts[path.name] = text
+        for labels in scheduled:
             group = hcl.get_attribute(text, "resource", labels, "autoscaling_group_name") or ""
-            asg = group.split(".")[1] if group.count(".") >= 2 else ""
+            named = GROUP_OF.fullmatch(group)
+            if not named:
+                unsure = True
+                continue
             rec = (hcl.get_attribute(text, "resource", labels, "recurrence") or "").strip('"')
             tz = (hcl.get_attribute(text, "resource", labels, "time_zone") or "").strip('"')
-            size = int(hcl.get_attribute(text, "resource", labels, "desired_capacity") or "0")
-            entry = schedules.setdefault(asg, {"time_zone": tz})
-            entry["up" if size > 0 else "down"] = rec
+            entry = schedules.setdefault(named.group(1), {"time_zone": tz})
+            size = hcl.get_attribute(text, "resource", labels, "desired_capacity") or "0"
+            if size.isdecimal():  # else a variable: there is a schedule, of an unknown size
+                entry["up" if int(size) > 0 else "down"] = rec
+    nobody_knows = {"unsure": True} if unsure else {}  # counts as scheduled, so none is proposed
+    refs: dict[str, TfRef] = {}
+    for file, text in texts.items():
         for tf_type, kind in TF_KINDS.items():
             for labels in hcl.block_names(text, "resource", tf_type):
                 name = labels[1]
                 refs[name.replace("_", "-")] = TfRef(
-                    file=path.name,
+                    file=file,
                     address=f"{tf_type}.{name}",
                     kind=kind,
-                    schedules=schedules.get(name, {}),
+                    schedules=schedules.get(name, nobody_knows),
                 )
     return refs
 
@@ -76,7 +98,10 @@ def collect(ctx: RunContext) -> tuple[list[ResourceFacts], list[tuple[str, str]]
         kind="tool_call",
         agent="collector",
         tool="hcl.scan",
-        detail={"resources": len(refs)},
+        detail={
+            "resources": len(refs),
+            "schedules_unsure": any("unsure" in r.schedules for r in refs.values()),
+        },
     )
     facts: list[ResourceFacts] = []
     skipped: list[tuple[str, str]] = []

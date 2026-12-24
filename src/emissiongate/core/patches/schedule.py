@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 from emissiongate.contracts import Resource
-from emissiongate.core.hcl import Attr, Block, get_attribute, q
+from emissiongate.core.hcl import Attr, Block, append_blocks, get_attribute, q
 from emissiongate.core.hcl import render as render_block
-from emissiongate.core.patches._common import append_blocks, tf_name
+from emissiongate.core.patches._common import tf_name
 
 
-def schedule_block(name: str, provider: str, suffix: str, cron: str, tz: str, size: int) -> Block:
+def schedule_block(
+    name: str, provider: str | None, suffix: str, cron: str, tz: str, size: int
+) -> Block:
     return Block(
         "resource",
         ("aws_autoscaling_schedule", f"{name}_{suffix}"),
         (
-            Attr("provider", provider),
+            *([Attr("provider", provider)] if provider else []),  # else the default, as the group
             Attr("scheduled_action_name", q(f"emissiongate-{suffix}")),
             Attr("autoscaling_group_name", f"aws_autoscaling_group.{name}.name"),
             Attr("recurrence", q(cron)),
@@ -25,7 +27,7 @@ def schedule_block(name: str, provider: str, suffix: str, cron: str, tz: str, si
     )
 
 
-def render_blocks(name: str, provider: str, params: dict[str, str]) -> list[str]:
+def render_blocks(name: str, provider: str | None, params: dict[str, str]) -> list[str]:
     size = int(params["min_on"])
     tz = params["time_zone"]
     return [
@@ -37,6 +39,4 @@ def render_blocks(name: str, provider: str, params: dict[str, str]) -> list[str]
 def render(resource: Resource, text: str, params: dict[str, str], inject_bad: bool) -> str:
     name = tf_name(resource)
     provider = get_attribute(text, "resource", ("aws_autoscaling_group", name), "provider")
-    if provider is None:
-        raise ValueError(f"{name}: ASG has no provider attribute")
     return append_blocks(text, render_blocks(name, provider, params))

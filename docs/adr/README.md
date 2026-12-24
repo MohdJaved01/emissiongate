@@ -43,3 +43,4 @@ Short, immutable records. To change a decision, add a new ADR that supersedes th
 | [0037](0037-a-corpus-of-plans-from-public-modules.md) | A corpus of plans from public modules, and following a group to its template | accepted |
 | [0038](0038-what-a-resource-runs.md) | What a resource runs: several types, several groups, and managed services | accepted; amends 0031 (Multi-AZ, mixed groups) |
 | [0039](0039-several-projects-in-one-pull-request.md) | Several projects in one pull request, and regions from variables | accepted |
+| [0040](0040-an-editor-on-our-own-reader.md) | HCL is edited where our own reader found it | accepted |

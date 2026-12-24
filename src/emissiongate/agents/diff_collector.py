@@ -12,9 +12,14 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from emissiongate.contracts import ResourceChange
-from emissiongate.core import fleet, planjson, runs
+from emissiongate.core import fleet, locate, planjson, runs
 
 STORAGE_TYPES = ("aws_ebs_volume",)
+
+
+TagSet = tuple[dict[str, str], frozenset[str]]  # tags, and the keys of those that are not clear
+UNCLEAR: TagSet = ({}, frozenset("*"))
+MAX_TAG_SETS = 10_000  # a pull request chooses how many there are; more are not clear
 
 
 @dataclass(frozen=True)
@@ -40,6 +45,8 @@ class Unit:
     raw: tuple = field(default=(), repr=False)  # all the plan says about it, only ever compared
     instances: tuple[Unit, ...] = field(default=(), repr=False, compare=False)  # that it stands for
     parts: tuple[tuple[str, str], ...] = ()  # (module, `type.name`) its figure is read from
+    # Addresses of the launch templates of an Auto Scaling group; None: one of them is not known.
+    templates: tuple[str, ...] | None = field(default=(), compare=False)
     first_version: bool = False  # its type is right only if the group is new (planjson.FIRST)
 
     @property
@@ -84,6 +91,21 @@ class PlanView:
     config: planjson.Config | None = field(default=None, repr=False)
     used: set[str] = field(default_factory=set)  # addresses of templates and schedules in a unit
     elsewhere: set[str] = field(default_factory=set)  # addresses that run on instances of others
+    # by launch template: its tags, and those it gives to what it starts, each with the unclear ones
+    template_tags: dict[str, list[TagSet]] = field(default_factory=dict)
+
+    def tags_of(self, unit: Unit) -> list[TagSet]:
+        """Every set of tags a guardrail must allow: of each instance the unit stands for, alone and
+        with those of each launch template it starts from, which protect what it runs too."""
+        units = unit.instances or (unit,)
+        own = _distinct([(u.tags, u.unclear_tags) for u in units])
+        names = {x for u in units for x in (("",) if u.templates is None else u.templates)}
+        given = _distinct(
+            [t for x in sorted(names) for t in self.template_tags.get(x) or [UNCLEAR]]
+        )
+        if len(own) * len(given) > MAX_TAG_SETS:
+            return [UNCLEAR]
+        return own + [(a | b, x | y) for a, x in own for b, y in given]
 
 
 @dataclass
@@ -94,17 +116,24 @@ class Comparison:
     config: planjson.Config | None = field(default=None, repr=False)  # the pull request's
 
 
+def _distinct(found: list[TagSet]) -> list[TagSet]:
+    """Without repetition: the instances of a large `count` usually have the same tags."""
+    return list({(frozenset(t.items()), unclear): (t, unclear) for t, unclear in found}.values())
+
+
 def _tags(values: dict) -> dict[str, str]:
     if isinstance(values.get("tag"), list):
         pairs = [(t.get("key"), t.get("value")) for t in values["tag"] if isinstance(t, dict)]
-    else:
-        tags = values.get("tags")
-        pairs = list(tags.items()) if isinstance(tags, dict) else []
+    else:  # `tags_all` has the provider's `default_tags` too
+        maps = [values.get("tags_all"), values.get("tags")]
+        pairs = [pair for m in maps if isinstance(m, dict) for pair in m.items()]
     return {str(k): str(v) for k, v in pairs if k is not None and v is not None}
 
 
-def _unclear_tags(values: dict, raw: dict) -> frozenset[str]:
-    """Tags whose value is unknown or sensitive. `raw` still has what `values` hides."""
+def _unclear_tags(values: dict, raw: dict, unknown: dict, defaults: bool) -> frozenset[str]:
+    """Tags whose value is unknown or sensitive. `raw` still has what `values` hides. A resource
+    without tags always has an unknown `tags_all`: it says something only if a provider has
+    `defaults`."""
     if "tag" in values or "tag" in raw:
         tags = values.get("tag")
         if not isinstance(tags, list):
@@ -113,11 +142,35 @@ def _unclear_tags(values: dict, raw: dict) -> frozenset[str]:
             (t.get("key"), t.get("value")) if isinstance(t, dict) else (None,) * 2 for t in tags
         ]
     else:
-        tags = values.get("tags")
-        if "tags" not in values or (tags is None and raw.get("tags") is not None):
+        if "tags" not in values:
             return frozenset("*")
-        pairs = list(tags.items()) if isinstance(tags, dict) else []
+        pairs = []
+        for key in ("tags", "tags_all"):
+            tags, later = values.get(key), unknown.get(key)
+            if (later is True and (key == "tags" or defaults)) or (
+                tags is None and raw.get(key) is not None
+            ):
+                return frozenset("*")
+            pairs += list(tags.items()) if isinstance(tags, dict) else []
+            pairs += [(k, None) for k, v in later.items() if v] if isinstance(later, dict) else []
     return frozenset("*" if k is None else str(k) for k, v in pairs if k is None or v is None)
+
+
+def _template_tags(i: planjson.Instance, defaults: bool) -> list[TagSet]:
+    """The tags of a launch template, and those it gives to what it starts."""
+    key = "tag_specifications"
+    out = [(_tags(i.values), _unclear_tags(i.values, i.raw, i.unknown, defaults))]
+    given, raw, later = i.values.get(key), i.raw.get(key), i.unknown.get(key)
+    if given is None and raw is None and key in i.values:
+        return out
+    if not isinstance(given, list) or not all(isinstance(x, dict) for x in [*given, *(raw or [])]):
+        return [*out, UNCLEAR]
+    if not isinstance(later, list) or len(later) != len(given):
+        later = [{}] * len(given)
+    return out + [
+        (_tags(x), _unclear_tags(x, r, u if isinstance(u, dict) else {}, False))
+        for x, r, u in zip(given, raw, later, strict=True)
+    ]
 
 
 def view(side: planjson.Side) -> PlanView:
@@ -125,8 +178,12 @@ def view(side: planjson.Side) -> PlanView:
     other: dict[str, dict[str, dict]] = {}
     used: set[str] = set()
     elsewhere: set[str] = set()
+    template_tags: dict[str, list[TagSet]] = {}
+    defaults = side.config is None or side.config.default_tags
     for i in side.instances:
         v = i.values
+        if i.type == locate.TEMPLATE:
+            template_tags.setdefault(i.group, []).extend(_template_tags(i, defaults))
         gaps: list[str] = [i.problem] if i.problem else []
         unit = Unit(
             i.address,
@@ -136,10 +193,14 @@ def view(side: planjson.Side) -> PlanView:
             i.group,
             i.module,
             tags=_tags(v),
-            unclear_tags=_unclear_tags(v, i.raw),
+            unclear_tags=_unclear_tags(v, i.raw, i.unknown, defaults),
             raw=(i.raw,),
             parts=((i.module, i.short),),
         )
+        if i.type == "aws_autoscaling_group":
+            started = planjson.templates_of(i, side)
+            names = None if started is None else tuple(sorted({t.group for t in started}))
+            unit = replace(unit, templates=names)
         found = runs.read(i, side)
         if found and found.gaps == [runs.ELSEWHERE]:
             elsewhere.add(i.address)
@@ -177,7 +238,7 @@ def view(side: planjson.Side) -> PlanView:
             other.setdefault(i.group, {})[i.address] = i.raw
             continue
         units[i.address] = replace(unit, missing=tuple(gaps))
-    return PlanView(units, other, side.config, used, elsewhere)
+    return PlanView(units, other, side.config, used, elsewhere, template_tags)
 
 
 def _alike(units: list[Unit]) -> bool:
@@ -280,3 +341,11 @@ def compare(base: PlanView, head: PlanView) -> Comparison:
             kind = "added" if not was else ("removed" if not now else "changed")
             changes.append(ResourceChange(address=address, change=kind, carbon_relevant=False))
     return Comparison(before, after, changes, head.config)
+
+
+def only_change(before: PlanView, after: PlanView, address: str) -> Unit | None:
+    """The resource as it is after an edit; None if the edit did not change its figure, or changed
+    that of another resource too."""
+    found = compare(before, after)
+    moved = [ch.address for ch in found.changes if ch.carbon_relevant and ch.change != "unchanged"]
+    return found.after.get(address) if moved == [address] else None

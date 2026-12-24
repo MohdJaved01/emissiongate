@@ -59,6 +59,9 @@ class ProviderMirrorMissing(TofuError):
     pass
 
 
+FMT_WOULD_CHANGE = 3  # exit code of `tofu fmt -check` when a file is not formatted
+
+
 @dataclass(frozen=True)
 class TofuConfig:
     bin: str
@@ -195,6 +198,8 @@ class Workspace:
             read_only(self.top)
         self.history: list[CommandResult] = []
         self._initialised = False
+        self._before: set[str] | None = None
+        self._baseline: tuple[PlanResult, dict | None] | None = None
 
     def __enter__(self) -> Workspace:
         return self
@@ -263,19 +268,35 @@ class Workspace:
         if not self._initialised:
             self.init()
 
+    def _unformatted(self) -> set[str]:
+        """Files of the directory that `tofu fmt` would change."""
+        result = self.run("fmt", "-check", "-no-color")
+        return {line.strip() for line in result.stdout.splitlines() if line.strip()}
+
     def check(self, files: dict[str, str] | None = None, attempt: int = 1) -> PlanResult:
         """Write `files`, then fmt -check, validate, plan; restore the originals afterwards."""
+        return self._check(files, attempt, show=False)[0]
+
+    def check_json(self, files: dict[str, str], attempt: int = 1) -> tuple[PlanResult, dict | None]:
+        """`check`, and `tofu show -json` of the plan if everything passed."""
+        return self._check(files, attempt, show=True)
+
+    def _check(
+        self, files: dict[str, str] | None, attempt: int, show: bool
+    ) -> tuple[PlanResult, dict | None]:
         self._ensure_init()
-        originals: dict[Path, str | None] = {}
+        if self._before is None:  # code that was not formatted need not be so afterwards
+            self._before = self._unformatted()
+        originals: dict[Path, bytes | None] = {}
         # `files` come from the engine's renderers (core/patches), never from the PR. In sandbox
         # mode only the files being patched become writable, and only for this check.
-        for rel, text in (files or {}).items():
-            path = self.dir / rel
-            originals[path] = path.read_text(encoding="utf-8") if path.exists() else None
-            if path.exists():
-                path.chmod(0o644)
-            path.write_text(text, encoding="utf-8", newline="\n")
         try:
+            for rel, text in (files or {}).items():
+                path = self.dir / rel
+                originals[path] = path.read_bytes() if path.exists() else None
+                if path.exists():
+                    path.chmod(0o644)
+                path.write_text(text, encoding="utf-8", newline="\n")
             steps = [
                 ("fmt", "-check", "-no-color"),
                 ("validate", "-no-color"),
@@ -285,34 +306,48 @@ class Workspace:
                     "-input=false",
                     "-no-color",
                     "-lock=false",
+                    *(["-out=plan.bin"] if show else []),
                     *self.var_args,
                 ),
+                *([("show", "-json", "plan.bin")] if show else []),
             ]
             for step in steps:
                 result = self.run(*step)
+                if step[0] == "fmt" and result.exit_code == FMT_WOULD_CHANGE:
+                    named = {line.strip() for line in result.stdout.splitlines()}
+                    if named <= self._before | {""}:
+                        continue
                 if result.exit_code != 0:
                     detail = result.stderr or result.stdout
                     if step[0] == "fmt":
                         detail = "fmt -check failed for: " + (result.stdout.strip() or detail)
-                    return PlanResult(
+                    failed = PlanResult(
                         ok=False,
                         command=result.command,
                         exit_code=result.exit_code,
                         stderr_tail=tail(detail),
                         attempt=attempt,
                     )
-            return PlanResult(
+                    return failed, None
+            passed = PlanResult(
                 ok=True, command=result.command, exit_code=0, stderr_tail="", attempt=attempt
             )
+            return passed, json.loads(result.stdout) if show else None
         finally:
-            for path, text in originals.items():
-                if text is None:
+            for path, data in originals.items():
+                if data is None:
                     path.unlink(missing_ok=True)
                     continue
                 path.chmod(0o644)
-                path.write_text(text, encoding="utf-8", newline="\n")
+                path.write_bytes(data)
                 if self.cfg.sandbox:
                     path.chmod(0o444)
+
+    def baseline(self) -> tuple[PlanResult, dict | None]:
+        """`plan_json` of the code as it was copied; it plans once."""
+        if self._baseline is None:
+            self._baseline = self.plan_json()
+        return self._baseline
 
     def plan_json(self) -> tuple[PlanResult, dict | None]:
         """Plan to a file and return `tofu show -json` of it (PR gate, M6.5)."""

@@ -920,7 +920,8 @@ def guarded(tmp_path: Path, *tags: list | None, **change: object) -> tuple[list,
     s = load_settings(tmp_path, ci=True)
     ctx = SimpleNamespace(policy=Policy.from_docs(s.policy(), s.suppressions()))
     r = Resource(resource_id="web", kind="ec2_asg", region="eu-west-1", tags=unit.tags)
-    return Gate(s, tmp_path, "b", "h")._guardrails(ctx, r, unit)  # type: ignore[arg-type]
+    own = [(u.tags, u.unclear_tags) for u in unit.instances or (unit,)]
+    return Gate(s, tmp_path, "b", "h")._guardrails(ctx, r, own)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("order", [1, -1])
@@ -1024,11 +1025,11 @@ def test_a_template_that_two_groups_share_is_not_edited() -> None:
     module = 'module "dr" {\n  template = REF\n}\n'
     for extra, own in (('"w"', False), ('["lt-0a1b"]', False), ('"x"', True)):
         files = named | {"dr.tf": module.replace("REF", extra)}
-        assert _own_template(alone[WEB], alone, files) is own, extra
+        assert bool(_own_template(alone[WEB], alone, files)) is own, extra
     computed = {k: v.replace('name = "w"', 'name = "web-${var.env}"') for k, v in named.items()}
     for extra, own in (('"web-${var.env}"', False), ('"db-${var.env}"', True)):
         files = computed | {"dr.tf": "\n" + module.replace("REF", extra)}
-        assert _own_template(alone[WEB], alone, files) is own, extra
+        assert bool(_own_template(alone[WEB], alone, files)) is own, extra
     others = {"b.tf": group.replace("web", "web_b"), "c.tf": "# my.aws_launch_template.web\n"}
     assert _own_template(alone[WEB], alone, code | others)
     others["d.tf"] = fleet.replace("REF", "aws_launch_template.b.name")

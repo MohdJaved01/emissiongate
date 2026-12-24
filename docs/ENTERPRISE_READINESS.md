@@ -27,7 +27,7 @@ a phase only when its **Done when** criteria are shown with a command or test ou
 |---|---|---|
 | Data | billing, metrics and prices must be labelled synthetic (`tools/metrics.py`, `agents/collector.py`, `core/interventions.py`); the telemetry window is hard-coded (`orchestrator/machine.py`) | real billing and utilisation from the customer's own stores, with data origin in provenance (E11) |
 | Packaging | factors, policy and `tofu/versions.tf` are found relative to the repo root (`config.py`, editable install); the wheel ships only prompts and templates | a self-contained wheel, a signed image and a GitHub Action (E2) |
-| Coverage | 18 instance types vendored (every type CCF rates since 24 Dec, ADR-0036); the gate reads root-module resources only (`agents/diff_collector.py`) | full factor extraction, modules, monorepos and more resource types (E3, E4) |
+| Coverage | 18 instance types vendored (every type CCF rates since 24 Dec, ADR-0036); the gate reads modules, monorepos and the main compute, database, search, cache and container types since E3 (ADR-0031, ADR-0036 to ADR-0040) | regions and storage factors reviewed (E4) |
 | Untrusted input | the gate plans pull-request code after a regex-based screen | parser-based screening, sandboxing and trusted configuration (E1) |
 | Delivery | live PRs, `sync-feedback`, calibration, `--resume` and the bake-off are designed, not built | built and tested (E11) |
 | Repository hygiene | no `LICENSE`, `NOTICE`, `SECURITY.md`, `CONTRIBUTING.md`, `CODEOWNERS` or Dependabot config; workflow actions pinned by tag | E7, E8 |
@@ -122,6 +122,7 @@ Boxes are ticked only when an item is complete. Partial work is listed here.
 | E0 | demo warnings in README and USING_THE_GATE; `milestone` skill accepts `E<n>`; ADR-0018 to ADR-0021 accepted (19 Nov) and `AGENTS.md` invariants 10, 12, 13, 14 reworded, 15 added, `agent-check` passing; hackathon material in `docs/hackathon/`, augmentation log closed | ownership decided (19 Nov: the maintainer, personal project; `NOTICE`, `GOVERNANCE.md`); as reworded, invariant 12 (data origin on every figure) is met by the gate since 23 Dec (`EG_DATA_ORIGIN`, ADR-0029), and by the sweep only through its synthetic labels; invariant 10 is met by the evaluate job (ADR-0025), and the publish job's egress is open |
 | E1 | trusted configuration (`--ci`, `--config-from-base`); tree export from git objects; acknowledgement bound to the head SHA with a permission check; escaped output; coverage in every comment; `tests/security/` | threat model written, not yet independently reviewed; security regression suite complete 23 Dec (each built control cites its tests, enforced by `test_threat_model.py`); parser-based screen built 22 Dec (`core/hclparse.py`, a fail-closed reader with no new dependency, and an allowlist in `core/safety.py`; `*.tf.json`/`*.tofu` now screened instead of refused, `templatefile()` templates and auto-loaded `*.tfvars` screened, checked against real `tofu` in `test_hcl_differential.py`), ADR-0023 accepted 22 Dec; the differential test passes against `tofu` in Linux CI; reference workflow: actions pinned by SHA, and since 19 Nov a two-step gate (evaluate with no token; `workflow_run` publish that validates `evaluation.json`, re-derives the status in `core/verdict.py`, and sets the `EmissionGate / carbon` check), which also covers fork PRs and refuses results it cannot trust: PRs that change `.github/`, other open PRs on the same commit, non-default bases, non-finite figures (`test_publish.py`, `test_workflows.py`); "not evaluated" now fails by default (`gate.not_evaluated_conclusion`, ADR-0022); still open in the reference workflow: engine pinned to a release and publish-job egress (evaluate has none, ADR-0025); `zizmor` 1.33.1 and `actionlint` 1.7.12, pinned by hash, run in CI on every workflow since 22 Dec with no findings (one reviewed suppression: `workflow_run` in publish, by design), and the publish job no longer writes `$GITHUB_ENV`; team-membership checks not started; sandboxed planning partly built 22 Dec (ADR-0024: allowlisted environment, empty home and CLI config, read-only inputs, generated offline provider override, so a PR's provider block written for real AWS now plans; network and user isolation in `scripts/sandbox.sh` per ADR-0025, accepted: the evaluate step and this repository's tests run with no network as an unprivileged user; publish-job egress still open) |
 | E2 | everything that can be built (ADR-0026 to ADR-0035), and release 0.2.0, 23 Dec | for the owner: PyPI trusted publisher, Marketplace listing. Not tested on a real system: GitHub Enterprise Server, and the plan recipes other than GitHub Actions |
+| E3 | everything (ADR-0036 to ADR-0040), 24 Dec | — |
 | E7 | read-only default `permissions` in `ci.yml`; `CODEOWNERS`; Dependabot for Python packages (uv), the base image and Actions; every action pinned by full SHA with its version as a comment (19 Nov); `SECURITY.md` | — (private vulnerability reporting enabled in the repository settings, 19 Nov) |
 | E8 | `LICENSE` (Apache-2.0 text), `NOTICE` with the copyright holder, `GOVERNANCE.md` | contribution terms beyond Apache-2.0 §5, privacy statement, procurement pack |
 
@@ -305,36 +306,42 @@ verify; both kinds of plan are tested. Two things differ. Adoption takes two wor
 token away from the pull request's code. PyPI waits for the owner's trusted publisher; until then the wheel is on the
 release page.)*
 
-## E3 — Real-world Terraform and OpenTofu coverage  `[ ]`
+## E3 — Real-world Terraform and OpenTofu coverage  `[x]`
 
 - [x] **Modules.** Read `resource_changes`, recurse into `child_modules`, and show module addresses.
   *(23 Dec, with plan-JSON mode, ADR-0031. Resources in local modules used to be missing from the result.
   Suggestions, and telemetry by name, are still for the root module only.)*
-- [ ] **Monorepos.** Find the root modules a PR changes: directories with `terraform`, backend or
+- [x] **Monorepos.** Find the root modules a PR changes: directories with `terraform`, backend or
   provider blocks, or a project list like Atlantis's. Evaluate each one. Post one comment with a section
-  per project and a PR total.
-- [ ] **Variables and workspaces.** Resolve region references from the plan's `variables`; support var
-  files per project, and workspaces.
-- [ ] **Region.** Use the resource-level region from the plan, then the provider configuration, else
-  "not quantified". Never a default.
-- [ ] **Resource types.** Add them roughly in order of typical energy use:
+  per project and a PR total. *(24 Dec, ADR-0039. Plans made elsewhere come as a directory with a file for each.
+  Telemetry is still used only where there is one project.)*
+- [x] **Variables and workspaces.** Resolve region references from the plan's `variables`; support var
+  files per project, and workspaces. *(24 Dec, ADR-0039.)*
+- [x] **Region.** Use the resource-level region from the plan, then the provider configuration, else
+  "not quantified". Never a default. *(24 Dec, ADR-0037 and ADR-0039.)*
+- [x] **Resource types.** Add them roughly in order of typical energy use:
   - compute: EC2 (launch templates in modules, mixed-instances policies), EKS managed node groups, ECS
     on EC2 and Fargate, Lambda;
-  - data and ML: RDS (Multi-AZ is "not quantified" since ADR-0031, its standby has no model) and Aurora, ElastiCache, OpenSearch, Redshift, SageMaker endpoints;
+  - data and ML: RDS and Aurora, ElastiCache, OpenSearch, Redshift, SageMaker endpoints;
   - storage: EBS, S3.
+
+  *(24 Dec, ADR-0036 and ADR-0038. Lambda, S3 and serverless kinds are listed as "not assessed": their energy
+  follows their use, which a plan does not say.)*
 
   Each type needs a contract, a METHODOLOGY section, a golden test and factor provenance. Use the
   `add-intervention` skill for new templates.
-- [ ] **HCL editing.** `core/hcl.py` edits the estate's known shape. Suggestions and sweep fixes on real
+- [x] **HCL editing.** `core/hcl.py` edits the estate's known shape. Suggestions and sweep fixes on real
   code need an editor that preserves formatting. Evaluate tree-sitter-hcl and hcledit, check licences,
-  and record the choice in an ADR. Templates only, never free-form HCL (ADR-0005).
-- [ ] **Corpus.** Build a test corpus from public Apache-2.0 or MIT module examples (for example
+  and record the choice in an ADR. Templates only, never free-form HCL (ADR-0005). *(24 Dec, ADR-0040: neither, but an
+  editor on our own reader. Resources in modules still get no suggestions.)*
+- [x] **Corpus.** Build a test corpus from public Apache-2.0 or MIT module examples (for example
   terraform-aws-modules; check each licence), plus plan JSON fixtures from several OpenTofu and Terraform
   versions.
 
 **Done when:** on the corpus, the quantified share of changed EC2, ASG, RDS and EBS resources meets the
 E0 target (*proposed* 90%); a PR touching three projects in a monorepo gets one comment with three
-sections.
+sections. *(Met 24 Dec: 64 of 70 resources, 91%, `tests/corpus`; and
+`test_gate_scenarios.py::test_a_monorepo_gets_one_comment_with_a_section_for_each_changed_project`.)*
 
 ## E4 — Methodology, factors and the numbers organisations will quote  `[ ]`
 

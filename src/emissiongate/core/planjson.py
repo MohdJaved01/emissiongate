@@ -54,6 +54,7 @@ class Instance:
     values: dict = field(repr=False)  # attributes; unknown ones are absent, sensitive ones are None
     raw: dict = field(repr=False)  # as written, only ever compared
     problem: str | None = None
+    unknown: dict = field(default_factory=dict, repr=False)  # the plan's `after_unknown`
 
     @property
     def group(self) -> str:
@@ -269,13 +270,18 @@ def _planned_values(plan: dict) -> list[Instance]:
 def planned(plan: dict) -> Side:
     """The state a plan ends in. A resource it only forgets keeps running, so it is still there."""
     found = _planned_values(plan)
+    unknown: dict[Any, Any] = {}  # by address: `planned_values` just leaves out such a key of a map
     for entry, actions, change in _entries(plan, "resource_changes"):
+        unknown[entry.get("address")] = change.get("after_unknown")
         if actions in FORGET_AND_CREATE:
             address = entry.get("address")
             found = [replace(i, problem=LEFT_RUNNING) if i.address == address else i for i in found]
         if actions == FORGET:
             old = change.get("before"), change.get("before_sensitive")
             found.append(_instance(entry, entry.get("module_address"), *old))
+    found = [
+        replace(i, unknown=u) if isinstance(u := unknown.get(i.address), dict) else i for i in found
+    ]
     return _side(found, Config.of(plan))
 
 
@@ -333,6 +339,15 @@ class Config:
         given = _object(plan.get("variables") or {}, "variables")
         values = {k: v.get("value") for k, v in given.items() if isinstance(v, dict)}
         return cls(resources, providers, sources, written, values)
+
+    @property
+    def default_tags(self) -> bool:
+        """Whether a provider gives tags of its own to what it makes, or may do so."""
+        for p in self.providers.values():
+            written = p.get("expressions", {}) if isinstance(p, dict) else None
+            if not isinstance(written, dict) or "default_tags" in written:
+                return True
+        return False
 
     @staticmethod
     def _path(module: str) -> tuple[str, ...] | None:
@@ -688,6 +703,33 @@ def launch_template(i: Instance, side: Side) -> tuple[Instance | None, str | Non
     (template, FIRST) says that it gets this template's first version, and would not get a second
     one: true of a new group, but it hides a change to an existing one.
     """
+    found, block = _templates_named(i, side)
+    if len({str(t.values.get("instance_type")) for t in found}) != 1:
+        return None, "instance_type"
+    versions = {_version(block, t.values) for t in found}
+    if versions == {"newest"}:
+        return found[0], None
+    return (found[0], FIRST) if versions == {FIRST} else (None, "launch template version")
+
+
+def templates_of(group: Instance, side: Side) -> list[Instance] | None:
+    """The launch templates an Auto Scaling group starts from, whatever their type and version;
+    None if one is not known. Their tags protect the group also where its policy lists the types."""
+    # A group has exactly one of the three. The plan of a new one leaves out a policy it has not.
+    if not any(group.values.get(key) for key in POLICY[:2]):
+        other = "launch_configuration"  # it has no tags
+        written = side.config.expression(group, other) if side.config else None
+        return [] if group.values.get(other) or written else None
+    overrides = nested(nested(group.values.get(POLICY[0])).get(POLICY[1])).get("override") or []
+    if not isinstance(overrides, list) or any(
+        not isinstance(o, dict) or o.get(POLICY[2]) for o in overrides
+    ):
+        return None  # a type may have a launch template of its own
+    return _templates_named(group, side)[0] or None
+
+
+def _templates_named(i: Instance, side: Side) -> tuple[list[Instance], dict]:
+    """(the launch templates that `i` may name, its block that names them)."""
     path = POLICY if i.values.get(POLICY[0]) else POLICY[1:2]
     keys = ("launch_template_id", "launch_template_name") if path is POLICY else ("id", "name")
     block: dict = i.values
@@ -709,12 +751,7 @@ def launch_template(i: Instance, side: Side) -> tuple[Instance | None, str | Non
         found = _referenced(i, named, "aws_launch_template", side) if side.config else []
         if not found and i.values.get(path[0]) and not set(keys) & set(block):  # it is being made
             found = _made(i, side, "aws_launch_template", named)
-    if len({str(t.values.get("instance_type")) for t in found}) != 1:
-        return None, "instance_type"
-    versions = {_version(block, t.values) for t in found}
-    if versions == {"newest"}:
-        return found[0], None
-    return (found[0], FIRST) if versions == {FIRST} else (None, "launch template version")
+    return found, block
 
 
 def _version(block: dict, template: dict) -> str | None:

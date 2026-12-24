@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 MAX_CHARS = 1_000_000
 MAX_DEPTH = 64
@@ -70,6 +70,10 @@ class Token:
     value: str
     line: int
     parts: tuple[Part, ...] = ()
+    # Where it is in the text, with each line ending counted as one character. Only for tokens that
+    # are not inside a string, and only for `core/hcl.py`, which edits there.
+    start: int = field(default=0, compare=False)
+    end: int = field(default=0, compare=False)
 
 
 @dataclass(frozen=True)
@@ -122,7 +126,7 @@ class _Lexer:
                 if interpolation:
                     raise self.error("unterminated interpolation")
                 return out
-            c = s[self.i]
+            c, start = s[self.i], self.i
             if c in " \t":
                 self.i += 1
             elif c == "\n":
@@ -147,14 +151,14 @@ class _Lexer:
                 out.append(self._heredoc(depth))
                 out.append(Token("newline", "\n", self.line - 1))
             elif m := NUMBER.match(s, self.i):
-                out.append(Token("number", m.group(), self.line))
+                out.append(Token("number", m.group(), self.line, start=start, end=m.end()))
                 self.i = m.end()
             elif m := IDENT.match(s, self.i):
-                out.append(Token("ident", m.group(), self.line))
+                out.append(Token("ident", m.group(), self.line, start=start, end=m.end()))
                 self.i = m.end()
             elif op := next((o for o in OPS3 + OPS2 if s.startswith(o, self.i)), None):
-                out.append(Token("op", op, self.line))
                 self.i += len(op)
+                out.append(Token("op", op, self.line, start=start, end=self.i))
             elif c in OPS1:
                 self.i += 1
                 if c == "{":
@@ -163,7 +167,7 @@ class _Lexer:
                     if interpolation and braces == 0:
                         return out
                     braces -= 1
-                out.append(Token("op", c, self.line))
+                out.append(Token("op", c, self.line, start=start, end=self.i))
             else:
                 raise self.error(f"unexpected character {c!r}")
 
@@ -222,12 +226,13 @@ class _Lexer:
             raise self.error("escape is out of range") from exc
 
     def _quoted(self, depth: int) -> Token:
-        line = self.line
+        line, start = self.line, self.i
         self.i += 1
-        return Token("template", '"', line, self.template(depth, quoted=True))
+        parts = self.template(depth, quoted=True)
+        return Token("template", '"', line, parts, start, self.i)
 
     def _heredoc(self, depth: int) -> Token:
-        line, s = self.line, self.s
+        line, s, first = self.line, self.s, self.i
         m = HEREDOC.match(s, self.i)
         if not m:
             raise self.error("heredoc must be <<MARKER or <<-MARKER followed by a newline")
@@ -245,7 +250,7 @@ class _Lexer:
         parts = body.template(depth, quoted=False)
         self.line = line + 1 + s.count("\n", start, pos) + 1
         self.i = end + 1
-        return Token("template", "<<", line, parts)
+        return Token("template", "<<", line, parts, first, end)
 
 
 class _Parser:

@@ -79,6 +79,24 @@ class Sources:
         return found[0] if len(found) == 1 else None
 
 
+def file_of(files: Mapping[str, str | None], name: str) -> str | None:
+    """The file of the top directory that has the one block `type.name`; None if there is none, if
+    there is more than one (an override file), or if it is JSON or not certain."""
+    found = []
+    for path, text in sorted(files.items()):
+        if "/" in path or not path.endswith((*NATIVE, *JSON)):
+            continue
+        parse = hclparse.parse_json if path.endswith(JSON) else hclparse.parse_native
+        try:
+            items = parse(text) if text is not None else None
+        except hclparse.HCLSyntaxError:
+            items = None
+        if items is None:
+            return None
+        found += [path for i in items if i.name == "resource" and ".".join(i.labels) == name]
+    return found[0] if len(found) == 1 and found[0].endswith(NATIVE) else None
+
+
 def declares(files: Mapping[str, str | None], config: Config | None, root: str) -> bool:
     """Whether the code in `root` has everything that the plan's root module has."""
     there = _declared(files).get(root)
