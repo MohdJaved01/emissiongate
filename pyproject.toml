@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "emissiongate"
-version = "0.3.0"
+version = "0.4.0"
 description = "Carbon at merge time: finds cloud waste, quantifies kgCO2e per resource, delivers the fix as a pull request."
 readme = "README.md"
 requires-python = ">=3.12"
