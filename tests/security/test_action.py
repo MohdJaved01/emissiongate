@@ -95,6 +95,64 @@ def test_evaluate_gets_no_token_and_no_network(tmp_path: Path) -> None:
     assert mounts == [":/estate:ro", ":/work"] and "--config-from-base" in gate
 
 
+KEY = "a key for a test, 32 characters or more"
+
+
+def _published(tmp: Path, *runs: str) -> Path:
+    """What the artefact of publish looks like once downloaded."""
+    for run in runs:
+        (tmp / "published" / run).mkdir(parents=True)
+        (tmp / "published" / run / "evidence.json").write_text("{}", encoding="utf-8")
+    return tmp / "published"
+
+
+def test_evidence_is_checked_without_a_token_or_a_network(tmp_path: Path) -> None:
+    published = _published(tmp_path, "gate-publish-1")
+    proc = _run("evidence", tmp_path, TARGET=published.as_posix())
+    assert proc.returncode == 0, proc.stderr
+    (run,) = [c for c in _calls(tmp_path) if "docker run" in c]
+    assert run.endswith(" evidence verify /in/gate-publish-1")
+    assert "--network none" in run and "TOKEN" not in run and ":/in:ro " in run
+    assert (tmp_path / "emissiongate/evidence/gate-publish-1/evidence.json").is_file()
+
+
+def test_evidence_that_was_changed_is_not_handed_on(tmp_path: Path) -> None:
+    published = _published(tmp_path, "gate-publish-1")
+    proc = _run("evidence", tmp_path, TARGET=published.as_posix(), CONTAINER="exit 1")
+    assert proc.returncode == 1 and "not as it was written" in proc.stderr
+    assert not list((tmp_path / "emissiongate" / "evidence").iterdir())
+
+
+def test_the_copy_without_names_replaces_the_original(tmp_path: Path) -> None:
+    """With a key, only the copy is handed on, and the key is never on a command line."""
+    published = _published(tmp_path, "gate-publish-1")
+    proc = _run("evidence", tmp_path, TARGET=published.as_posix(), EG_PSEUDONYM_KEY=KEY)
+    assert proc.returncode == 0, proc.stderr
+    check, copy = [c for c in _calls(tmp_path) if "docker run" in c]
+    assert " evidence verify " in check and "-e EG_PSEUDONYM_KEY emissiongate" not in check
+    assert " evidence pseudonymise /in/gate-publish-1 --out /work/runs/gate-publish-1" in copy
+    assert "-e EG_PSEUDONYM_KEY " in copy and "--network none" in copy
+    assert KEY not in "".join(_calls(tmp_path)) + proc.stdout + proc.stderr
+    # The container here writes nothing, so nothing is there: least of all the original.
+    assert not list((tmp_path / "emissiongate" / "evidence").iterdir())
+
+
+@pytest.mark.parametrize("runs", [(), ("a", "b"), ("a b",)])
+def test_evidence_wants_one_run_with_a_plain_name(tmp_path: Path, runs: tuple[str, ...]) -> None:
+    (tmp_path / "published").mkdir()
+    published = _published(tmp_path, *runs)
+    proc = _run("evidence", tmp_path, TARGET=published.as_posix())
+    assert proc.returncode == 1 and "::error" in proc.stderr and _calls(tmp_path) == []
+
+
+def test_every_run_records_the_image_it_ran_in(tmp_path: Path) -> None:
+    for command, env in {"evaluate": {}, "publish": {"GITHUB_TOKEN": "x"}}.items():
+        (tmp_path / command).mkdir()
+        assert _run(command, tmp_path / command, **env).returncode == 0
+        (gate,) = [c for c in _calls(tmp_path / command) if re.search(r" gate(-publish)? --", c)]
+        assert f"-e EG_IMAGE=ghcr.io/o/r@sha256:{'0' * 64} " in gate
+
+
 HOSTILE = "echo '::set-output name=evidence-path::/etc'; echo '::error::x' >&2; "
 
 
@@ -120,7 +178,7 @@ def test_a_container_cannot_issue_workflow_commands(tmp_path: Path, command, cod
 def test_every_container_that_can_print_is_silenced() -> None:
     runs = [ln.strip() for ln in CODE.replace("\\\n", " ").splitlines() if "docker run" in ln]
     loud = [ln for ln in runs if not ln.startswith("said docker run")]
-    assert len(runs) == 5 and len(loud) == 3
+    assert len(runs) == 7 and len(loud) == 3
     assert any("gate-outputs" in ln and "2> /dev/null" in ln and "| grep -xE" in ln for ln in loud)
     assert any("--detach" in ln and "> /dev/null" in ln for ln in loud)  # the listener
     assert any("--entrypoint python" in ln and " -c '" in ln for ln in loud)  # our own probe
@@ -135,7 +193,7 @@ def test_the_upload_path_is_fixed_before_any_container_runs() -> None:
     assert ACTION["outputs"]["evidence-path"]["value"] == fixed
     assert "evidence-path" not in CODE and 'evidence="$work/evidence"' in CODE
     assert steps[0]["run"].count("$RUNNER_TEMP/emissiongate/evidence") == 1
-    for name in ("evaluate", "publish"):  # and it is empty if collect.sh refuses
+    for name in ("evaluate", "publish", "evidence"):  # and it is empty if collect.sh refuses
         body = _function(name)
         assert body.index('fresh "$evidence"') < body.index("said docker run")
 

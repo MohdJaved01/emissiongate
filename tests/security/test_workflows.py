@@ -167,6 +167,7 @@ def test_zizmor_suppressions_are_the_reviewed_ones() -> None:
     }
     assert found == {
         ("emissiongate-publish.yml", "dangerous-triggers"),
+        ("emissiongate-evidence.yml", "dangerous-triggers"),
         ("ci.yml", "self-repository"),
     }, found
 
@@ -213,10 +214,11 @@ def test_the_example_workflows_use_the_action_as_it_expects() -> None:
             re.findall(r"emissiongate@([0-9a-f]{40}) # (v\d+\.\d+\.\d+)\n", path.read_text())
         )
         used[step["with"]["command"]] = step["with"]
-        checkout = steps[0]["with"]
-        assert checkout["persist-credentials"] is False
-        assert checkout["path"] == step["with"]["path"]
-    assert set(used) == {"evaluate", "publish"}
+        source = steps[0]["with"]
+        assert source["path"] == step["with"]["path"]
+        if step["with"]["command"] != "evidence":  # which reads an artefact, and no checkout
+            assert source["persist-credentials"] is False
+    assert set(used) == {"evaluate", "publish", "evidence"}
     assert len(pins) == 1  # evaluate and publish must be the same release, by its full SHA
     assert "github-token" in used["publish"] and "github-token" not in used["evaluate"]
 
@@ -239,6 +241,34 @@ def test_the_plan_json_example_keeps_the_plan_on_the_runner() -> None:
         example
     )
     assert steps[-1]["with"]["plan-json"] == "${{ runner.temp }}/plan.json"
+
+
+def test_the_evidence_example_signs_only_what_was_checked() -> None:
+    """The job with a cloud credential has no way to write to the repository and runs nothing from a
+    pull request; a run whose check failed is kept too."""
+    example, publish = (_load(EXAMPLES / f"emissiongate-{x}.yml") for x in ("evidence", "publish"))
+    assert _on(example) == {
+        "workflow_run": {"workflows": [publish["name"]], "types": ["completed"]}
+    }
+    assert example["permissions"] == {}
+    (job,) = example["jobs"].values()
+    assert job["permissions"] == {
+        "actions": "read",
+        "id-token": "write",
+        "attestations": "write",
+    }
+    assert ".github/workflows/emissiongate-publish.yml" in job["if"] and "success" not in job["if"]
+    download, check, sign, role, store = job["steps"]
+    action = yaml.safe_load((ROOT / "action.yml").read_text(encoding="utf-8"))
+    upload = action["runs"]["steps"][-1]["with"]
+    assert "'publish-{0}'" in upload["name"]
+    assert download["with"]["pattern"] == "emissiongate-publish-*"
+    assert check["with"]["command"] == "evidence" and "github-token" not in check["with"]
+    checked = "${{ steps.evidence.outputs.evidence-path }}"
+    assert sign["uses"].startswith("actions/attest@")
+    assert sign["with"] == {"subject-path": f"{checked}/*/evidence.json"}
+    assert "github.token" not in str([check, sign, role, store])
+    assert store["env"]["EVIDENCE"] == checked and "${{" not in store["run"]
 
 
 def test_ci_lints_every_workflow_it_ships() -> None:

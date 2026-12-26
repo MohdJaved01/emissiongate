@@ -1,0 +1,65 @@
+# EmissionGate, optional: keep the evidence (docs/EVIDENCE.md). Needs EmissionGate 0.6.0 or later.
+# After every publish: check what it left, sign it, and store it in a bucket nobody can delete from.
+# A workflow of its own, so the job that holds GitHub's token never holds a cloud credential.
+name: emissiongate-evidence
+
+on:
+  # Nothing from a pull request is checked out or run here.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [emissiongate-publish]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: emissiongate-evidence-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  keep:
+    # Publish also ends in failure when the check fails, and that run is part of the record too.
+    if: >-
+      github.event.workflow_run.path == '.github/workflows/emissiongate-publish.yml' &&
+      github.event.workflow_run.conclusion != 'cancelled' &&
+      github.event.workflow_run.conclusion != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read # read the artefact of publish
+      id-token: write # the signing certificate, and the role in AWS
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          pattern: emissiongate-publish-*
+          merge-multiple: true
+          path: published
+      - uses: MohdJaved01/emissiongate@9654e0f3416f7ccd2067dee36512f361788c3b65 # v0.4.0
+        id: evidence
+        with:
+          command: evidence
+          path: published
+          data-origin: customer # as in the other two workflows
+          pseudonym-key: ${{ secrets.EMISSIONGATE_PSEUDONYM_KEY }} # leave it out to keep the names
+      # In a public repository the signature is in Sigstore's public log: with the repository's name and
+      # the hash, never the content. Without GitHub's attestations, sign with your own key: EVIDENCE.md.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: sign
+        with:
+          subject-path: ${{ steps.evidence.outputs.evidence-path }}/*/evidence.json
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.EMISSIONGATE_EVIDENCE_ROLE }} # may only s3:PutObject there
+          aws-region: ${{ vars.EMISSIONGATE_EVIDENCE_REGION }}
+      - name: Store it (the bucket has Object Lock with a default retention)
+        env:
+          EVIDENCE: ${{ steps.evidence.outputs.evidence-path }}
+          SIGNATURE: ${{ steps.sign.outputs.bundle-path }}
+          BUCKET: ${{ vars.EMISSIONGATE_EVIDENCE_BUCKET }}
+        run: |
+          run="$(basename "$(dirname "$(find "$EVIDENCE" -mindepth 2 -maxdepth 2 -name evidence.json)")")"
+          cp "$SIGNATURE" "$EVIDENCE/$run.sigstore.json"
+          aws s3 cp --recursive --no-progress --checksum-algorithm SHA256 \
+            "$EVIDENCE" "s3://$BUCKET/$GITHUB_REPOSITORY/"

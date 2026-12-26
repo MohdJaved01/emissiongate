@@ -4,6 +4,7 @@
 #   action.sh evaluate       plan the pull request, or read the plans given, and write the evaluation:
 #                            no token, no network
 #   action.sh publish        comment and set the check: the token, and GitHub's API only
+#   action.sh evidence       check what publish left, before it is signed and stored: no token, no network
 #   action.sh check-egress   prove the publish network's restriction; no token needed (CI)
 #
 # Settings come from the environment, set by action.yml. What the container writes is untrusted until
@@ -129,7 +130,7 @@ evaluate() {
   fresh "$evidence"
   said docker run "${locked[@]}" --network none -v "$estate:/estate:ro" -v "$work/out:/work" \
     ${telemetry[@]+"${telemetry[@]}"} ${org[@]+"${org[@]}"} ${plans[@]+"${plans[@]}"} \
-    -e EG_DATA_ORIGIN -e EG_COUNTRY_ISO "$img" \
+    -e EG_DATA_ORIGIN -e EG_COUNTRY_ISO -e "EG_IMAGE=$img" "$img" \
     gate --ci --config-from-base --estate-dir /estate --base "$BASE_SHA" --head "$HEAD_SHA" \
     --pr "$PR_NUMBER" --repo "${GITHUB_REPOSITORY:?}" ${options[@]+"${options[@]}"} || code=$?
   report "$img" refused  # the ledger is kept also when the run failed
@@ -306,7 +307,8 @@ publish() {
   fi
   said docker run "${locked[@]}" ${network[@]+"${network[@]}"} -v "$trusted:/estate:ro" \
     -v "$evaluation:/evaluation:ro" -v "$work/out:/work" ${ca[@]+"${ca[@]}"} ${org[@]+"${org[@]}"} \
-    -e GITHUB_TOKEN -e EG_MEMBERS_TOKEN -e "GITHUB_API_URL=$api_url" -e EG_DATA_ORIGIN "$img" \
+    -e GITHUB_TOKEN -e EG_MEMBERS_TOKEN -e "GITHUB_API_URL=$api_url" -e EG_DATA_ORIGIN \
+    -e "EG_IMAGE=$img" "$img" \
     gate-publish --evaluation /evaluation --repo "${GITHUB_REPOSITORY:?}" --head-sha "$HEAD_SHA" \
     --base-branch "$BASE_BRANCH" --report "$REPORT" --config-repo /estate || code=$?
   # No result: refused, or (exit 0) the pull request has moved on and nothing was published.
@@ -314,9 +316,32 @@ publish() {
   return "$code"
 }
 
+evidence() {  # what publish left is checked, and with a key copied without names, before anyone signs it
+  [ -z "${GITHUB_TOKEN:-}${EG_MEMBERS_TOKEN:-}" ] || fail "evidence needs no token"
+  local source img run runs
+  source="$(realpath -e "${TARGET:?}")" || fail "path is missing: was the artefact of publish downloaded?"
+  runs="$(find "$source" -mindepth 2 -maxdepth 2 -type f -name evidence.json)"
+  [ "$(grep -c . <<< "$runs")" = 1 ] || fail "path must hold the evidence of one run"
+  run="$(basename "$(dirname "$runs")")"
+  [[ "$run" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "the run has an unexpected name"
+  img="$(image)"
+  fresh "$work/out"
+  fresh "$evidence"
+  said docker run "${locked[@]}" --network none -v "$source:/in:ro" "$img" evidence verify "/in/$run" \
+    || fail "the evidence is not as it was written"
+  if [ -n "${EG_PSEUDONYM_KEY:-}" ]; then
+    mkdir -p "$work/out/runs"
+    said docker run "${locked[@]}" --network none -v "$source:/in:ro" -v "$work/out:/work" -e EG_PSEUDONYM_KEY \
+      "$img" evidence pseudonymise "/in/$run" --out "/work/runs/$run" || fail "the copy without names was not made"
+    source="$work/out/runs"
+  fi
+  "$here/collect.sh" "$source" "$evidence"
+}
+
 case "${1:-}" in
   evaluate) evaluate ;;
   publish) publish ;;
+  evidence) evidence ;;
   check-egress)
     img="$(image)"
     restricted_network
@@ -327,5 +352,5 @@ case "${1:-}" in
     network=()
     if (probe "$img") 2> /dev/null; then fail "the egress probe is blind"; fi
     ;;
-  *) fail "command must be evaluate or publish" ;;
+  *) fail "command must be evaluate, publish or evidence" ;;
 esac
