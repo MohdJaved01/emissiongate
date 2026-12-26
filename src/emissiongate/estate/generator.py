@@ -18,9 +18,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-import pyarrow as pa
-import pyarrow.parquet as pq
-
 from emissiongate.contracts import GroundTruthEntry
 from emissiongate.core import energy
 from emissiongate.core.factors import Factors
@@ -379,23 +376,30 @@ def _cur_rows(spec: Spec, tel: dict) -> list[dict]:
     return rows
 
 
-CUR_SCHEMA = pa.schema(
-    [
-        ("line_item_usage_start_date", pa.timestamp("us", tz="UTC")),
-        ("line_item_resource_id", pa.string()),
-        ("resource_id", pa.string()),
-        ("line_item_product_code", pa.string()),
-        ("product_region", pa.string()),
-        ("product_instance_type", pa.string()),
-        ("line_item_usage_type", pa.string()),
-        ("line_item_usage_amount", pa.float64()),
-        ("cost_usd_synthetic", pa.float64()),
-        ("resource_tags", pa.string()),
-        ("storage_class", pa.string()),
-        ("synthetic", pa.bool_()),
-    ],
-    metadata={"synthetic": "true", "generator": "emissiongate estate"},
-)
+def _write_cur(rows: list[dict], path: Path) -> None:
+    """The billing export. Only this needs pyarrow, so only this imports it."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    schema = pa.schema(
+        [
+            ("line_item_usage_start_date", pa.timestamp("us", tz="UTC")),
+            ("line_item_resource_id", pa.string()),
+            ("resource_id", pa.string()),
+            ("line_item_product_code", pa.string()),
+            ("product_region", pa.string()),
+            ("product_instance_type", pa.string()),
+            ("line_item_usage_type", pa.string()),
+            ("line_item_usage_amount", pa.float64()),
+            ("cost_usd_synthetic", pa.float64()),
+            ("resource_tags", pa.string()),
+            ("storage_class", pa.string()),
+            ("synthetic", pa.bool_()),
+        ],
+        metadata={"synthetic": "true", "generator": "emissiongate estate"},
+    )
+    table = pa.Table.from_pylist(rows, schema=schema)
+    pq.write_table(table, path, compression="zstd", write_statistics=False)
 
 
 def _monthly_kwh(spec: Spec, tel: dict, factors: Factors) -> dict[str, float]:
@@ -536,9 +540,8 @@ def generate(
         path.write_text(_dump(doc), encoding="utf-8", newline="\n")
         outputs.append((f"metrics/{spec.resource_id}.json", path))
         rows.extend(_cur_rows(spec, tel))
-    table = pa.Table.from_pylist(rows, schema=CUR_SCHEMA)
     cur_path = data_dir / "cur" / "usage.parquet"
-    pq.write_table(table, cur_path, compression="zstd", write_statistics=False)
+    _write_cur(rows, cur_path)
     outputs.append(("cur/usage.parquet", cur_path))
     prices = {
         "synthetic": True,
