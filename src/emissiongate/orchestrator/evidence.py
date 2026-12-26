@@ -64,7 +64,8 @@ def write(path: Path, model: BaseModel) -> None:
     path.write_text(model.model_dump_json(indent=1) + "\n", encoding="utf-8", newline="\n")
 
 
-def _files(folder: Path, names: tuple[str, ...] | None) -> list[EvidenceFile]:
+def files(folder: Path, names: tuple[str, ...] | None = None) -> list[EvidenceFile]:
+    """Everything in a run's directory, but the evidence itself."""
     tops = sorted(folder.iterdir()) if names is None else [folder / n for n in names]
     found = [f for top in tops for f in (sorted(top.rglob("*")) if top.is_dir() else [top])]
     return [
@@ -125,7 +126,7 @@ def seal(
         inputs=read,
         ledger_events=events,
         ledger_head=head,
-        files=_files(folder, names),
+        files=files(folder, names),
     )
     write(folder / EVIDENCE, found)
     return folder / EVIDENCE
