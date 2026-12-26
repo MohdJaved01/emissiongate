@@ -988,7 +988,7 @@ def _summary(api: Api) -> str:
 
 
 @respx.mock
-def test_an_evaluation_cannot_say_that_an_environment_is_known_and_empty(tmp_path: Path) -> None:
+def test_leaving_out_the_environment_never_helps(tmp_path: Path) -> None:
     """The figures and tags of an evaluation are as good as the evaluate job; leaving them out is
     never better than saying them."""
     api = Api(author="alice")

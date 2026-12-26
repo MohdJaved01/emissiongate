@@ -30,7 +30,9 @@ reports (a PR comment and a check, not a new PR).
 |---|---|---|
 | decrease, or below `warn_kg_co2e_yr` | ✅ pass | nothing |
 | between `warn` and `ack` thresholds | ✅ pass, with a warning in the comment | reviewer reads it |
-| at or above `ack_kg_co2e_yr` | ❌ "carbon acknowledgement required" | apply a suggestion, **or** add the label `eg/carbon-accepted` **and** submit a pull-request review (Comment or Approve) on the latest commit giving the reason; the same person labels and reviews, and needs write access → the check re-runs and passes, recording who accepted and why. A new push needs a new review (E1) |
+| at or above `ack_kg_co2e_yr` | ❌ "carbon acknowledgement required" | apply a suggestion, **or** add the label `eg/carbon-accepted` **and** submit a pull-request review (Comment or Approve) on the latest commit giving the reason; the same person labels and reviews, and needs write access → the check re-runs and passes, recording who accepted and why. A new push needs a new review (E1). In production it must not be the author, and a policy can ask for more ([CONFIGURATION.md](CONFIGURATION.md#who-may-accept), ADR-0048) |
+| of one environment or directory, at or above the threshold of its rule | the same, for that rule (ADR-0047) | the same |
+| fewer resources with a figure than `gate.min_coverage` | ❌ "not evaluated", with the figures there are (ADR-0050) | make the rest plannable, or change the policy |
 | plan failed or nothing quantifiable | ❌ "not evaluated" with the reason (`gate.not_evaluated_conclusion: failure`, the shipped default; `neutral` is allowed, but GitHub counts neutral as passing a required check — ADR-0022) | fix the plan, or make it plannable |
 
 4. The gate never pushes to the branch, never merges, and never decides. Whether a failing check blocks
@@ -156,6 +158,7 @@ so is a node group without `instance_types`, although AWS has a default. A chang
 | PR changes anything under `.github/` | evaluation not trusted (the PR's own workflow files ran it); ledgered; no comment | ❌ fail — a maintainer merges workflow changes on their own |
 | PR targets a branch other than the default, or another open PR on the same commit does, or changes `.github/` | the check is per commit, so it cannot be trusted; ledgered; no comment | ❌ fail (ADR-0022) |
 | GitHub API error creating the check run | ledgered; a required check stays pending, so merge stays blocked | — |
+| the platform does not say who accepted, or whether they may | ledgered; nobody has accepted, and the comment says so | ❌ fail |
 | resource protected, or without a required tag | no suggestion, noted in the comment; it is still measured (ADR-0033) | unaffected |
 | suggestion fails its plan, or its plan does not have the effect the figure is for | suggestion dropped, noted in the ledger (ADR-0040) | unaffected |
 

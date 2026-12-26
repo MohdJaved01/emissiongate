@@ -10,10 +10,12 @@ Applies to everything under `llm/`. The root `AGENTS.md` still applies; this fil
   number, and outcome (`valid`, `reasked`, `fallback`).
 - One re-ask with the validation error, then return `None` so the caller takes the deterministic path.
 - Prompts are Jinja templates in `prompts/`. They receive typed facts and the allowed options; they never
-  receive raw CUR rows, secrets, or numbers the model is expected to restate.
+  receive raw CUR rows, secrets, or numbers the model is expected to restate. Text from a repository (tags,
+  names, errors) goes through `facts.py`, and a new variable in a prompt needs a line in
+  `tests/security/test_prompt_injection.py` (ADR-0051).
 - The numeric-claim scan (digits next to kg, kWh, t, %, $, USD, CO2) runs on every narrative before use.
 - No provider SDKs. `httpx` only. The hosted fallback speaks the OpenAI-compatible Chat Completions API
-  and is disabled unless `EG_LLM_PROVIDER=openai_compat`.
+  and is not built yet. The policy names the providers and hosts that may be asked (`llm`).
 
 ## Code Review Rules
 

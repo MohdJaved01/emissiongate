@@ -31,6 +31,10 @@ suppressions:
 | `gate.ack_kg_co2e_yr` | net change per year that needs a human's acknowledgement | 100 |
 | `gate.ack_label` | the label that, with a review, acknowledges | `eg/carbon-accepted` |
 | `gate.not_evaluated_conclusion` | `failure` or `neutral`. GitHub counts `neutral` as passing | `failure` |
+| `gate.min_coverage` | share of the changed resources with an energy use of their own that must have a figure, 0 to 1. Below it: not evaluated | 0 |
+| `gate.approval` | what every acceptance must meet, see [below](#who-may-accept) | a reason of 10 characters |
+| `gate.rules` | stricter for some environments or directories, see [below](#rules-for-a-part) | production: not the author |
+| `gate.break_glass` | who may let an increase through in an incident, see [below](#break-glass) | nobody |
 | `gate.assumed_utilisation_band` | lowest and highest load assumed without telemetry | `[0.10, 0.90]` |
 | `gate.assumed_gpu_utilisation` | GPU load assumed without telemetry | 0.50 |
 | `gate.max_suggestions` | suggestions in one comment, 0 to 20 | 3 |
@@ -39,7 +43,7 @@ suppressions:
 | `required_tags` | a resource without one is protected; **added** to the defaults | Environment, Owner |
 | `protected_tags` | resources that are never touched (`refuse`) or only partly (`restrict`); **added** | [`policy.yaml`](../src/emissiongate/data/policy.yaml) |
 | `projects` | the directories that are planned on their own, see [below](#several-projects); at most 200. Not in an organisation's file | found by the gate |
-| `suppressions` | suggestions you do not want, until a date or for good. `resource_id` is the address in the code, `intervention` is `*` or one of `rightsize`, `schedule`, `graviton`, `storage_tier`, `time_shift`; **added** | none |
+| `suppressions` | suggestions you do not want, until a date. Each needs an `owner`, a `reason` and `until`, its last day. `resource_id` is the address in the code, `intervention` is `*` or one of `rightsize`, `schedule`, `graviton`, `storage_tier`, `time_shift`; **added** | none |
 
 Tags and suppressions limit what the gate **suggests**, never what it measures: a protected resource
 still counts in the net change. With `count` or `for_each`, one protected instance protects the block
@@ -66,6 +70,83 @@ something you wrote.
 
 Outside the Action, `emissiongate gate` reads the file only with `--config-from-base`, and says so when it
 does not.
+
+## Who may accept
+
+An acceptance is always the label and a review with a reason, on the last commit, by one person with write access
+([GATE.md](GATE.md#1-how-it-behaves--one-pull-request-start-to-finish)). `approval` asks for more, under `gate` for every acceptance or in a rule for a part:
+
+```yaml
+gate:
+  approval:
+    min_reason_chars: 20
+    ticket: "OPS-#" # `#` is a number: the reason must have OPS-12, for example
+    separation_of_duties: true # whoever accepts did not open the pull request
+    approvers:
+      teams: [platform-leads] # short names, in the repository's organisation
+      users: [alex]
+```
+
+**Teams need a token.** `github.token` cannot read who is in a team. Give the publish step `members-token`, an installation token of a GitHub App
+with *Members: read* and nothing else. Without it nobody counts as a member, and the comment says that the acceptance does not count.
+
+## Rules for a part
+
+A rule covers resources by the value of their `Environment` tag, by the directory of their project, or by both. It can have lower thresholds, ask more of whoever
+accepts, or both:
+
+```yaml
+gate:
+  rules:
+    - name: production
+      environments: [prod, production, prd, live]
+      ack_kg_co2e_yr: 50
+      approval: {separation_of_duties: true}
+    - name: network
+      paths: [envs/network] # with every directory below it; `.` is all of them
+      approval: {approvers: {teams: [network-owners]}}
+```
+
+- The net change of what a rule covers is compared with the rule's threshold, besides that of the whole pull request. All rules apply; none takes
+  back what another asks.
+- **A resource whose `Environment` tag is missing or not readable is covered by every rule for an environment.** The same goes for a plan made elsewhere that does
+  not say its directory.
+- **The package has the rule `production`: the author cannot accept their own increase there.** If you work alone, replace it with a rule of the same name
+  ([example](../examples/policies/one-person/config.yml)).
+
+## Break-glass
+
+```yaml
+gate:
+  break_glass:
+    label: eg/break-glass # the default
+    teams: [on-call]
+```
+
+In an incident, one of these people adds the label and submits a review with a reason. They may be the author, and the other rules for an acceptance do not
+apply. The comment, the check and the ledger say that it was break-glass. It covers an increase, not a change that could not be evaluated.
+
+## Test a policy
+
+```bash
+emissiongate policy test tests.yml --config .emissiongate/config.yml --org-config org/
+```
+
+```yaml
+version: 1
+cases:
+  - name: the author cannot accept in production
+    author: sam
+    changes: [{environment: prod, path: envs/app, kg_co2e_yr: 150}]
+    accepted: {by: sam, teams: [], reason: a second node for the launch}
+    expect: {status: ack_required, check: failure}
+  - name: a payments resource gets no suggestion
+    tags: {Environment: dev, Owner: web, Team: payments}
+    expect: {suggestions: []}
+```
+
+A change without `kg_co2e_yr` has no figure, and one without `environment` has no readable tag. Exit code 1 means that a case came out otherwise, and 2 that a file
+cannot be read. [`examples/policies/`](../examples/policies/) has a policy for one person, for a team and for an organisation, with their cases.
 
 ## Several projects
 
@@ -115,14 +196,24 @@ workflows, pinned like any other dependency:
           # the other inputs stay as they are
 ```
 
-The order is: the package's defaults, then the organisation's file, then the repository's. **A repository
-can still raise a threshold its organisation set.** Limits that a repository cannot pass are planned (E5);
-until then, protect `.emissiongate/` with CODEOWNERS. In the workflow on `pull_request`, avoid a secret for
+The order is: the package's defaults, then the organisation's file, then the repository's. **A repository can only make it
+stricter**; a file that does not is refused, and the message says which key. To leave room, add limits to the organisation's file:
+
+```yaml
+limits:
+  ack_kg_co2e_yr: 500 # the highest a repository may set
+```
+
+Break-glass and `neutral` for a change that was not evaluated can only come from the organisation. A repository's rules must have names of their
+own. `emissiongate policy validate org/config.yml` checks the file.
+
+Put both files under CODEOWNERS, for example `/.emissiongate/ @your-org/platform-leads`, and require a review by code owners in branch
+protection: whoever can change the policy can change what it asks. In the workflow on `pull_request`, avoid a secret for
 a private configuration repository: a pull request can change that workflow. A public or internal
 repository needs none.
 
 ## Replacing every default
 
 `.emissiongate/policy.yaml` and `suppressions.yaml`, the older way, still replace the whole default file. They
-have no strict schema, and they do not follow later changes of the defaults. They cannot be used together
+must have every guardrail (`emissiongate policy validate policy.yaml` checks that), and they do not follow later changes of the defaults. They cannot be used together
 with a `config.yml` or an organisation's file: the gate refuses the mixture.

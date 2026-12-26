@@ -4,6 +4,32 @@ What changes for people who use EmissionGate. Versions follow [semantic versioni
 before 1.0 a minor version may break things, and says so here. A release cannot be made without a section
 in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
+## [Unreleased]
+
+A policy can say who accepts an increase, and an organisation's policy holds in every repository. Evaluate and publish must be the same
+version.
+
+### Added
+
+- **Who may accept.** A policy can ask for someone other than the author, named people or teams, a ticket, and a longer reason
+  ([how](docs/CONFIGURATION.md#who-may-accept)). Teams need the new input `members-token`.
+- **Rules for a part.** Lower thresholds and other people for an environment or a directory ([how](docs/CONFIGURATION.md#rules-for-a-part)).
+- **Break-glass** for the people a policy names. The comment, the check and the ledger show that it was used.
+- **`gate.min_coverage`**: a change with too few figures counts as not evaluated.
+- **`emissiongate policy test`** tries a policy on made-up changes, and `policy validate` checks an organisation's file or a whole `policy.yaml`.
+  [`examples/policies/`](examples/policies/) has three to start from.
+- For the sweep: `EG_LLM_PROVIDER=none`, and the policy says which model provider and which machine may be asked.
+
+### Changed
+
+- **In production the author can no longer accept their own increase**, and neither where a resource has no readable `Environment` tag. If you work alone,
+  [replace the rule](examples/policies/one-person/config.yml).
+- **A repository can no longer raise what its organisation set.** Add `limits` to the organisation's file to leave room.
+- A reason needs at least 10 characters.
+- A suppression needs an `owner`, a `reason` and a last day, `until`. The comment says when one has ended.
+- `policy.yaml` and `suppressions.yaml` are read strictly. A copy of the whole `policy.yaml` must lose `gate.watch_paths`, which did nothing.
+- The sweep's prompts no longer contain free text from tags, names or errors.
+
 ## [0.4.0]
 
 The figures say how sure they are, and you can check them. Evaluate and publish must be the same version. The methodology has not
