@@ -15,9 +15,9 @@ wants, and is where a request for erasure cannot be met.
 - **We write down which personal data there is** ([EVIDENCE.md](../EVIDENCE.md#personal-data)): logins of people who accepted or tried to, their reasons, and the owners and
   reasons of suppressions. The customer decides how long to keep them; the Action has `retention-days`.
 - **`emissiongate evidence pseudonymise` makes a copy without names.** Each person becomes a pseudonym made with a key that the customer keeps (HMAC-SHA-256), so the same person
-  is the same pseudonym in every run. Reasons are removed. The comment is left out: it is on the pull request.
+  is the same pseudonym in every run. Reasons are removed, and so are the platform's error messages, which can quote a login. The comment is left out: it is on the pull request.
 - **The copy is evidence of its own**: it has a new chain, can be verified and replayed, and names the hash of the original it was made from.
-- **It fails closed.** A run that was changed is not copied, a key shorter than 32 characters is refused, and if any known name is left in any file, nothing is written.
+- **It fails closed.** A run that was changed is not copied, a key shorter than 32 characters is refused, and if any known name is left as a word in any other field, nothing is written.
 - **The example stores the copy** when the key is set, not the original.
 
 ## Consequences
@@ -25,7 +25,8 @@ wants, and is where a request for erasure cannot be met.
 - **Pseudonymous is not anonymous.** Who has the key can work out a person from a list of logins, and the pull request's number leads to the page on GitHub that shows who
   accepted. Destroying the key ends the first, not the second.
 - The repository's name, the pull request's number and the commit stay, because without them the evidence is about nothing.
-- A name inside a resource's own name or in a file path is not found, because nothing says that it is one.
+- The names of resources, projects, teams, environments and rules, and file paths, stay as they are, also if one is a person's name: nothing says that it is.
+- Because it fails closed, a login that is an ordinary word can stop a copy when a sentence uses that word. The message says where.
 
 ## Alternatives
 

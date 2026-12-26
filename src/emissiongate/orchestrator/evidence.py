@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -41,6 +43,9 @@ from emissiongate.core.policy import Policy, PolicyError
 EVIDENCE, INPUTS, LEDGER = "evidence.json", "inputs.json", "ledger.sqlite"
 RESULT, EVALUATION, COMMENT = "gate_result.json", "evaluation.json", "comment.md"
 KEPT = "evaluation"  # in a publish run: a copy of the evaluate run it is about
+# What an evaluate run leaves, and nothing else: whatever is beside it is never copied.
+OF_EVALUATE = (EVIDENCE, INPUTS, RESULT, EVALUATION, COMMENT, LEDGER, "prediction.json")
+_BLOB = re.compile(r"[0-9a-f]{64}\.json")
 MAX_FILES, MAX_BYTES = 5000, 64 * 1024 * 1024
 MAX_JSON = 32 * 1024 * 1024
 _NAME = r"[A-Za-z0-9][A-Za-z0-9._-]{0,120}"
@@ -134,27 +139,56 @@ def seal(
 
 def keep_evaluation(run_dir: Path, evaluation: Path) -> str | None:
     """Copy the evaluate run beside the publish run that is about it, so one directory has the whole
-    record. Returns why it was not copied. It is the pull request's side of the gate: only plain
-    files with plain names, and never more than the caps."""
-    source, total = evaluation.parent, 0
-    found = [f for f in sorted(source.rglob("*")) if not f.is_dir() or f.is_symlink()]
-    names = [f.relative_to(source).as_posix() for f in found]
-    if len(found) > MAX_FILES:
-        return "it has too many files"
-    for f, name in zip(found, names, strict=True):
-        if f.is_symlink() or not f.is_file() or not _PATH.fullmatch(name):
-            return "it has something other than plain files"
-        total += f.stat().st_size
-    if total > MAX_BYTES:
-        return "it is too large"
-    for f, name in zip(found, names, strict=True):
-        target = run_dir / KEPT / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(f.read_bytes())
+    record. It comes from the pull request's side of the gate, so only the files that an evaluate
+    run writes are taken, by name, and all of them only if they fit each other. Otherwise just the
+    evaluation is kept, which is what publish decided on. Returns why, for the ledger."""
+    source, kept = evaluation.parent, run_dir / KEPT
+    kept.mkdir(parents=True)
+    (kept / EVALUATION).write_bytes(evaluation.read_bytes())
+    blobs = source / "blobs"
+    try:
+        found = [source / n for n in OF_EVALUATE if n != EVALUATION]
+        found = [f for f in found if f.is_file() and not f.is_symlink()]
+        if blobs.is_dir() and not _is_link(blobs):
+            some = [f for f in sorted(blobs.iterdir()) if _BLOB.fullmatch(f.name)]
+            found += [f for f in some if f.is_file() and not f.is_symlink()]
+        if len(found) > MAX_FILES or sum(f.stat().st_size for f in found) > MAX_BYTES:
+            raise EvidenceError("its record is too large")
+        for f in found:
+            target = kept / f.relative_to(source)
+            target.parent.mkdir(exist_ok=True)
+            target.write_bytes(f.read_bytes())
+        wrong = check(kept).problems
+        if wrong:
+            raise EvidenceError("its record is not as it was written: " + "; ".join(wrong[:3]))
+    except EvidenceError as exc:
+        # All of it was made here a moment ago.
+        shutil.rmtree(kept)
+        kept.mkdir()
+        (kept / EVALUATION).write_bytes(evaluation.read_bytes())
+        return str(exc)[:300]
     return None
 
 
 # ---- reading it again --------------------------------------------------------------------------
+
+
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or path.is_junction()
+
+
+def _tree(folder: Path) -> tuple[set[str], set[str]]:
+    """(the files below a directory, the links there). No link is followed."""
+    found, links = set(), set()
+    for here, dirs, names in os.walk(folder):
+        for name in (*dirs, *names):
+            path = Path(here) / name
+            if _is_link(path):
+                links.add(path.relative_to(folder).as_posix())
+            elif name in names:
+                found.add(path.relative_to(folder).as_posix())
+        dirs[:] = [d for d in dirs if not _is_link(Path(here) / d)]
+    return found, links
 
 
 def _json(path: Path) -> bytes:
@@ -194,19 +228,22 @@ def check(folder: Path) -> Checked:
     found = read(folder)
     problems = []
     listed = {f.path: f for f in found.files}
+    there, links = _tree(folder)
     for path, f in listed.items():
         here = folder / path
-        if not _PATH.fullmatch(path) or here.is_symlink():
+        if not _PATH.fullmatch(path):
             problems.append(f"{path[:120]!r} is not a name this program writes")
-        elif not here.is_file():
+        elif any(path == x or path.startswith(f"{x}/") for x in links):
+            problems.append(f"{path} is a link, or behind one")
+        elif path not in there:
             problems.append(f"{path} is missing")
         elif here.stat().st_size != f.bytes or _sha(here) != f.sha256:
             problems.append(f"{path} was changed")
     if LEDGER not in listed:
         problems.append("it lists no ledger")
     if found.kind in ("evaluate", "publish"):  # the directory is the run's alone
-        there = {f.relative_to(folder).as_posix() for f in folder.rglob("*") if not f.is_dir()}
-        problems += [f"{x[:120]!r} was added" for x in sorted(there - set(listed) - {EVIDENCE})]
+        more = (there | links) - set(listed) - {EVIDENCE}
+        problems += [f"{x[:120]!r} was added" for x in sorted(more)]
     try:
         chain = ledgers.verify(folder / LEDGER, found.ledger_head)
         problems += [f"the ledger: {x}" for x in chain.problems]
@@ -218,7 +255,7 @@ def check(folder: Path) -> Checked:
     except LedgerReadError as exc:
         problems.append(f"the ledger: {exc}")
     inner = None
-    if (folder / KEPT / EVIDENCE).is_file():
+    if f"{KEPT}/{EVIDENCE}" in there:
         inner = check(folder / KEPT)
         problems += [f"the evaluation: {x}" for x in inner.problems]
     return Checked(found, _sha(folder / EVIDENCE), tuple(problems), inner)
@@ -263,13 +300,25 @@ def _replay(folder: Path, factors: Factors) -> Replayed:
     except PolicyError as exc:
         raise EvidenceError(f"its policy cannot be read by this version: {exc}") from None
     of = folder if found.kind == "evaluate" else folder / KEPT
+    copied = found.pseudonymised_from is not None
     if not (of / EVALUATION).is_file():
         raise EvidenceError("the evaluation is not beside it")
     ev = _model(of / EVALUATION, GateEvaluation)
     out = Replayed(result.status, result.net_kg_co2e_yr)
+    events = _events(folder)
+    out.differences += replay.publication(inputs, ev, result, events, policy.gate, copied)
+    if copied and (result.accepted_by or result.not_accepted):
+        out.notes.append("the reasons are not in this copy, so they were not judged again")
     if found.kind == "publish":
-        said = _acceptances(folder)
-        out.differences += replay.publication(inputs, ev, result, said, policy.gate)
+        used = [e["detail"] for e in events if e["tool"] == "artefact.read_evaluation"]
+        if not copied and [d.get("sha256") for d in used] != [_sha(of / EVALUATION)]:
+            out.differences.append("the evaluation is not the one that was read")
+        if not (of / INPUTS).is_file():
+            if out.differences:
+                return out
+            raise EvidenceError(
+                "the evaluate run left no usable record, so its figures cannot be made again"
+            )
         inputs = _model(of / INPUTS, RunInputs)
         try:
             theirs = Policy.from_docs(inputs.policy, inputs.suppressions).gate
@@ -278,8 +327,6 @@ def _replay(folder: Path, factors: Factors) -> Replayed:
         out.differences += replay.evaluation(inputs, ev, factors, theirs)
     else:
         out.differences += replay.evaluation(inputs, ev, factors, policy.gate)
-        if result.accepted_by is None and not result.not_accepted and result != ev.result:
-            out.differences.append("the result is not the one that was evaluated")
     if not (folder / COMMENT).is_file():
         out.notes.append("there is no comment to compare")
         return out
@@ -302,10 +349,6 @@ def _replay(folder: Path, factors: Factors) -> Replayed:
     if comment.encode() != (folder / COMMENT).read_bytes():
         out.differences.append("the comment is not the one these figures give")
     return out
-
-
-def _acceptances(folder: Path) -> list[dict]:
-    return [e["detail"] for e in _events(folder) if e["kind"] == "human_gate"]
 
 
 def _events(folder: Path) -> list[dict]:

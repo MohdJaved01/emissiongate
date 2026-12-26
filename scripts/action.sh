@@ -337,7 +337,8 @@ evidence() {  # what publish left is checked, and with a key copied without name
       "$img" evidence pseudonymise "/in/$run" --out "/work/runs/$run" || fail "the copy without names was not made"
     source="$work/out/runs"
   fi
-  "$here/collect.sh" "$source" "$evidence"
+  [ -f "$source/$run/evidence.json" ] || fail "the copy without names is not there"
+  "$here/collect.sh" "$source/$run" "$evidence/$run"  # what was checked, and nothing beside it
 }
 
 case "${1:-}" in

@@ -10,10 +10,11 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx
 import plandocs as d
 import pytest
 import respx
-from test_publish import HEAD, REASON, REPO, Api
+from test_publish import BASE, HEAD, REASON, REPO, Api
 from typer.testing import CliRunner
 
 from emissiongate.cli import app
@@ -67,9 +68,42 @@ def _plan() -> dict:
     )
 
 
+class Setup:
+    """A pull request, its evaluation, and what the platform says when it is published."""
+
+    def __init__(self, tmp: Path, monkeypatch: pytest.MonkeyPatch, config: str = CONFIG) -> None:
+        self.tmp = tmp
+        self.settings = _settings(tmp, monkeypatch, config)
+        self.plan = tmp / "plan.json"
+        self.plan.write_bytes(d.raw(_plan()))
+
+    def evaluate(self, **kw):
+        plans = PlanFiles(self.plan)
+        return Gate(
+            self.settings, self.tmp / "estate", BASE_SHA, HEAD, pr=7, repo=REPO, plans=plans, **kw
+        ).run()
+
+    def publish(self, path: Path | None = None):
+        s = dataclasses.replace(self.settings, runs_dir=self.tmp / "published")
+        scm = GitHub("test-token-not-real", REPO)
+        return Publisher(s, path or self.tmp / "evaluated", REPO, HEAD, scm, "main").run()
+
+
 @pytest.fixture
 def runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     """(the evaluate run, the publish run) of a pull request that alice accepted."""
+    setup = Setup(tmp_path, monkeypatch)
+    one = setup.evaluate()
+    with respx.mock:
+        Api().accepted_by_alice()
+        two = setup.publish()
+    assert (one.result.status, two.status) == ("ack_required", "accepted")
+    assert {p.quantified for p in one.result.projections} == {True, False}
+    assert len(one.result.projections) == 5
+    return one.run_dir, two.run_dir
+
+
+def _settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: str):
     data = tmp_path / "telemetry"
     (data / "metrics").mkdir(parents=True)
     start = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=600)
@@ -82,28 +116,16 @@ def runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     prices |= {"instance_usd_per_hour": hours, "storage_usd_per_gb_month": stored}
     (data / "prices.json").write_text(json.dumps(prices), encoding="utf-8")
     (tmp_path / "org").mkdir()
-    (tmp_path / "org" / "config.yml").write_text(CONFIG, encoding="utf-8")
+    (tmp_path / "org" / "config.yml").write_text(config, encoding="utf-8")
     monkeypatch.setenv("EG_DATA_ORIGIN", "customer")
     monkeypatch.setenv("EG_IMAGE", "example.invalid/gate@sha256:" + "0" * 64)
-    s = dataclasses.replace(
+    (tmp_path / "estate" / ".git").mkdir(parents=True)
+    return dataclasses.replace(
         load_settings(tmp_path, ci=True),
         runs_dir=tmp_path / "evaluated",
         data_dir=data,
         org_config=tmp_path / "org",
     )
-    (tmp_path / "estate" / ".git").mkdir(parents=True)
-    plan = tmp_path / "plan.json"
-    plan.write_bytes(d.raw(_plan()))
-    one = Gate(s, tmp_path / "estate", BASE_SHA, HEAD, pr=7, repo=REPO, plans=PlanFiles(plan)).run()
-    with respx.mock:
-        Api().accepted_by_alice()
-        s = dataclasses.replace(s, runs_dir=tmp_path / "published")
-        scm = GitHub("test-token-not-real", REPO)
-        two = Publisher(s, tmp_path / "evaluated", REPO, HEAD, scm, "main").run()
-    assert (one.result.status, two.status) == ("ack_required", "accepted")
-    assert {p.quantified for p in one.result.projections} == {True, False}
-    assert len(one.result.projections) == 5
-    return one.run_dir, two.run_dir
 
 
 def _replay(run: Path) -> evidence.Replayed:
@@ -220,11 +242,99 @@ def test_a_replay_finds_what_does_not_follow(runs, file: str, old: str, new: str
     assert _cli("gate", "--replay", runs[0]).exit_code == 1
 
 
+NOT_SAID = "who accepted it, or why nobody did, is not what the ledger says"
+NOT_THE_POLICY = "the policy does not judge an acceptance as the ledger says"
+
+
+@pytest.mark.parametrize(
+    "stricter",
+    [
+        {"approvers": {"users": ["zed"]}},
+        {"approvers": {"teams": ["leads"]}},
+        {"min_reason_chars": 400},
+        {"ticket": "OPS-#"},
+        {"separation_of_duties": True},
+    ],
+    ids=["people", "team", "length", "ticket", "author"],
+)
+def test_a_replay_asks_the_policy_again_about_who_accepted(runs, stricter: dict) -> None:
+    path = runs[1] / "inputs.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc["policy"]["gate"]["approval"] = stricter
+    path.write_text(json.dumps(doc), encoding="utf-8", newline="\n")
+    _sealed_again(runs[1])
+    assert NOT_THE_POLICY in _replay(runs[1]).differences
+
+
+def test_a_run_that_evaluates_and_publishes_is_replayed_like_two(tmp_path, monkeypatch) -> None:
+    """`gate --post`: its result is not the evaluation's, because someone accepted it."""
+    with respx.mock:
+        Api().accepted_by_alice()
+        run = Setup(tmp_path, monkeypatch).evaluate(scm=GitHub("test-token-not-real", REPO))
+    assert run.result.status == "accepted" and _replay(run.run_dir).differences == []
+    kept = {n: (run.run_dir / n).read_bytes() for n in ("gate_result.json", "comment.md")}
+    for name in kept:
+        _rewrite(run.run_dir / name, ("alice", "mallory"))
+    assert _replay(run.run_dir).differences == [NOT_SAID]
+    (run.run_dir / "gate_result.json").write_bytes(kept["gate_result.json"])
+    (run.run_dir / "comment.md").unlink()
+    doc = json.loads(kept["gate_result.json"])
+    doc["projections"] = doc["projections"][:1]
+    (run.run_dir / "gate_result.json").write_text(json.dumps(doc), encoding="utf-8")
+    assert _replay(run.run_dir).differences == ["the result is not the one that was evaluated"]
+
+
+def test_an_evaluation_whose_record_was_changed_is_all_that_is_kept(tmp_path, monkeypatch) -> None:
+    """What the pull request's side writes never decides whether publish's own record is whole."""
+    setup = Setup(tmp_path, monkeypatch)
+    before = setup.evaluate().run_dir
+    good = (before / "evidence.json").read_bytes()
+    for i, bad in enumerate((b"{}", good.replace(b'"schema_version": 1', b'"schema_version": 2'))):
+        (before / "evidence.json").write_bytes(bad)
+        with respx.mock:
+            Api()
+            setup.settings = dataclasses.replace(setup.settings)
+            run = setup.publish().run_dir
+        assert evidence.check(run).problems == ()
+        assert [f.name for f in (run / "evaluation").iterdir()] == ["evaluation.json"]
+        with pytest.raises(evidence.EvidenceError, match="left no usable record"):
+            _replay(run)
+        pseudonyms.pseudonymise(run, tmp_path / f"copy{i}", KEY)
+        assert (tmp_path / f"copy{i}" / "evaluation" / "evaluation.json").is_file()
+        shutil.rmtree(run)
+
+
+def test_what_lies_beside_an_evaluation_is_not_kept(tmp_path, monkeypatch) -> None:
+    setup = Setup(tmp_path, monkeypatch)
+    before = setup.evaluate().run_dir
+    (before / "plan.json").write_text(SECRET, encoding="utf-8")
+    (before / "blobs" / "notes.txt").write_text(SECRET, encoding="utf-8")
+    with respx.mock:
+        Api()
+        run = setup.publish(before / "evaluation.json").run_dir
+    assert evidence.check(run).problems == () and _replay(run).differences == []
+    assert not [f for f in run.rglob("*") if f.is_file() and SECRET.encode() in f.read_bytes()]
+
+
+def test_a_replay_works_where_a_region_is_not_known(tmp_path, monkeypatch) -> None:
+    """The demo's prices are for any region, but a figure needs one."""
+    setup = Setup(tmp_path, monkeypatch)
+    table = {"synthetic": True, "instance_usd_per_hour_synthetic": {"m5.large": 0.1}}
+    (tmp_path / "telemetry" / "prices.json").unlink()
+    path = tmp_path / "telemetry" / "prices_synthetic.json"
+    path.write_text(json.dumps(table), encoding="utf-8")
+    setup.plan.write_bytes(
+        d.raw(d.plan([d.change("aws_instance.a", "create", None, {"instance_type": "m5.large"})]))
+    )
+    run = setup.evaluate().run_dir
+    assert _replay(run).differences == []
+
+
 def test_a_replay_finds_an_acceptance_that_nobody_gave(runs) -> None:
     for name in ("gate_result.json", "comment.md"):
         _rewrite(runs[1] / name, ("alice", "mallory"))
     _sealed_again(runs[1])
-    assert _replay(runs[1]).differences == ["the ledger has no such acceptance"]
+    assert _replay(runs[1]).differences == [NOT_SAID]
 
 
 def test_a_replay_uses_the_policy_of_the_run(runs) -> None:
@@ -260,6 +370,28 @@ def test_a_listed_path_never_leaves_the_directory(runs, path: str) -> None:
     evidence.write(runs[0] / "evidence.json", old.model_copy(update={"files": [*old.files, more]}))
     (problem,) = evidence.check(runs[0]).problems
     assert "is not a name this program writes" in problem
+
+
+def test_a_link_is_never_followed(runs, tmp_path: Path) -> None:
+    blobs = runs[0] / "blobs"
+    blobs.rename(tmp_path / "elsewhere")
+    try:
+        blobs.symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    except OSError:  # Windows lets few accounts make one; CI does
+        _winapi = pytest.importorskip("_winapi")
+        _winapi.CreateJunction(str(tmp_path / "elsewhere"), str(blobs))
+    found = evidence.check(runs[0]).problems
+    assert any("is a link, or behind one" in p for p in found) and "'blobs' was added" in found
+    assert _cli("evidence", "verify", runs[0]).exit_code == 1
+
+
+def test_damage_is_reported_and_never_a_crash(runs, tmp_path: Path) -> None:
+    _edit_ledger(runs[0], "UPDATE events SET state = x'00ff' WHERE seq = 2")
+    for command in ("ledger", "evidence"):
+        shown = _cli(command, "verify", runs[0])
+        assert shown.exit_code == 1 and "event 2 was changed" in shown.output
+    _edit_ledger(runs[1], "UPDATE events SET detail = 'no json' WHERE seq = 2")
+    assert _cli("evidence", "export", runs[1]).exit_code == 2
 
 
 def test_a_refused_configuration_leaves_evidence_too(tmp_path: Path) -> None:
@@ -309,11 +441,70 @@ def test_a_copy_has_no_names_and_can_still_be_checked(runs, tmp_path: Path) -> N
     assert found.evidence.pseudonymised_from == evidence.check(runs[1]).sha256
     again = _replay(out)
     assert (again.status, again.differences) == ("accepted", [])
-    assert again.notes == ["there is no comment to compare"]
+    assert again.notes == [
+        "the reasons are not in this copy, so they were not judged again",
+        "there is no comment to compare",
+    ]
     result = json.loads((out / "gate_result.json").read_text(encoding="utf-8"))
     policy = json.loads((out / "inputs.json").read_text(encoding="utf-8"))["policy"]
     rules = {r["name"]: r for r in policy["gate"]["rules"]}
     assert result["accepted_by"] in rules["production"]["approval"]["approvers"]["users"]
+
+
+APPROVERS = """version: 1
+gate:
+  approval: {approvers: {users: [Carol, erin]}, ticket: "OPS-#"}
+suppressions:
+  - {resource_id: aws_autoscaling_group.old, intervention: graviton, owner: leads,
+     reason: Waiting for Xavier, until: 2099-01-01}
+"""
+
+
+def _copied(run: Path, out: Path) -> str:
+    """All the text of a copy, which must be whole and give the same result."""
+    pseudonyms.pseudonymise(run, out, KEY)
+    assert evidence.check(out).problems == () and _replay(out).differences == []
+    files = [f for f in out.rglob("*") if f.is_file()]
+    return "".join(f.read_bytes().decode("utf-8", errors="replace") for f in files).casefold()
+
+
+def test_a_copy_does_not_name_those_who_could_have_accepted(tmp_path, monkeypatch) -> None:
+    setup = Setup(tmp_path, monkeypatch, APPROVERS)
+    setup.evaluate()
+    with respx.mock:
+        Api().accepted_by_alice()
+        run = setup.publish()
+    said = json.loads((run.run_dir / "gate_result.json").read_text(encoding="utf-8"))
+    assert "only the user `Carol` or the user `erin` can accept it" in said["not_accepted"]
+    text = _copied(run.run_dir, tmp_path / "copy")
+    assert not [n for n in ("alice", "carol", "erin", "xavier") if n in text]
+    assert "only the user `person-" in text and "a ticket like `ops-#`" in text
+
+
+def test_a_copy_has_no_login_from_an_error_of_the_platform(tmp_path, monkeypatch) -> None:
+    """The address that failed has the login in it, of someone the run never named."""
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    setup = Setup(tmp_path, monkeypatch)
+    setup.evaluate()
+    with respx.mock:
+        Api().accepted_by_alice()
+        url = f"{BASE}/collaborators/alice/permission"
+        respx.get(url).mock(return_value=httpx.Response(500))
+        run = setup.publish()
+    assert run.status == "ack_required" and _replay(run.run_dir).differences == []
+    text = _copied(run.run_dir, tmp_path / "copy")
+    assert "alice" not in text and "http 500" in text
+
+
+def test_a_team_may_own_a_suppression(tmp_path, monkeypatch) -> None:
+    """The same word is then a person's place in one field and a team in another."""
+    config = APPROVERS.replace("users: [Carol, erin]", "teams: [leads]")
+    setup = Setup(tmp_path, monkeypatch, config)
+    setup.evaluate()
+    with respx.mock:
+        Api()
+        run = setup.publish()
+    assert '"leads"' in _copied(run.run_dir, tmp_path / "copy")
 
 
 def test_the_same_person_has_the_same_pseudonym_with_one_key_only(runs, tmp_path: Path) -> None:

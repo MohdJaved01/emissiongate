@@ -19,7 +19,8 @@ came from.
   does not keep (plans, telemetry), and the engine: version, image digest, methodology and factors. Whoever signs this one file has signed all of it.
   `emissiongate evidence verify` checks it.
 - **Every run is sealed**: evaluate, publish, sweep, `calibrate` and `reconcile`, also when it was refused. A publish run keeps a copy of the evaluate run it is
-  about, so one directory has the whole story.
+  about, so one directory has the whole story. That copy comes from the pull request's side: only the files an evaluate run writes are taken, by name. If they do not
+  fit each other, only `evaluation.json` is kept, and the ledger says why. So what that side writes cannot make publish's own record unusable.
 - **Signing and storing are outside the engine.** It has no cloud credential and no key. The Action's `evidence` command checks a run, without a token or a
   network, and an [example workflow](../../examples/workflows/emissiongate-evidence.yml) signs it with GitHub's attestations and stores it. The job that publishes never
   has the cloud credential.
@@ -30,6 +31,7 @@ came from.
   [EVIDENCE.md](../EVIDENCE.md) say so.
 - The signature says that the customer's workflow saw this file. It does not say that the evaluate job was honest: see the residual risks in
   [THREAT_MODEL.md](../THREAT_MODEL.md).
+- One directory holds one run. `calibrate` and `reconcile` refuse an `--out` that already has a ledger.
 - A ledger from 0.5.0 or before has no chain. `ledger verify` says that it cannot be checked, which is not a pass.
 
 ## Alternatives

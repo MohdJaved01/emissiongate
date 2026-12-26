@@ -17,7 +17,8 @@ One directory, `runs/<run id>/`. In CI it is in the output `evidence-path`, and 
 | `comment.md` | the comment on the pull request |
 | `evaluation.json`, `prediction.json` | from evaluate: what publish decided on, and what [`calibrate`](GATE.md#7-calibration-loop--predict-on-the-pr-verify-after-deploy) reads |
 
-`calibrate`, `reconcile` and the sweep leave an `evidence.json` too. A run that was refused has one as well, without a result.
+`calibrate`, `reconcile` and the sweep leave an `evidence.json` too. A run that was refused has one as well, without a result. If the evaluate run's own record does not fit itself, `evaluation/` has only
+`evaluation.json`, and the ledger says why.
 
 ## Check it
 
@@ -28,8 +29,10 @@ emissiongate gate --replay runs/<run id>      # make the result again and compar
 ```
 
 All three exit with 0 if everything is in order, 1 if something was changed or differs, and 2 if there is nothing they can read. A 2 is never a pass.
+In a run of the gate, an added file is found too. The directory of a sweep, `calibrate` or `reconcile` can hold other files of yours, so there it is not.
 
-`--replay` computes every figure, the status and the comment again from `inputs.json`, and they must be exactly the same. It needs the same factors and methodology. If yours
+`--replay` computes every figure, the status and the comment again from `inputs.json`, and they must be exactly the same. It also judges
+again, by the policy of the run, whether whoever accepted was allowed to. It needs the same factors and methodology. If yours
 differ, it says which image to use:
 
 ```bash
@@ -110,7 +113,9 @@ emissiongate evidence pseudonymise runs/<run id> --out copy/<run id>
 ```
 
 Each person becomes something like `person-3f9a…`, the same in every run made with that key. Reasons are removed and the comment is left out. The copy can be verified and replayed like the
-original, and names its hash. If a known name is still in it anywhere, no copy is made.
+original, and names its hash, but a replay cannot judge the removed reasons again, and says so.
+
+If a known name is still a word in some other field, no copy is made. The names of resources, projects, teams and environments, file paths and the repository's name stay as they are.
 
 **It is pseudonymous, not anonymous.** The pull request's number is still there, and its page on GitHub says who accepted. Someone with the key can test a list of logins. Keep the key where few people can
 read it, and destroy it when nobody should be able to link the runs to people any more.

@@ -6,7 +6,11 @@ difference, however small, says that something was changed or that another versi
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+
 from emissiongate.contracts import GateEvaluation, GateResult, RunInputs
+from emissiongate.core import approval
+from emissiongate.core.approval import Claim, Needs
 from emissiongate.core.factors import Factors
 from emissiongate.core.figures import Saving, figure, saving
 from emissiongate.core.judge import Judged, accepted, judge
@@ -66,28 +70,92 @@ def judged(ev: GateEvaluation, gate: dict) -> Judged:
     return found
 
 
+REMOVED = "[removed]"  # in place of a reason, in a copy without names (ADR-0054)
+
+
+@dataclass
+class _Said:
+    """What the people in the ledger's events said, judged again by the policy."""
+
+    by: str | None = None
+    reason: str | None = None
+    how: str | None = None
+    not_enough: list[str] = field(default_factory=list)
+    wrong: list[str] = field(default_factory=list)  # where the ledger says something else
+
+
+def _people(events: list[dict], need: Needs, gate: dict, head_sha: str, removed: bool) -> _Said:
+    out = _Said()
+    for e in events:
+        if e["kind"] == "fallback" and str(e["tool"]).endswith(".acceptance"):
+            out.not_enough.append(approval.NO_ANSWER)
+        if e["kind"] != "human_gate":
+            continue
+        d = e["detail"]
+        by, reason = str(d.get("accepted_by") or d.get("not_accepted_from")), str(d.get("reason"))
+        same = d.get("by_author")
+        author = "" if same is None else by if same else f"not {by}"
+        claim = Claim(by, reason, author, frozenset(str(d.get("teams") or "").split()))
+        glass = d.get("gate") == "break-glass"
+        said = str(d.get("problems") or "")
+        if removed and reason == REMOVED:
+            again = _without_reason(gate, need, claim, glass, said)
+        else:
+            again = approval.refusals(gate, need, claim, glass)
+        if d.get("head_sha") != head_sha:
+            out.wrong.append("someone accepted another commit")
+        if "; ".join(again) != said or bool(d.get("accepted_by")) is bool(again):
+            out.wrong.append("the policy does not judge an acceptance as the ledger says")
+        if not again:
+            out.by, out.reason, out.how = by, reason, "break_glass" if glass else "approval"
+            out.not_enough = []
+            break
+        out.not_enough += again
+    return out
+
+
+def _without_reason(gate: dict, need: Needs, claim: Claim, glass: bool, said: str) -> list[str]:
+    """The same where the reason was removed: everything else is judged again, and what the ledger
+    says of the reason is taken from it."""
+    easy = Needs(need.separation_of_duties, need.approvers)
+    again = approval.refusals(gate, easy, claim, glass)
+    if glass:
+        return again or ([said] if said else [])
+    return again + [x for x in approval.reason_problems(need, "") if x in said]
+
+
 def publication(
-    inputs: RunInputs, ev: GateEvaluation, result: GateResult, gates: list[dict], gate: dict
+    inputs: RunInputs,
+    ev: GateEvaluation,
+    result: GateResult,
+    events: list[dict],
+    gate: dict,
+    removed: bool = False,
 ) -> list[str]:
-    """What differs between a published result and the one its evaluation, policy and recorded
-    acceptances give. `gates`: the details of the ledger's `human_gate` events."""
+    """What differs between a result and the one its evaluation and policy give with what people
+    said. `events`: all of the run's ledger. `removed`: it is a copy without names."""
     found = judged(ev, gate)
-    again = accepted(
-        found, result.accepted_by, result.accepted_reason, result.accepted_how, result.not_accepted
-    ).model_copy(update={"data_origin": inputs.data_origin})
-    out = _verdict(again, result)
+    said = _Said()
+    if found.result.status == "ack_required":  # else nobody is asked
+        need = approval.needs(list(found.result.projections), gate, found.dirs)
+        said = _people(events, need, gate, result.head_sha, removed)
+    elif result.accepted_by:
+        said.wrong.append("it was accepted, and nothing asked for that")
+    elif any(e["kind"] == "human_gate" for e in events):
+        said.wrong.append("the ledger has an acceptance, and nothing asked for that")
+    again = accepted(found, said.by, said.reason, said.how, said.not_enough)
+    again = again.model_copy(update={"data_origin": inputs.data_origin})
+    out = said.wrong + _verdict(again, result)
+    who = (again.accepted_by, again.accepted_reason, again.accepted_how, again.not_accepted)
+    if who != (
+        result.accepted_by,
+        result.accepted_reason,
+        result.accepted_how,
+        result.not_accepted,
+    ):
+        out.append("who accepted it, or why nobody did, is not what the ledger says")
     if not out and again != result:
         out.append("the result is not the one that was evaluated")
-    if result.accepted_by and found.result.status != "ack_required":
-        out.append("it was accepted, and nothing asked for that")
-    if result.accepted_by and not any(
-        g.get("accepted_by") == result.accepted_by
-        and g.get("head_sha") == result.head_sha
-        and g.get("reason") == (result.accepted_reason or "")[:500]
-        and (g.get("gate") == "break-glass") is (result.accepted_how == "break_glass")
-        for g in gates
-    ):
-        out.append("the ledger has no such acceptance")
     return out
 
 

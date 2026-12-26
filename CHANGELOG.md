@@ -22,6 +22,7 @@ What a run leaves behind can be checked, made again, signed and kept ([EVIDENCE.
 ### Changed
 
 - The artefact of publish now has a copy of the evaluation in `evaluation/`.
+- `calibrate` and `reconcile` need a new directory for `--out`. They used to add to the ledger that was there.
 - `emissiongate ledger verify` cannot check ledgers of 0.5.0 and before: they have no chain.
 
 ## [0.5.0]

@@ -257,7 +257,10 @@ def rows(path: Path) -> list[dict]:
     """Every event of a finished ledger, for an export. Nothing is written to the file."""
     names = [*COLUMNS.split(", "), "previous", "hash"]
     found = [dict(zip(names, row, strict=True)) for row in _stored(path)]
-    return [row | {"detail": json.loads(row["detail"])} for row in found]
+    try:
+        return [row | {"detail": dict(json.loads(row["detail"]))} for row in found]
+    except (TypeError, ValueError) as exc:
+        raise LedgerReadError(f"{path.name} has an event that cannot be read") from exc
 
 
 def verify(path: Path, head: str | None = None) -> Checked:
@@ -276,7 +279,7 @@ def verify(path: Path, head: str | None = None) -> Checked:
         if previous != last or row[1] != run_id:
             problems.append(f"event {number} does not follow from the one before it")
             break
-        if own != _hash(last, tuple(row)):
+        if any(isinstance(x, bytes) for x in row) or own != _hash(last, tuple(row)):
             problems.append(f"event {number} was changed after it was written")
             break
         last = own

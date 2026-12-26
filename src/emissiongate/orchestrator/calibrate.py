@@ -100,6 +100,8 @@ def run(
 ) -> Calibration:
     now = clock()
     run_id = f"{now.strftime('%Y%m%dT%H%M%SZ')}-calibration"
+    if (out / "ledger.sqlite").exists():  # a chain is of one run
+        raise CalibrationError(f"{out} has the result of another run; name a new directory")
     ledger = Ledger(out / "ledger.sqlite", run_id, clock)
     try:
         factors = Factors.load(settings.factors_dir / FACTORS_FILE)

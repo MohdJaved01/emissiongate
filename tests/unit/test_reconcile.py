@@ -125,6 +125,8 @@ def _run(tmp: Path, bill: Path, carbon: Path):  # type: ignore[no-untyped-def]
 def test_the_command_compares_the_accounts_in_both(tmp_path: Path) -> None:
     ran, found = _run(tmp_path, _bill(tmp_path / "cur.csv"), _carbon(tmp_path / "co2.csv"))
     assert ran.exit_code == 0, ran.output
+    again, _ = _run(tmp_path, tmp_path / "cur.csv", tmp_path / "co2.csv")
+    assert again.exit_code == 1 and "name a new directory" in " ".join(again.output.split())
     ec2, rds = found["rows"]
     assert ec2["rated_hours"] == 17520 and ec2["kg_co2e"] == pytest.approx(683.517, abs=5e-4)
     assert ec2["aws_kg_co2e"] == pytest.approx(700) and ec2["inside"] is True

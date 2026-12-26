@@ -55,7 +55,8 @@ class Prices(Frozen):
             (tables[1], volumes, self.gb_month),
         ):
             for region, name in sorted(names):
-                if (price := find(region, name)) is not None:
+                # Without a region that has a name there is no figure, and so no price was used.
+                if _NAME.fullmatch(region) and (price := find(region, name)) is not None:
                     table.setdefault(region, {})[name] = price
         return self.model_copy(
             update={"instance_usd_per_hour": tables[0], "storage_usd_per_gb_month": tables[1]}

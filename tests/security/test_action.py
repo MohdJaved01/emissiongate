@@ -126,15 +126,28 @@ def test_evidence_that_was_changed_is_not_handed_on(tmp_path: Path) -> None:
 def test_the_copy_without_names_replaces_the_original(tmp_path: Path) -> None:
     """With a key, only the copy is handed on, and the key is never on a command line."""
     published = _published(tmp_path, "gate-publish-1")
-    proc = _run("evidence", tmp_path, TARGET=published.as_posix(), EG_PSEUDONYM_KEY=KEY)
+    made = '"$RUNNER_TEMP/emissiongate/out/runs/gate-publish-1"'
+    writes = f"mkdir -p {made}; echo copy > {made}/evidence.json"
+    env = {"TARGET": published.as_posix(), "EG_PSEUDONYM_KEY": KEY, "CONTAINER": writes}
+    proc = _run("evidence", tmp_path, **env)
     assert proc.returncode == 0, proc.stderr
     check, copy = [c for c in _calls(tmp_path) if "docker run" in c]
     assert " evidence verify " in check and "-e EG_PSEUDONYM_KEY emissiongate" not in check
     assert " evidence pseudonymise /in/gate-publish-1 --out /work/runs/gate-publish-1" in copy
     assert "-e EG_PSEUDONYM_KEY " in copy and "--network none" in copy
     assert KEY not in "".join(_calls(tmp_path)) + proc.stdout + proc.stderr
-    # The container here writes nothing, so nothing is there: least of all the original.
-    assert not list((tmp_path / "emissiongate" / "evidence").iterdir())
+    handed_on = tmp_path / "emissiongate" / "evidence" / "gate-publish-1" / "evidence.json"
+    assert handed_on.read_text(encoding="utf-8") == "copy\n"
+
+
+def test_only_the_run_that_was_checked_is_handed_on(tmp_path: Path) -> None:
+    published = _published(tmp_path, "gate-publish-1")
+    (published / "stray").mkdir()
+    (published / "stray" / "evil.json").write_text("{}", encoding="utf-8")
+    (published / "top.txt").write_text("x", encoding="utf-8")
+    assert _run("evidence", tmp_path, TARGET=published.as_posix()).returncode == 0
+    given = tmp_path / "emissiongate" / "evidence"
+    assert [p.name for p in given.iterdir()] == ["gate-publish-1"]
 
 
 @pytest.mark.parametrize("runs", [(), ("a", "b"), ("a b",)])

@@ -461,7 +461,7 @@ class Publisher:
                 kind="fallback",
                 agent="reporter",
                 tool="artefact.keep",
-                detail={"kept": False, "reason": problem},
+                detail={"kept": "evaluation only", "problem": problem},
             )
         evidence.write(
             run_dir / evidence.INPUTS,

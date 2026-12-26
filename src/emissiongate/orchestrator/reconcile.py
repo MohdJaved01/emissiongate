@@ -45,6 +45,8 @@ def run(
     run_id = f"{now.strftime('%Y%m%dT%H%M%SZ')}-reconciliation"
     factors = Factors.load(settings.factors_dir / FACTORS_FILE)
     usage, aws, models, both, one = aws_carbon.read(bill, carbon)
+    if (out / "ledger.sqlite").exists():  # a chain is of one run
+        raise aws_carbon.ExportError(f"{out} has the result of another run; name a new directory")
     ledger = Ledger(out / "ledger.sqlite", run_id, clock)
     try:
         for tool, path in (("bill.load", bill), ("aws_carbon.load", carbon)):

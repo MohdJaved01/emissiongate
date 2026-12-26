@@ -11,7 +11,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import shutil
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -19,13 +21,19 @@ from typing import Any
 from emissiongate.contracts import Evidence, EvidenceFile
 from emissiongate.core import ledger as ledgers
 from emissiongate.core.ledger import Ledger
+from emissiongate.core.replay import REMOVED
 from emissiongate.orchestrator import evidence
 from emissiongate.orchestrator.evidence import EvidenceError
 
 MIN_KEY = 32
-REMOVED = "[removed]"
 PEOPLE = ("accepted_by", "not_accepted_from", "login")  # in the ledger's details
 OWNER = "(owner: {})"  # in the comment's note about a suppression that ended
+USER = re.compile(r"the user `([^`]+)`")  # how `core/approval.py` names one in a sentence
+HTTP = re.compile(r": (HTTP [0-9]{3})\b")
+# Fields that name something else. A resource, a team or an environment may be called like a person.
+NOT_PEOPLE = {"address", "project", "name", "dir", "path", "paths", "teams", "team"}
+NOT_PEOPLE |= {"environments", "resource_id", "rule", "role", "label", "repo", "ticket"}
+NOT_PEOPLE |= {"base_ref", "region"}
 
 
 class _Names:
@@ -41,6 +49,9 @@ class _Names:
         self.seen[name] = f"person-{digest[:16]}"
         return self.seen[name]
 
+    def text(self, sentence: str) -> str:
+        return USER.sub(lambda m: f"the user `{self.of(m[1])}`", sentence)
+
 
 def pseudonymise(folder: Path, out: Path, key: str) -> Evidence:
     """Write the copy to `out`, which must not exist. The run must be as it was when it ended."""
@@ -53,6 +64,13 @@ def pseudonymise(folder: Path, out: Path, key: str) -> Evidence:
     try:
         made = _copy(folder, out, names, found)
         _none_left(out, names)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        shutil.rmtree(out, ignore_errors=True)
+        if isinstance(exc, EvidenceError):
+            raise
+        raise EvidenceError(
+            f"it has something that cannot be copied ({type(exc).__name__})"
+        ) from exc
     except BaseException:
         shutil.rmtree(out, ignore_errors=True)  # ours: it did not exist before
         raise
@@ -70,14 +88,17 @@ def _copy(folder: Path, out: Path, names: _Names, found: evidence.Checked) -> Ev
         _copy(folder / evidence.KEPT, out / evidence.KEPT, names, found.inner)
     for f in of.files:
         path = Path(f.path)
-        if path.parts[0] in (evidence.KEPT, "blobs", evidence.LEDGER, evidence.COMMENT):
+        if path.parts[0] in ("blobs", evidence.LEDGER, evidence.COMMENT):
+            continue
+        if path.parts[0] == evidence.KEPT and found.inner is not None:
             continue
         doc = json.loads((folder / path).read_text(encoding="utf-8"))
         edit = {
             evidence.INPUTS: _inputs,
             evidence.RESULT: _result,
             evidence.EVALUATION: _evaluation,
-        }.get(f.path)
+        }.get(path.name)
+        (out / path).parent.mkdir(exist_ok=True)
         text = json.dumps(edit(doc, names) if edit else doc, indent=1, ensure_ascii=False)
         (out / path).write_text(text + "\n", encoding="utf-8", newline="\n")
     head = _ledger(folder, out, of.run_id, names)
@@ -104,6 +125,11 @@ def _ledger(folder: Path, out: Path, run_id: str, names: _Names) -> str:
                 detail[key] = names.of(str(detail[key]))
         if row["kind"] == "human_gate" and "reason" in detail:
             detail["reason"] = REMOVED
+            detail["problems"] = names.text(str(detail.get("problems") or ""))
+        if row["kind"] == "fallback" and detail.get("reason"):
+            # An error of the platform quotes the address that was asked, with the login in it.
+            code = HTTP.search(str(detail["reason"]))
+            detail["reason"] = code[1] if code else REMOVED
         payload = None
         if row["payload_sha256"]:
             blob = folder / "blobs" / f"{row['payload_sha256']}.json"
@@ -132,15 +158,22 @@ def _ledger(folder: Path, out: Path, run_id: str, names: _Names) -> str:
 
 
 def _inputs(doc: dict, names: _Names) -> dict:
-    gate = doc["policy"].get("gate", {})
-    asked = [gate.get("approval"), *(r.get("approval") for r in gate.get("rules") or [])]
-    groups = [a.get("approvers") for a in asked if a] + [gate.get("break_glass")]
-    for group in groups:
-        if group and group.get("users"):
-            group["users"] = [names.of(u) for u in group["users"]]
+    doc["policy"] = _users(doc["policy"], names)
     for entry in doc["suppressions"].get("suppressions") or []:
         entry["owner"], entry["reason"] = names.of(entry["owner"]), REMOVED
     return doc
+
+
+def _users(value: Any, names: _Names) -> Any:
+    """A policy with its people replaced, wherever it names some."""
+    if isinstance(value, list):
+        return [_users(x, names) for x in value]
+    if not isinstance(value, dict):
+        return value
+    return {
+        k: [names.of(str(x)) for x in v] if k == "users" and v else _users(v, names)
+        for k, v in value.items()
+    }
 
 
 def _result(doc: dict, names: _Names) -> dict:
@@ -148,6 +181,7 @@ def _result(doc: dict, names: _Names) -> dict:
         doc["accepted_by"] = names.of(doc["accepted_by"])
     if doc.get("accepted_reason"):
         doc["accepted_reason"] = REMOVED
+    doc["not_accepted"] = [names.text(x) for x in doc.get("not_accepted") or []]
     return doc
 
 
@@ -161,16 +195,30 @@ def _evaluation(doc: dict, names: _Names) -> dict:
     return doc | {"notes": notes}
 
 
+def _strings(value: Any, key: str = "") -> Iterator[tuple[str, str]]:
+    """Every text of a document that could name a person, with the field it is in."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            yield from _strings(v, str(k))
+    elif isinstance(value, list):
+        for v in value:
+            yield from _strings(v, key)
+    elif isinstance(value, str) and key not in NOT_PEOPLE:
+        yield key, value
+
+
 def _none_left(out: Path, names: _Names) -> None:
-    """Looks for every name in every file, as a value, a mention or an owner. A name nobody thought
-    of is why this is not left to the edits above."""
+    """Looks for every name in every file, as a word. A place nobody thought of is why this is not
+    left to the edits above."""
+    some = "|".join(re.escape(n) for n in sorted(names.seen, key=len, reverse=True))
+    if not some:
+        return
+    word = re.compile(rf"(?<![\w.-])(?:{some})(?![\w-]|\.\w)", re.IGNORECASE)
     for f in evidence.files(out):
         if f.path.endswith(".sqlite"):
-            text = json.dumps(ledgers.rows(out / f.path), ensure_ascii=False)
+            doc: Any = [row["detail"] for row in ledgers.rows(out / f.path)]
         else:
-            text = (out / f.path).read_text(encoding="utf-8")
-        low = text.casefold()
-        for name in names.seen:
-            quoted = json.dumps(name, ensure_ascii=False)
-            if any(x.casefold() in low for x in (quoted, f"@{name}", OWNER.format(name))):
-                raise EvidenceError(f"a name is still in {f.path}; nothing was written")
+            doc = json.loads((out / f.path).read_text(encoding="utf-8"))
+        for key, text in _strings(doc):
+            if word.search(text):
+                raise EvidenceError(f"a name is still in {f.path}, in {key!r}; nothing was written")
