@@ -42,3 +42,6 @@ SHA-256 and the date of the file it was made from.
 To move to a newer commit: change `COMMIT` and `OUTPUT` in the script so that it writes a **new** file named
 with the new short SHA, point `core/factors.py` at it, run the golden tests of `docs/METHODOLOGY.md §6`, and
 record the change in an ADR. Keep the old file until the ADR is accepted.
+
+Once a month, `.github/workflows/factors.yml` compares both sources with these files and opens an issue if one has changed
+(ADR-0044).
