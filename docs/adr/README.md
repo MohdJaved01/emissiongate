@@ -44,9 +44,9 @@ Short, immutable records. To change a decision, add a new ADR that supersedes th
 | [0038](0038-what-a-resource-runs.md) | What a resource runs: several types, several groups, and managed services | accepted; amends 0031 (Multi-AZ, mixed groups) |
 | [0039](0039-several-projects-in-one-pull-request.md) | Several projects in one pull request, and regions from variables | accepted |
 | [0040](0040-an-editor-on-our-own-reader.md) | HCL is edited where our own reader found it | accepted |
-| [0041](0041-the-methodology-has-a-version-and-a-scope.md) | The methodology has a version and a written scope | proposed |
-| [0042](0042-a-range-from-the-other-published-values.md) | Each figure has a range from the other published values | proposed |
-| [0043](0043-prices-from-the-customers-own-files.md) | Prices come from the customer's own files | proposed |
-| [0044](0044-where-grid-factors-come-from.md) | Where grid factors come from, and who notices a change | proposed |
-| [0045](0045-predictions-are-compared-with-telemetry.md) | The gate's predictions are compared with telemetry after deploy | proposed |
-| [0046](0046-our-figure-beside-aws-own.md) | Our figure for a bill beside AWS's own report | proposed |
+| [0041](0041-the-methodology-has-a-version-and-a-scope.md) | The methodology has a version and a written scope | accepted |
+| [0042](0042-a-range-from-the-other-published-values.md) | Each figure has a range from the other published values | accepted |
+| [0043](0043-prices-from-the-customers-own-files.md) | Prices come from the customer's own files | accepted |
+| [0044](0044-where-grid-factors-come-from.md) | Where grid factors come from, and who notices a change | accepted |
+| [0045](0045-predictions-are-compared-with-telemetry.md) | The gate's predictions are compared with telemetry after deploy | accepted |
+| [0046](0046-our-figure-beside-aws-own.md) | Our figure for a bill beside AWS's own report | accepted |

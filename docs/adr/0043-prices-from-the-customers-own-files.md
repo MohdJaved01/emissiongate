@@ -1,6 +1,6 @@
 # ADR-0043: Prices come from the customer's own files
 
-- Status: proposed
+- Status: accepted (2026-12-26, by the maintainer)
 - Date: 2026-12-26
 - Builds on ADR-0029 (cost is optional and decides nothing) and ADR-0019 (no cloud credentials)
 - Changes no invariant

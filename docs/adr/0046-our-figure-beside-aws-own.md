@@ -1,6 +1,6 @@
 # ADR-0046: Our figure for a bill beside AWS's own report
 
-- Status: proposed
+- Status: accepted (2026-12-26, by the maintainer)
 - Date: 2026-12-26
 - Builds on ADR-0019 (no cloud credentials) and ADR-0041 (scope)
 - Changes no invariant

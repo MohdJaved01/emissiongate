@@ -1,6 +1,6 @@
 # ADR-0045: The gate's predictions are compared with telemetry after deploy
 
-- Status: proposed
+- Status: accepted (2026-12-26, by the maintainer)
 - Date: 2026-12-26
 - Builds the calibration that GATE §7 and milestone M10 designed. Builds on ADR-0019 (no cloud credentials)
 - Changes no invariant

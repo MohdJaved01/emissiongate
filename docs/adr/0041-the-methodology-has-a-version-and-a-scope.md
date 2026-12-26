@@ -1,6 +1,6 @@
 # ADR-0041: The methodology has a version and a written scope
 
-- Status: proposed
+- Status: accepted (2026-12-26, by the maintainer)
 - Date: 2026-12-26
 - Builds on ADR-0021 (compatibility)
 - Changes no invariant

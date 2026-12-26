@@ -1,6 +1,6 @@
 # ADR-0044: Where grid factors come from, and who notices a change
 
-- Status: proposed
+- Status: accepted (2026-12-26, by the maintainer)
 - Date: 2026-12-26
 - Builds on ADR-0007 (tiers), ADR-0036 (extraction) and ADR-0042 (a second published value)
 - Changes no invariant. One option below would change invariant 5, so it is left to the maintainer

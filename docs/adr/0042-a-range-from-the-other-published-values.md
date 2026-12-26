@@ -1,6 +1,6 @@
 # ADR-0042: Each figure has a range from the other published values
 
-- Status: proposed
+- Status: accepted (2026-12-26, by the maintainer)
 - Date: 2026-12-26
 - Builds on ADR-0007 (one annual tier for all totals) and ADR-0036 (the processors CCF does not rate)
 - Changes no invariant. Invariant 5 forbids making up a percentage of error, so none is used
