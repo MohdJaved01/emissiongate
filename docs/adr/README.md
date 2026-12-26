@@ -44,3 +44,5 @@ Short, immutable records. To change a decision, add a new ADR that supersedes th
 | [0038](0038-what-a-resource-runs.md) | What a resource runs: several types, several groups, and managed services | accepted; amends 0031 (Multi-AZ, mixed groups) |
 | [0039](0039-several-projects-in-one-pull-request.md) | Several projects in one pull request, and regions from variables | accepted |
 | [0040](0040-an-editor-on-our-own-reader.md) | HCL is edited where our own reader found it | accepted |
+| [0041](0041-the-methodology-has-a-version-and-a-scope.md) | The methodology has a version and a written scope | proposed |
+| [0042](0042-a-range-from-the-other-published-values.md) | Each figure has a range from the other published values | proposed |

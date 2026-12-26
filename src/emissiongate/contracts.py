@@ -226,6 +226,7 @@ class RunManifest(Frozen):
     repair_attempts: int
     first_attempt_plan_success: float | None
     factors_version: str
+    methodology_version: str
     models: dict[str, str]  # {"small": "gpt-oss:20b@low", "large": "gpt-oss:20b@medium"}
     tofu_version: str | None
     sci: SciResult | None
@@ -266,6 +267,10 @@ class Projection(Frozen):
     # run on each side (core/fleet.py).
     kg_co2e_yr_delta_low: float | None = None
     kg_co2e_yr_delta_high: float | None = None
+    # The change with the other published values: processors the type may run on, and a second
+    # source for the grid (core/uncertainty.py). None if it was not quantified.
+    kg_co2e_yr_factors_low: float | None = None
+    kg_co2e_yr_factors_high: float | None = None
     kwh_yr_delta: float
     usd_synthetic_yr_delta: float | None  # None: a price is missing, so the cost is unknown
     provenance: list[Provenance]
@@ -284,6 +289,8 @@ class GateSuggestion(Frozen):
     basis: UtilisationBasis = "observed"
     kg_co2e_yr_delta_low: float | None = None  # assumed basis only
     kg_co2e_yr_delta_high: float | None = None
+    kg_co2e_yr_factors_low: float | None = None  # as in Projection
+    kg_co2e_yr_factors_high: float | None = None
     ledger_event_id: int | None = None
 
 
@@ -319,6 +326,7 @@ class GateResult(Frozen):
     projection_event_id: int | None = None  # ledger event holding every projection
     data_origin: DataOrigin | None = None  # EG_DATA_ORIGIN; None: not declared (invariant 12)
     plan_source: PlanSource = "sandbox"
+    methodology_version: str = Field(default="", max_length=20)  # core/methodology.py
     # The loads assumed figures were made with: publish's own configuration may differ by now.
     assumed_band: tuple[Share, Share] | None = None
     assumed_gpu: Share | None = None
@@ -359,6 +367,7 @@ class GatePrediction(Frozen):
     base_sha: str
     created_at: datetime
     factor_version: str
+    methodology_version: str = ""
     projections: list[Projection]  # assumed rows carry low/high
 
 

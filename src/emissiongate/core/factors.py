@@ -19,6 +19,8 @@ from typing import Literal
 from emissiongate.contracts import Provenance
 
 FACTORS_FILE = "ccf_aws_f584c54_all.json"
+OTHER_GRID_FILE = "ember_grid.json"  # a second source, for the range of a figure only (ADR-0042)
+WHOLE_MACHINE = "Apple"  # CCF's watts for it are not of one vCPU (ADR-0036)
 ARM_PREFIXES = ("AWS Graviton", "Nvidia Grace")
 UNKNOWN = "Unknown"  # CCF's name for a processor nobody has said; it is in unrated_processors
 # How a managed service names the EC2 type its node runs on (METHODOLOGY §1).
@@ -78,8 +80,11 @@ def default_factors_dir() -> Path:
 class Factors:
     """Read-only view of one vendored factors file."""
 
-    def __init__(self, data: dict, file_name: str = FACTORS_FILE) -> None:
+    def __init__(
+        self, data: dict, file_name: str = FACTORS_FILE, other_grid: dict | None = None
+    ) -> None:
         self._data = data
+        self._other_grid = other_grid
         meta = data["_provenance"]
         self.commit: str = meta["commit"]
         self.file_name = file_name
@@ -91,7 +96,14 @@ class Factors:
         path = path or default_factors_dir() / FACTORS_FILE
         if not path.exists():
             raise FactorNotFound(f"factors file not found: {path}")
-        return cls(json.loads(path.read_text(encoding="utf-8")), path.name)
+        other = path.with_name(OTHER_GRID_FILE)
+        if not other.exists():
+            raise FactorNotFound(f"grid file not found: {other}")
+        return cls(
+            json.loads(path.read_text(encoding="utf-8")),
+            path.name,
+            json.loads(other.read_text(encoding="utf-8")),
+        )
 
     # ---- provenance ----------------------------------------------------------------------------
 
@@ -147,6 +159,20 @@ class Factors:
             mins.append(lo)
             maxs.append(hi)
         return Sourced((sum(mins) / len(mins), sum(maxs) / len(maxs)), self.provenance())
+
+    def cpu_options(self, instance_type: str) -> Sourced[tuple[tuple[float, float], ...]]:
+        """Watts per vCPU at no and at full load, of each processor the type may run on. For one
+        that CCF does not rate: of every processor it does rate, since its average is used."""
+        spec = self.instance(instance_type).value
+        if spec.rated:
+            found = [self.processor(p).value[:2] for p in spec.processors]
+        else:
+            found = [
+                (float(p["min_watts"]), float(p["max_watts"]))
+                for name, p in self._data["processors"].items()
+                if p["kind"] == "cpu" and name != WHOLE_MACHINE
+            ]
+        return Sourced(tuple(dict.fromkeys(found)), self.provenance())
 
     def has_instance(self, instance_type: str) -> bool:
         return (
@@ -239,6 +265,24 @@ class Factors:
         except KeyError as exc:
             raise FactorNotFound(f"region {region!r} not in {self.file_name}") from exc
         return Sourced(value, self.provenance("annual"))
+
+    def other_g_per_kwh(self, region: str) -> Sourced[float] | None:
+        """The second source's annual grid intensity, or None: it has none that can be compared.
+        Only for the range of a figure (core/uncertainty.py), never in place of the first."""
+        if self._other_grid is None:
+            raise FactorNotFound(f"{OTHER_GRID_FILE} was not loaded")
+        if region in self._other_grid["excluded_regions"]:
+            return None
+        try:
+            found = self._other_grid["regions"][region]
+        except KeyError as exc:
+            raise FactorNotFound(f"region {region!r} not in {OTHER_GRID_FILE}") from exc
+        meta = self._other_grid["_provenance"]
+        source = f"ember@{found['year']}"
+        version = f"{meta['retrieved']} sha256:{meta['sha256'][:12]}"
+        return Sourced(
+            float(found["g_per_kwh"]), Provenance(source=source, version=version, tier="annual")
+        )
 
     def has_region(self, region: str) -> bool:
         return region != "unknown" and region in self._data["regions"]

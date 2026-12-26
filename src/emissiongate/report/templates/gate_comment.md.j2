@@ -2,7 +2,7 @@
 | Resource | Change | Utilisation basis | Before | After (kgCO2e/yr) | Delta |
 |---|---|---|---:|---:|---:|
 {% for row in rows %}
-| {{ row.address | code }} | {{ row.what | text }} | {{ row.basis }} | {{ row.p.kg_co2e_yr_before | kg }} | {{ row.p.kg_co2e_yr_after | kg }}{% if row.p.kg_co2e_yr_after_low is not none %} ({{ row.p.kg_co2e_yr_after_low | kg }}–{{ row.p.kg_co2e_yr_after_high | kg }}){% endif %} | **{{ row.delta | signed }}** |
+| {{ row.address | code }} | {{ row.what | text }} | {{ row.basis }} | {{ row.p.kg_co2e_yr_before | kg }} | {{ row.p.kg_co2e_yr_after | kg }}{% if row.p.kg_co2e_yr_after_low is not none %} ({{ row.p.kg_co2e_yr_after_low | kg }}–{{ row.p.kg_co2e_yr_after_high | kg }}){% endif %} | **{{ row.delta | signed }}**{% if row.p.basis != 'assumed' and row.p.kg_co2e_yr_factors_low is not none and row.p.kg_co2e_yr_factors_high - row.p.kg_co2e_yr_factors_low > 0.05 %} ({{ row.p.kg_co2e_yr_factors_low | signed }} to {{ row.p.kg_co2e_yr_factors_high | signed }}){% endif %} |
 {% endfor %}
 {% endmacro %}
 {% macro unquantified(items) %}
@@ -39,6 +39,11 @@ This pull request was **not evaluated**: {{ reason | text(400) }}.{% if unevalua
 **Net change{% if r.projects %} of {{ evaluated }} of {{ r.projects | length }} changed projects{% endif %}: {{ net | signed }} kgCO2e/yr**{% if assumed %} (range {{ r.net_kg_co2e_yr_low | kg }} – {{ r.net_kg_co2e_yr_high | kg }}, assumed load){% endif %} · {{ kwh | signed }} kWh/yr · {% if usd is none %}cost unknown (no price for these resources){% else %}{{ usd | signed(0) }} USD/yr (synthetic prices{% if cost_unknown %}, unknown for {{ cost_unknown }} of {{ cost_rows }} resources{% endif %}){% endif %}
 {% endif %}
 
+{% if quantified %}
+
+**How sure this is:** the coefficients have no published error, so every figure is an estimate. {% if factor_range %}With the other published values (the grid{% if other_source %}, from {{ other_source }}{% endif %}, and the processors a type may run on) the change would be between {{ factor_range[0] | signed }} and {{ factor_range[1] | signed }} kgCO2e/yr{% if single %}, but {{ single }} of {{ quantified }} changes ha{{ 's' if single == 1 else 've' }} no other value to compare with{% endif %}.{% else %}There is no other published value to compare with.{% endif %}
+
+{% endif %}
 {% if reason and r.status != "not_evaluated" %}
 **Also not evaluated:** {{ reason | text(400) }}.
 
@@ -88,7 +93,7 @@ No change that this check has a figure for.
 
 ### Lower-carbon suggestions (each rendered from a fixed template and validated with `tofu plan`)
 {% for s in suggestions %}
-{{ loop.index }}. **{{ s.template }}** on {{ s.address | code }}{% if s.project %} in {{ s.project | code }}{% endif %} ({% for k, v in s.params | dictsort %}{{ k | text(40) }}={{ v | code }}{% if not loop.last %}, {% endif %}{% endfor %}): **{{ s.kg_co2e_yr_delta_vs_head | signed }} kgCO2e/yr** vs this PR{% if s.basis == "assumed" %} (range {{ s.kg_co2e_yr_delta_high | signed }} to {{ s.kg_co2e_yr_delta_low | signed }}, assumed load){% endif %} · ledger #{{ s.ledger_event_id }}{% if s.template == "schedule" %} — assumes weekday business hours; confirm the real usage window{% endif %}{% if s.template == "graviton" %} — requires an arm64 build{% endif %}
+{{ loop.index }}. **{{ s.template }}** on {{ s.address | code }}{% if s.project %} in {{ s.project | code }}{% endif %} ({% for k, v in s.params | dictsort %}{{ k | text(40) }}={{ v | code }}{% if not loop.last %}, {% endif %}{% endfor %}): **{{ s.kg_co2e_yr_delta_vs_head | signed }} kgCO2e/yr** vs this PR{% if s.basis == "assumed" %} (range {{ s.kg_co2e_yr_delta_high | signed }} to {{ s.kg_co2e_yr_delta_low | signed }}, assumed load){% endif %}{% if s.kg_co2e_yr_factors_low is not none and s.kg_co2e_yr_factors_high - s.kg_co2e_yr_factors_low > 0.05 %} ({{ s.kg_co2e_yr_factors_low | signed }} to {{ s.kg_co2e_yr_factors_high | signed }} with the other published values){% endif %} · ledger #{{ s.ledger_event_id }}{% if s.template == "schedule" %} — assumes weekday business hours; confirm the real usage window{% endif %}{% if s.template == "graviton" %} — requires an arm64 build{% endif %}
 
 <details><summary>diff</summary>
 
@@ -116,4 +121,4 @@ No change that this check has a figure for.
 {{ unassessed(other) }}
 {% endif %}
 
-<sub>Deterministic check, no LLM in CI. Annual, location-based estimates from Cloud Carbon Footprint coefficients (`{{ factors_source }}`), grid tier `annual`. Assumed figures are always shown with their range. Data origin: {{ r.data_origin or "not declared" }}.{% if usd is not none %} Prices are synthetic.{% endif %} This check ran in {{ "%.1f" | format(runtime_s) }} s{% if energy_wh is not none %}; its own energy ≈ {{ "%.3f" | format(energy_wh) }} Wh ({{ energy_label | text(20) }}, CodeCarbon; hosted runners expose no hardware counters){% endif %}. EmissionGate never pushes, approves or merges. Ledger run {{ r.ledger_run_id | code }}{% if r.projection_event_id %}, projections #{{ r.projection_event_id }}{% endif %}{% if publish_run_id %}; published by run {{ publish_run_id | code }}{% endif %}{% if r.base_sha and r.plan_source != "plan-json" %}; base {{ r.base_sha[:7] | code }}{% endif %}{% if r.head_sha %}; head {{ r.head_sha[:7] | code }}{% endif %}.</sub>
+<sub>Deterministic check, no LLM in CI. {{ scope }}. Methodology {{ methodology }}, coefficients from Cloud Carbon Footprint (`{{ factors_source }}`), grid tier `annual`{% if other_source %}; ranges also with {{ other_source }} (CC BY 4.0){% endif %}. Assumed figures are always shown with their range. Data origin: {{ r.data_origin or "not declared" }}.{% if usd is not none %} Prices are synthetic.{% endif %} This check ran in {{ "%.1f" | format(runtime_s) }} s{% if energy_wh is not none %}; its own energy ≈ {{ "%.3f" | format(energy_wh) }} Wh ({{ energy_label | text(20) }}, CodeCarbon; hosted runners expose no hardware counters){% endif %}. EmissionGate never pushes, approves or merges. Ledger run {{ r.ledger_run_id | code }}{% if r.projection_event_id %}, projections #{{ r.projection_event_id }}{% endif %}{% if publish_run_id %}; published by run {{ publish_run_id | code }}{% endif %}{% if r.base_sha and r.plan_source != "plan-json" %}; base {{ r.base_sha[:7] | code }}{% endif %}{% if r.head_sha %}; head {{ r.head_sha[:7] | code }}{% endif %}.</sub>

@@ -8,8 +8,9 @@ from dataclasses import replace
 from emissiongate.contracts import GateResult, Projection, ResourceChange, SourceBlock, in_project
 from emissiongate.core import fleet, locate
 from emissiongate.core.factors import Factors
+from emissiongate.core.methodology import METHODOLOGY_VERSION, SCOPE
 from emissiongate.core.runs import USAGE_BASED
-from emissiongate.core.verdict import conclusion, totals
+from emissiongate.core.verdict import conclusion, factor_range, totals
 from emissiongate.report.render import published_delta, render_markdown
 from emissiongate.report.sanitize import INVALID, checked, code, plain, text
 from emissiongate.tools.scm import MARKER, MAX_ANNOTATIONS, Annotation
@@ -230,6 +231,29 @@ def _sections(
     return out[:MAX_PROJECTS]
 
 
+def _other_source(result: GateResult) -> str:
+    """The second grid source behind the ranges, for the credit its licence asks for."""
+    years = sorted(
+        {
+            v.source.removeprefix("ember@")
+            for p in result.projections
+            for v in p.provenance
+            if v.source.startswith("ember@")
+        }
+    )
+    return f"Ember {', '.join(checked('number', y) for y in years)}" if years else ""
+
+
+def _single(result: GateResult) -> int:
+    """How many figures have no other published value: their range has no width."""
+    return sum(
+        p.quantified
+        and (p.kg_co2e_yr_factors_high or 0.0) - (p.kg_co2e_yr_factors_low or 0.0) <= 1e-9
+        and p.kg_co2e_yr_after != p.kg_co2e_yr_before
+        for p in result.projections
+    )
+
+
 def gate_comment(
     result: GateResult,
     gate_cfg: dict,
@@ -294,6 +318,11 @@ def gate_comment(
         not_quantified=not_quantified,
         other=other,
         usage_based=_usage_based,
+        factor_range=factor_range(result.projections),
+        single=_single(result),
+        other_source=_other_source(result),
+        methodology=METHODOLOGY_VERSION,
+        scope=SCOPE,
         seen=seen,
         gate=gate_cfg,
         reason=reason,
@@ -330,6 +359,12 @@ def check_output(
             f"Thresholds: warning at {float(gate_cfg['warn_kg_co2e_yr']):,.0f}, acknowledgement at "
             f"{float(gate_cfg['ack_kg_co2e_yr']):,.0f} kgCO2e/yr (policy).",
         ]
+        if found := factor_range(result.projections):
+            lines.insert(
+                1,
+                f"With the other published factors: {found[0]:+.1f} to {found[1]:+.1f} "
+                "kgCO2e/yr. The thresholds use the net change.",
+            )
     seen = sum(1 for c in result.changes if c.change != "unchanged")
     quantified = sum(1 for p in result.projections if p.quantified)
     lines.append(f"Coverage: {seen} changed resources seen, {quantified} quantified.")
@@ -342,7 +377,8 @@ def check_output(
         f", projections #{result.projection_event_id}" if result.projection_event_id else ""
     )
     lines.append(
-        f"Provenance: Cloud Carbon Footprint coefficients ({code(factors_source)}), grid tier "
+        f"Provenance: methodology {METHODOLOGY_VERSION}, Cloud Carbon Footprint coefficients "
+        f"({code(factors_source)}), grid tier "
         f"`annual`. Ledger: publish run {code(publish_run_id)} (evaluation read at event "
         f"#{evidence_event_id}); evaluation run "
         f"{code(result.ledger_run_id)}{projections}."

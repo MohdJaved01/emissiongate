@@ -1,13 +1,37 @@
 # Methodology
 
 How EmissionGate turns usage into kWh and kgCO2e, how it values each intervention, and how it
-measures its own footprint. Every coefficient here comes from
+measures its own footprint.
+
+**Version 1.1** (26 December 2026). Every comment, check, ledger and prediction names it; the history is in §8.
+
+Every coefficient here comes from
 `src/emissiongate/data/factors/ccf_aws_f584c54_all.json`, which `scripts/extract_factors.py` extracts from
 Cloud Carbon Footprint (Apache-2.0) at commit `f584c549ee358d5980d36513267d007ecd3ee716` (ADR-0036). Do not
 type coefficients into code — load them.
 
-Scope: operational (use-phase) Scope 2 emissions of cloud resources, **location-based** per the GHG
-Protocol Scope 2 Guidance. Embodied hardware emissions of cloud resources are out of scope for v1.
+## 0. Scope
+
+A figure is the emissions of making the electricity that the resource and its share of the data centre's overhead
+(PUE) use, **location-based**: with the average of the grid it is on (GHG Protocol Scope 2 Guidance). For AWS this is
+Scope 2. For the customer, who buys a service, it is part of Scope 3, category 1 (purchased goods and services).
+
+| | In a figure? | Why |
+|---|---|---|
+| Electricity of CPUs, GPUs, memory above 4 GiB a vCPU, and block storage | yes | CCF has coefficients |
+| Data-centre overhead | yes | CCF's average PUE, the same in every region |
+| Network traffic | **no** | a plan does not say how much there will be |
+| Storage inside a managed service, and services billed by use | **no** | named as "not assessed" or in §7 |
+| Making the hardware (embodied) | **no** | see below |
+| Making and moving the fuel, and losses in the grid | **no** | AWS counts it as Scope 3.3; CCF's grid factors are, as far as we can tell, of power stations only |
+| Market-based figures: contracts, certificates, AWS's own purchases | **no** | they need contracts that only the customer has |
+
+**Embodied emissions.** CCF publishes some for AWS, for each instance type and over four years of use. They are not
+extracted: they are for a whole server, shared out by vCPU, and nobody has reviewed them here. A figure without them is
+too low as a total. For a comparison it can also point the wrong way, for example where fewer but newer machines are used.
+
+**What it is for.** To compare a change with what was there before, at review time. It is not an inventory: for a
+sustainability report use the provider's own figures (§4). No figure here may be reported as measured.
 
 ## 1. Energy per resource
 
@@ -145,6 +169,48 @@ different: without it there is no carbon figure, and the resource is "not quanti
 Every comment and check states the data origin that the workflow declares with `EG_DATA_ORIGIN`
 (`synthetic` or `customer`), or "not declared". It has no default.
 
+## 3c. How sure a figure is
+
+CCF gives no error for its coefficients, so this document has none to give, and does not make one up. What can be said is
+how far the published values are apart. Every change has this range beside its figure:
+
+```
+range = min … max of kg(after) − kg(before)
+        over the processors that the type may run on, and over the sources for the grid
+```
+
+- **Processor.** `r5.large` runs on Cascade Lake or Skylake. The figure uses their mean, the range each of them. For a
+  processor that CCF does not rate (`m6i`), the figure uses CCF's average and the range goes from the lowest to the highest that it does
+  rate. That is wide, and it is what is known. Apple's are left out: they are of a whole machine (ADR-0036).
+- **Grid.** CCF's value and Ember's latest for the country. Both sides of a change always have the same source. US regions have only
+  CCF's: it uses parts of the country, Ember all of it.
+- **One unknown is one unknown.** If a type stays the same, or changes to one with the same list of processors, the processor is the same on both sides.
+- The range of a pull request is the sum of the lowest and the sum of the highest, so it is on the safe side.
+
+The load is not in this range. If nobody measured it, the figure is `assumed` and has a range for that too (§3b). A range
+of no width means that there is no second published value. It does not mean that the figure is exact. The
+ranges decide nothing: thresholds are compared with the figure.
+
+**The two grid sources.** CCF's regional values have no year in its files; ours are its newest version. Ember's count the whole life cycle of
+each power source; CCF's are, as far as we can tell, of what the power station emits. So Ember's are expected to be higher where the grid is clean. They
+are never used in place of CCF's. The regions where they differ by more than a quarter:
+
+| Region | Country | CCF, g/kWh | Ember | Ember / CCF |
+|---|---|---:|---:|---:|
+| eu-central-2 | Switzerland | 368 | 39.049 (2025) | 0.11 |
+| eu-north-1 | Sweden | 8 | 35.579 (2025) | 4.45 |
+| eu-west-3 | France | 74 | 41.224 (2025) | 0.56 |
+| me-south-1 | Bahrain | 505.49 | 902.477 (2024) | 1.79 |
+| sa-east-1 | Brazil | 63.98 | 109.218 (2025) | 1.71 |
+| ca-central-1 | Canada | 115.41 | 191.587 (2025) | 1.66 |
+| ca-west-1 | Canada | 115.41 | 191.587 (2025) | 1.66 |
+| ap-south-1 | India | 951.82 | 665.68 (2025) | 0.70 |
+| ap-south-2 | India | 951.82 | 665.68 (2025) | 0.70 |
+| eu-west-2 | United Kingdom | 305 | 218.001 (2025) | 0.71 |
+| me-central-1 | United Arab Emirates | 365.2 | 469.657 (2025) | 1.29 |
+
+`eu-central-2` is Zurich, and CCF gives it Germany's value. That looks like a mistake there. It is one of the questions for the review.
+
 ## 4. Reconciliation
 
 The run compares the bottom-up monthly total with a CCFT-shaped monthly total and reports the variance
@@ -233,6 +299,15 @@ delta **+23.854**.
 **G14 — gate, managed services (assumed).** 2 × `ra3.xlplus`, eu-west-1, at 0.50: `kg 89.471`. A domain of 3 × `r6g.large.search` and
 3 × `m6g.large.search` masters: `kg 48.180 + 19.651 = 67.831`.
 
+**G16 — range of a measured change.** G6 (one rated processor), eu-west-1, 305 g/kWh in CCF and 261.386 in Ember: `+59.195`, range
+`+50.730` to `+59.195`.
+
+**G17 — range of an unrated processor.** G9's `m6i.xlarge` at 0.50, `kg 25.716`: from 1.08 W a vCPU (AMD EPYC 2nd Gen) with Ember's grid,
+`11.227`, to 6.32 W (EPYC 5th Gen) with CCF's, `76.661`.
+
+**G18 — range of two processors.** 1 × `r5.large`, us-east-1, at 0.50: Skylake 2.355 W a vCPU, `kg 28.483`; Cascade Lake 2.375 W, `kg 28.629`.
+There is no second value for the grid.
+
 **G15 — gate, a week with three sizes.** Weekdays 4 from 08:00, 2 from 18:00, 0 from 22:00: 240 instance hours a week, so 4 for
 60 hours a week, `3128.571` hours a year.
 
@@ -257,3 +332,13 @@ resources" in the pitch; never inflate a per-resource figure.
 - Storage inside a managed service (database, search, cache volumes) is not counted.
 - Hourly averages hide sub-hour peaks. Embodied carbon of cloud
   hardware is excluded.
+
+## 8. Versions
+
+The version changes when the same input can give another figure or range. New instance types and regions do not change it: the
+factors have their own version.
+
+| Version | Date | What changed |
+|---|---|---|
+| 1.1 | 26 Dec 2026 | scope written down (§0); a range from the other published values (§3c, ADR-0042). No figure changed |
+| 1.0 | 24 Dec 2026 | as released with EmissionGate 0.3.0, which did not name it |

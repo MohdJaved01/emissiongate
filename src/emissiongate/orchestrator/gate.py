@@ -47,11 +47,13 @@ from emissiongate.core import (
     projects,
     safety,
     targets,
+    uncertainty,
 )
 from emissiongate.core import projection as pj
 from emissiongate.core.consumer import ConfigError
 from emissiongate.core.factors import FACTORS_FILE, FactorNotFound, Factors
 from emissiongate.core.ledger import Ledger
+from emissiongate.core.methodology import METHODOLOGY_VERSION
 from emissiongate.core.policy import Policy
 from emissiongate.core.projects import Project
 from emissiongate.core.regions import REGION_TIME_ZONES
@@ -320,14 +322,19 @@ def _storage_projection(c: _Ctx, addr: str, b: Unit | None, h: Unit | None) -> P
         hk, hg, hu, hp = side(h)
     except (FactorNotFound, ValueError) as exc:
         return _not_quantified(addr, str(exc))
+    before, after = (u.region if u else None for u in (b, h))
+    f_lo, f_hi = uncertainty.around(hg - bg, uncertainty.of_kwh(c.factors, bk, before, hk, after))
+    other = uncertainty.sources(c.factors, before, after)
     return Projection(
         address=addr,
         basis="observed",
+        kg_co2e_yr_factors_low=f_lo,
+        kg_co2e_yr_factors_high=f_hi,
         kg_co2e_yr_before=bg,
         kg_co2e_yr_after=hg,
         kwh_yr_delta=hk - bk,
         usd_synthetic_yr_delta=None if hu is None or bu is None else hu - bu,
-        provenance=list(dict.fromkeys(hp or bp)),
+        provenance=list(dict.fromkeys((*(hp or bp), *other))),
     )
 
 
@@ -1232,6 +1239,9 @@ class Gate:
                     high = pj.energy_kg(factors, state, hi_u, hi_u).kg - (
                         p.kg_co2e_yr_after_high or 0.0
                     )
+                f_low, f_high = pj.factor_range(
+                    factors, (head_state, u_cpu, u_gpu), (state, u, u_gpu)
+                )
                 event = c.ledger.append(
                     state=STATE,
                     kind="decision",
@@ -1242,6 +1252,8 @@ class Gate:
                         "delta": delta,
                         "low": low,
                         "high": high,
+                        "factors_low": f_low,
+                        "factors_high": f_high,
                         "basis": basis,
                     },
                     detail={
@@ -1262,6 +1274,8 @@ class Gate:
                         basis=basis,
                         kg_co2e_yr_delta_low=low,
                         kg_co2e_yr_delta_high=high,
+                        kg_co2e_yr_factors_low=f_low,
+                        kg_co2e_yr_factors_high=f_high,
                         ledger_event_id=event.seq,
                     )
                 )
@@ -1305,6 +1319,7 @@ class Gate:
             detail={
                 "projections": len(projections),
                 "tier": "annual",
+                "methodology": METHODOLOGY_VERSION,
                 "cost_unknown": sum(
                     p.quantified and p.usd_synthetic_yr_delta is None for p in projections
                 ),
@@ -1390,6 +1405,7 @@ class Gate:
             projection_event_id=event_id,
             data_origin=self.s.data_origin,
             plan_source=self.plans.source if self.plans else "sandbox",
+            methodology_version=METHODOLOGY_VERSION,
             assumed_band=tuple(float(x) for x in gate_cfg["assumed_utilisation_band"]),
             assumed_gpu=float(gate_cfg["assumed_gpu_utilisation"]),
         )
@@ -1442,6 +1458,7 @@ class Gate:
             base_sha=base_sha,
             created_at=started,
             factor_version=c.factors.version,
+            methodology_version=METHODOLOGY_VERSION,
             projections=projections,
         )
         (run_dir / "prediction.json").write_text(

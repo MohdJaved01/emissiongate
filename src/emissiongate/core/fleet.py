@@ -17,6 +17,7 @@ from itertools import product
 
 from emissiongate.contracts import Projection
 from emissiongate.core import projection as pj
+from emissiongate.core import uncertainty
 from emissiongate.core.factors import FactorNotFound, Factors
 
 MAX_NODES = 1_000_000
@@ -120,6 +121,7 @@ def project(
             raise ValueError("no instance type")
         sums = {k: 0.0 for k in ("b", "b_lo", "b_hi", "a", "a_lo", "a_hi", "d_lo", "d_hi", "kwh")}
         provenance: dict = {}
+        groups = []
         for role in sorted(cpu):
             low, central, high = cpu[role]
             loads = ((low, low), (central, float(gate["assumed_gpu_utilisation"])), (high, high))
@@ -148,6 +150,17 @@ def project(
                 sums["kwh"] += sign * sum(e[1].kwh for e in found) / len(found)
                 if name == "a" or after is None:
                     provenance |= dict.fromkeys(p for e in found for p in e[1].provenance)
+            groups.append(
+                tuple(
+                    [
+                        uncertainty.Load(t, n, f.hours_per_year, *loads[1], 1 / len(g.options))
+                        for t, n in g.options
+                    ]
+                    if g is not None and f is not None
+                    else []
+                    for g, f in zip(sides, (before, after), strict=True)
+                )
+            )
             deltas = [
                 (energies[1][a][end].kg if a is not None else 0.0)
                 - (energies[0][b][end].kg if b is not None else 0.0)
@@ -156,6 +169,11 @@ def project(
             ]
             sums["d_lo"] += min(deltas)
             sums["d_hi"] += max(deltas)
+        regions = [f.region if f else None for f in (before, after)]
+        f_lo, f_hi = uncertainty.around(
+            sums["a"] - sums["b"], uncertainty.of_load(factors, groups, *regions)
+        )
+        provenance |= dict.fromkeys(uncertainty.sources(factors, *regions))
         return Projection(
             address=address,
             basis="assumed",
@@ -167,6 +185,8 @@ def project(
             kg_co2e_yr_after_high=sums["a_hi"],
             kg_co2e_yr_delta_low=sums["d_lo"],
             kg_co2e_yr_delta_high=sums["d_hi"],
+            kg_co2e_yr_factors_low=f_lo,
+            kg_co2e_yr_factors_high=f_hi,
             kwh_yr_delta=sums["kwh"],
             usd_synthetic_yr_delta=_usd(before, after, usd_per_hour or {}),
             provenance=list(provenance),

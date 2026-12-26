@@ -17,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from emissiongate.contracts import Projection, Provenance
-from emissiongate.core import energy
+from emissiongate.core import energy, uncertainty
 from emissiongate.core.factors import FactorNotFound, Factors
 
 HOURS_PER_YEAR = 8760.0
@@ -153,6 +153,34 @@ def projected_u(before: UnitState | None, after: UnitState, obs: Observed) -> fl
     return u
 
 
+def factor_range(
+    factors: Factors,
+    before: tuple[UnitState, float, float | None] | None,
+    after: tuple[UnitState, float, float | None] | None,
+) -> uncertainty.Range:
+    """How far the change moves with the other published values. Each side is a state with its CPU
+    and GPU load."""
+
+    def load(side: tuple[UnitState, float, float | None] | None) -> list[uncertainty.Load]:
+        if side is None:
+            return []
+        state, u_cpu, u_gpu = side
+        gpu = u_gpu if u_gpu is not None else u_cpu
+        return [
+            uncertainty.Load(state.instance_type, state.count, state.hours_per_year, u_cpu, gpu)
+        ]
+
+    kg = [energy_kg(factors, *side).kg if side else 0.0 for side in (before, after)]
+    regions = [side[0].region if side else None for side in (before, after)]
+    return uncertainty.around(
+        kg[1] - kg[0], uncertainty.of_load(factors, [(load(before), load(after))], *regions)
+    )
+
+
+def _sources(factors: Factors, *states: UnitState | None) -> tuple[Provenance, ...]:
+    return uncertainty.sources(factors, *(s.region if s else None for s in states))
+
+
 def _type_ratio(factors: Factors, before: UnitState, after: UnitState) -> float:
     if before.instance_type == after.instance_type:
         return 1.0
@@ -204,6 +232,12 @@ def project(
             b, b_lo, b_hi = _assumed(factors, before, loads, gate)
             a, lo, hi = _assumed(factors, after, loads, gate)
             prov = (a or b).provenance  # type: ignore[union-attr]
+            gpu = float(gate["assumed_gpu_utilisation"])
+            f_lo, f_hi = factor_range(
+                factors,
+                (before, loads[1], gpu) if before else None,
+                (after, loads[1], gpu) if after else None,
+            )
             return Projection(
                 address=address,
                 basis="assumed",
@@ -213,14 +247,16 @@ def project(
                 kg_co2e_yr_after_high=hi.kg if hi else 0.0,
                 kg_co2e_yr_before_low=b_lo.kg if b_lo else 0.0,
                 kg_co2e_yr_before_high=b_hi.kg if b_hi else 0.0,
+                kg_co2e_yr_factors_low=f_lo,
+                kg_co2e_yr_factors_high=f_hi,
                 kwh_yr_delta=(a.kwh if a else 0.0) - (b.kwh if b else 0.0),
                 usd_synthetic_yr_delta=_usd(before, after, usd_per_hour),
-                provenance=list(dict.fromkeys(prov)),
+                provenance=list(dict.fromkeys((*prov, *_sources(factors, before, after)))),
             )
         b = energy_kg(factors, before, observed.u_cpu, observed.u_gpu) if before else None
         a = None
+        u = observed.u_cpu
         if after is not None:
-            u = observed.u_cpu
             if before is not None:
                 if after.count > 0:
                     share = (before.count / before.copies) / (after.count / after.copies)
@@ -233,14 +269,21 @@ def project(
             and (before.count != after.count or before.instance_type != after.instance_type)
         )
         prov = (a or b).provenance  # type: ignore[union-attr]
+        f_lo, f_hi = factor_range(
+            factors,
+            (before, observed.u_cpu, observed.u_gpu) if before else None,
+            (after, u, observed.u_gpu) if after else None,
+        )
         return Projection(
             address=address,
             basis="observed_projected" if shape_changed else "observed",
             kg_co2e_yr_before=b.kg if b else 0.0,
             kg_co2e_yr_after=a.kg if a else 0.0,
+            kg_co2e_yr_factors_low=f_lo,
+            kg_co2e_yr_factors_high=f_hi,
             kwh_yr_delta=(a.kwh if a else 0.0) - (b.kwh if b else 0.0),
             usd_synthetic_yr_delta=_usd(before, after, usd_per_hour),
-            provenance=list(dict.fromkeys(prov)),
+            provenance=list(dict.fromkeys((*prov, *_sources(factors, before, after)))),
         )
     except (FactorNotFound, ValueError) as exc:
         return Projection(

@@ -52,6 +52,18 @@ def totals(projections: list[Projection]) -> Totals:
     return Totals(sum(r[0] for r in rows), sum(min(r) for r in rows), sum(max(r) for r in rows))
 
 
+def factor_range(projections: list[Projection]) -> tuple[float, float] | None:
+    """The net change with the other published values (core/uncertainty.py), or None: there are none
+    for any of its resources. A resource without one counts with its figure."""
+    low = high = 0.0
+    for p in projections:
+        if p.quantified:
+            net = p.kg_co2e_yr_after - p.kg_co2e_yr_before
+            low += net if p.kg_co2e_yr_factors_low is None else p.kg_co2e_yr_factors_low
+            high += net if p.kg_co2e_yr_factors_high is None else p.kg_co2e_yr_factors_high
+    return (low, high) if high - low > 1e-9 else None
+
+
 def verdict(
     prior: str, projections: list[Projection], gate_cfg: dict
 ) -> tuple[str, str | None, Totals]:

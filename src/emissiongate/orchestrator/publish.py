@@ -43,6 +43,7 @@ from emissiongate.core import locate
 from emissiongate.core.consumer import ConfigError
 from emissiongate.core.factors import FACTORS_FILE, Factors
 from emissiongate.core.ledger import Ledger
+from emissiongate.core.methodology import METHODOLOGY_VERSION
 from emissiongate.core.verdict import accepted_status, conclusion, verdict
 from emissiongate.orchestrator.configuration import trusted_settings
 from emissiongate.orchestrator.gate import accept, upsert
@@ -67,6 +68,8 @@ CHANGES = (
     "usd_synthetic_yr_delta",
     "kg_co2e_yr_delta_low",
     "kg_co2e_yr_delta_high",
+    "kg_co2e_yr_factors_low",
+    "kg_co2e_yr_factors_high",
 )
 
 
@@ -123,6 +126,13 @@ def find_evaluation(artefact: Path) -> Path:
     return path
 
 
+def _check_range(change: float, low: float | None, high: float | None) -> None:
+    if (low is None) != (high is None):
+        raise InvalidEvaluation("evaluation has half a range")
+    if low is not None and high is not None and not low - 0.01 <= change <= high + 0.01:
+        raise InvalidEvaluation("evaluation has a change outside its range")
+
+
 def load_evaluation(path: Path) -> tuple[GateEvaluation, str, int]:
     """(evaluation, sha256 of the file, size in bytes); raises InvalidEvaluation."""
     size = path.stat().st_size
@@ -145,6 +155,9 @@ def load_evaluation(path: Path) -> tuple[GateEvaluation, str, int]:
     r = ev.result
     if r.status == "accepted" or r.accepted_by is not None or r.accepted_reason is not None:
         raise InvalidEvaluation("an evaluation cannot carry an acceptance")
+    if r.methodology_version != METHODOLOGY_VERSION:
+        # Its figures would be explained with rules that did not make them.
+        raise InvalidEvaluation("evaluation was made by another version of the gate")
     names = {p.name for p in r.projects}
     if len(names) != len(r.projects) or "" in names:
         raise InvalidEvaluation("evaluation has projects without a name of their own")
@@ -156,12 +169,13 @@ def load_evaluation(path: Path) -> tuple[GateEvaluation, str, int]:
         # Finite numbers can still add up to infinity, and no real figure is near this.
         if any(abs(getattr(p, f) or 0.0) > MAX_FIGURE for f in CHANGES):
             raise InvalidEvaluation("evaluation has an out-of-range figure")
-        low, high = p.kg_co2e_yr_delta_low, p.kg_co2e_yr_delta_high
         net = p.kg_co2e_yr_after - p.kg_co2e_yr_before
-        if (low is None) != (high is None):
-            raise InvalidEvaluation("evaluation has half a range")
-        if low is not None and high is not None and not low - 0.01 <= net <= high + 0.01:
-            raise InvalidEvaluation("evaluation has a change outside its range")
+        _check_range(net, p.kg_co2e_yr_delta_low, p.kg_co2e_yr_delta_high)
+        _check_range(net, p.kg_co2e_yr_factors_low, p.kg_co2e_yr_factors_high)
+    for g in r.suggestions:
+        _check_range(
+            g.kg_co2e_yr_delta_vs_head, g.kg_co2e_yr_factors_low, g.kg_co2e_yr_factors_high
+        )
     return ev, hashlib.sha256(data).hexdigest(), size
 
 

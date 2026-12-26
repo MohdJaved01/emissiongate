@@ -40,7 +40,7 @@
   approved by <b>{{ m.approved_by }}</b> (Gate 1) · final state <b>{{ m.final_state }}</b></p>
 <p class="banner"><b>All data is synthetic.</b> Figures are annual, location-based Scope 2 estimates
   computed by the deterministic core from Cloud Carbon Footprint coefficients
-  (<code>{{ m.factors_version[:12] }}</code>); resource totals use grid tier <code>annual</code>,
+  (<code>{{ m.factors_version[:12] }}</code>), methodology {{ m.methodology_version }}; resource totals use grid tier <code>annual</code>,
   and any other tier is named on the row that uses it. Nothing was applied:
   fixes are delivered as pull-request drafts for a human to review.{% if llm_note %} {{ llm_note }}{% endif %}</p>
 

@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -9,6 +10,7 @@ from emissiongate.core.factors import (
     Factors,
     default_factors_dir,
 )
+from emissiongate.core.regions import REGION_TIME_ZONES
 
 ESTATE_TYPES = [
     "g5.2xlarge",
@@ -167,3 +169,15 @@ def test_the_assumed_load_of_a_burstable_type_is_its_baseline(
     factors: Factors, name: str, load: float
 ) -> None:
     assert factors.assumed_cpu(name).value == pytest.approx(load)
+
+
+def test_every_region_with_a_factor_has_a_time_zone_and_a_statement_on_the_second_source() -> None:
+    known = Factors.load()
+    regions = set(json.loads(SHIPPED.read_text(encoding="utf-8"))["regions"]) - {"unknown"}
+    assert regions == set(REGION_TIME_ZONES)
+    for region in regions:
+        ZoneInfo(REGION_TIME_ZONES[region])
+        other = known.other_g_per_kwh(region)  # None is a statement: the file says why
+        assert other is None or other.value > 0
+    with pytest.raises(FactorNotFound):
+        known.other_g_per_kwh("mars-north-1")

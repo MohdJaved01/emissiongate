@@ -231,6 +231,7 @@ class RunManifest(Frozen):
     repair_attempts: int
     first_attempt_plan_success: float | None
     factors_version: str
+    methodology_version: str  # docs/METHODOLOGY.md (ADR-0041)
     models: dict[str, str]  # {"small": "gpt-oss:20b@low", "large": "gpt-oss:20b@medium"}
     tofu_version: str | None
     sci: SciResult | None
@@ -263,6 +264,8 @@ class Projection(Frozen):
     kg_co2e_yr_before_high: float | None = None
     kg_co2e_yr_delta_low: float | None = None  # range of the change, where several types may run
     kg_co2e_yr_delta_high: float | None = None  # (ADR-0038); else after minus before
+    kg_co2e_yr_factors_low: float | None = None  # the change with the other published values
+    kg_co2e_yr_factors_high: float | None = None  # (ADR-0042); equal: there are none
     kwh_yr_delta: float
     usd_synthetic_yr_delta: float | None  # None: a price is missing, so the cost is unknown
     provenance: list[Provenance]
@@ -281,6 +284,8 @@ class GateSuggestion(Frozen):
     basis: UtilisationBasis = "observed"
     kg_co2e_yr_delta_low: float | None = None  # assumed basis only
     kg_co2e_yr_delta_high: float | None = None
+    kg_co2e_yr_factors_low: float | None = None  # as in Projection
+    kg_co2e_yr_factors_high: float | None = None
     ledger_event_id: int | None = None
     project: str = ""
 
@@ -312,6 +317,7 @@ class GateResult(Frozen):
     projection_event_id: int | None = None  # ledger event holding every projection
     data_origin: DataOrigin | None = None  # EG_DATA_ORIGIN; None: not declared (invariant 12)
     plan_source: PlanSource = "sandbox"  # "sandbox" | "plan-json" | "plan-pair" (ADR-0031)
+    methodology_version: str  # publish refuses an evaluation made with another one
     assumed_band: tuple[float, float] | None  # loads, 0 to 1, that assumed figures were made with
     assumed_gpu: float | None  # (ADR-0033); publish states these, not its own
 
@@ -350,6 +356,7 @@ class GatePrediction(Frozen):
     base_sha: str
     created_at: datetime
     factor_version: str
+    methodology_version: str = ""
     projections: list[Projection]  # assumed rows carry low/high
 
 

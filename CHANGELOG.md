@@ -4,6 +4,23 @@ What changes for people who use EmissionGate. Versions follow [semantic versioni
 before 1.0 a minor version may break things, and says so here. A release cannot be made without a section
 in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
+## [Unreleased]
+
+Evaluate and publish must be the same version.
+
+### Added
+
+- **How sure a figure is.** Each measured change, and the total, also show what they would be with the other published values:
+  a second source for the grid (Ember, outside the US), and each processor that an instance type may run on. Thresholds still
+  use the figure itself, and no figure changed.
+- **The methodology has a version**, in every comment, check, ledger and prediction. What is in scope and what is not is
+  written down ([METHODOLOGY.md](docs/METHODOLOGY.md#0-scope)), and each comment says it in one sentence.
+
+### Fixed
+
+- The gate stopped with an error in 25 AWS regions when a pull request added or enlarged a group that may get a schedule
+  suggestion.
+
 ## [0.3.0]
 
 The gate reads infrastructure code as people write it. Evaluate and publish must be the same version.
