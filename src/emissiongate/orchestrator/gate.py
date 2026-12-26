@@ -25,11 +25,13 @@ from emissiongate.agents import diff_collector, reporter
 from emissiongate.agents.diff_collector import PlanView, Unit
 from emissiongate.config import Settings, UntrustedInput, check_trusted
 from emissiongate.contracts import (
+    DataOrigin,
     GateEvaluation,
     GatePrediction,
     GateResult,
     GateSuggestion,
     PlanSource,
+    PredictedMachine,
     Projection,
     ProjectResult,
     Resource,
@@ -159,6 +161,7 @@ class Outcome:
     changes: list[ResourceChange] = field(default_factory=list)
     projections: list[Projection] = field(default_factory=list)
     suggestions: list[GateSuggestion] = field(default_factory=list)
+    machines: list[PredictedMachine] = field(default_factory=list)  # to compare after deploy
     reason: str | None = None
     nothing: bool = False  # nothing changed at all, and nothing could have changed unseen
 
@@ -173,6 +176,7 @@ class _Ctx:
     notes: list[str] = field(default_factory=list)
     head_files: dict[str, str | None] = field(default_factory=dict)  # the code, by path
     base_files: dict[str, str | None] = field(default_factory=dict)
+    origin: DataOrigin | None = None  # what the workflow declares
     links: dict[str, str | None] = field(default_factory=dict)  # entries that were not exported
     left_out: bool = False  # whether a note says that something was not evaluated
     sources: dict[str, list[SourceBlock]] = field(default_factory=dict)
@@ -272,19 +276,52 @@ def _ledger_history(c: _Ctx, ws: tf.Workspace, start: int, agent: str, **detail:
     return len(ws.history)
 
 
+def _telemetry_id(unit: Unit) -> str | None:
+    rid = unit.name.replace("_", "-")
+    return rid if unit.in_root and TELEMETRY_ID.fullmatch(rid) else None
+
+
+def _machine(unit: Unit) -> PredictedMachine | None:
+    """What was predicted, for `emissiongate calibrate`: only what telemetry can be found for."""
+    state, rid = _state(unit), _telemetry_id(unit)
+    if state is None or rid is None:
+        return None
+    return PredictedMachine(
+        address=unit.address,
+        instance_type=state.instance_type,
+        count=state.count,
+        region=state.region,
+        hours_per_year=state.hours_per_year,
+        telemetry=rid,
+    )
+
+
 def _observed(c: _Ctx, data_dir: Path, unit: Unit) -> pj.Observed | None:
     """Telemetry is found by name, so only for a resource whose name says which one it is."""
-    name, rid = unit.name, unit.name.replace("_", "-")
-    if not unit.in_root or not TELEMETRY_ID.fullmatch(rid):
+    name, rid = unit.name, _telemetry_id(unit)
+    if rid is None:
         return None
-    tel = metrics.load(data_dir / "metrics", rid)
+    tel, problem = None, None
+    try:
+        tel = metrics.load(data_dir / "metrics", rid, synthetic_only=False)
+        if tel and c.origin and tel["synthetic"] is not (c.origin == "synthetic"):
+            is_what = "synthetic" if tel["synthetic"] else "not synthetic"
+            tel, problem = None, f"{rid}.json says it is {is_what}, the workflow says {c.origin}"
+    except metrics.MetricsError as exc:
+        problem = str(exc)
     c.ledger.append(
         state=STATE,
         kind="tool_call",
         agent="diff_collector",
         tool="metrics.load",
-        detail={"resource_id": rid, "found": tel is not None},
+        detail={
+            "resource_id": rid,
+            "found": tel is not None or problem is not None,
+            "problem": problem,
+        },
     )
+    if problem:
+        c.notes.append(f"measured load not used, so it is assumed: {problem}")
     if tel is None or tel.get("cpu") is None:
         return None
     th = c.policy.thresholds
@@ -571,6 +608,7 @@ class Gate:
             policy=policy,
             factors=Factors.load(s.factors_dir / FACTORS_FILE),
             prices=prices,
+            origin=s.data_origin,
         )
         if price_problem:
             c.notes.append(price_problem)
@@ -1033,6 +1071,7 @@ class Gate:
                 c.sources[in_project(project.name, ch.address)] = blocks
         projections: list[Projection] = []
         observed: dict[str, pj.Observed | None] = {}
+        machines: list[PredictedMachine] = []
         for ch in relevant:
             b, h = found.before.get(ch.address), found.after.get(ch.address)
             unit = h or b
@@ -1057,6 +1096,8 @@ class Gate:
                 continue
             sized = any(u is not None and u.several_sizes for u in (b, h))
             measured = b is not None and not sized and c.alone
+            if h is not None and not sized and c.alone and (m := _machine(h)):
+                machines.append(m)
             obs = _observed(c, s.data_dir, unit) if measured else None
             observed[ch.address] = obs
             projections.append(
@@ -1076,7 +1117,7 @@ class Gate:
                 suggestions = suggest(projections, observed)
             except BudgetExceeded as exc:
                 c.note(project, f"suggestions stopped at ceiling {exc.ceiling}")
-        return Outcome(project, changes, projections, suggestions)
+        return Outcome(project, changes, projections, suggestions, machines)
 
     # ---- suggestions -----------------------------------------------------------------------
 
@@ -1377,11 +1418,13 @@ class Gate:
     ) -> GateRun:
         gate_cfg = c.policy.gate
         changes, projections, suggestions = [], [], []
+        machines: list[PredictedMachine] = []
         for o in outcomes:
             name = {"project": o.project.name}
             changes += [x.model_copy(update=name) for x in o.changes]
             projections += [x.model_copy(update=name) for x in o.projections]
             suggestions += o.suggestions
+            machines += [x.model_copy(update=name) for x in o.machines]
         suggestions.sort(key=lambda g: g.kg_co2e_yr_delta_vs_head)
         suggestions = suggestions[: int(gate_cfg["max_suggestions"])]
         failed = [o for o in outcomes if o.reason]
@@ -1477,6 +1520,7 @@ class Gate:
             factor_version=c.factors.version,
             methodology_version=METHODOLOGY_VERSION,
             projections=projections,
+            machines=machines,
         )
         (run_dir / "prediction.json").write_text(
             prediction.model_dump_json(indent=1), encoding="utf-8"

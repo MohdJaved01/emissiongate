@@ -365,8 +365,9 @@ sections. *(Met 24 Dec: 64 of 70 resources, 91%, `tests/corpus`; and
   - Networking: state whether it is in or out.
 - [ ] **Uncertainty.** Keep ranges for assumed load. Add documented uncertainty for observed figures
   (coefficient minimum and maximum). Never show a point estimate as exact.
-- [ ] **Calibration (M10).** Compare predicted with observed after deploy, and report the error by basis
-  in the evidence export.
+- [x] **Calibration (M10).** Compare predicted with observed after deploy, and report the error by basis
+  in the evidence export. *(26 Dec, ADR-0045: `emissiongate calibrate`. Its result is a file with a ledger; the evidence bundle takes
+  it in E6.)*
 - [ ] **Reconciliation.** Compare monthly totals with the provider's own carbon reports (AWS Customer
   Carbon Footprint Tool, Azure Emissions Impact Dashboard, Google Cloud Carbon Footprint). Explain
   differences; never force agreement.

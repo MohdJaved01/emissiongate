@@ -48,3 +48,4 @@ Short, immutable records. To change a decision, add a new ADR that supersedes th
 | [0042](0042-a-range-from-the-other-published-values.md) | Each figure has a range from the other published values | proposed |
 | [0043](0043-prices-from-the-customers-own-files.md) | Prices come from the customer's own files | proposed |
 | [0044](0044-where-grid-factors-come-from.md) | Where grid factors come from, and who notices a change | proposed |
+| [0045](0045-predictions-are-compared-with-telemetry.md) | The gate's predictions are compared with telemetry after deploy | proposed |

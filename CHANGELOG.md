@@ -18,11 +18,15 @@ Evaluate and publish must be the same version.
 - **Real prices.** `emissiongate prices` makes the gate's price file from AWS's public price list or your billing export
   ([how](docs/USING_THE_GATE.md#prices)). The comment says which one it used. With your billing export, readers of the comments
   can work out your rates.
+- **Was the gate right?** `emissiongate calibrate` compares its predictions with the load measured after deploy
+  ([how](docs/GATE.md#7-calibration-loop--predict-on-the-pr-verify-after-deploy)).
 
 ### Fixed
 
 - The gate stopped with an error in 25 AWS regions when a pull request added or enlarged a group that may get a schedule
   suggestion.
+- The gate reads your own telemetry. It accepted only files labelled synthetic, and stopped with an error otherwise. A file that
+  cannot be used now gives an assumed load and a note.
 
 ## [0.3.0]
 

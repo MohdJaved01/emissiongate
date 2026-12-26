@@ -641,6 +641,68 @@ def gate_outputs(
     typer.echo(f"status={r.status}\nnet_kg_co2e_yr={net}\ncoverage={quantified}/{seen}")
 
 
+@app.command()
+def calibrate(
+    predictions: Path = typer.Option(
+        ...,
+        "--predictions",
+        help="Directory with prediction.json files of the gate.",
+    ),
+    deployed: Path = typer.Option(
+        ...,
+        "--deployed",
+        help='JSON: {"<head commit>": "2026-12-01T10:00:00Z"}, its deploy.',
+    ),
+    out: Path = typer.Option(..., "--out", help="Where to write calibration.json and its ledger."),
+) -> None:
+    """Compare what the gate predicted with the load measured after deploy (docs/GATE.md §7)."""
+    from emissiongate.core.policy import Policy
+    from emissiongate.orchestrator import calibrate as calibration
+    from emissiongate.tools.metrics import MetricsError
+
+    settings = load_settings()
+    policy = Policy.from_docs(settings.policy(), settings.suppressions())
+    try:
+        found = calibration.run(settings, policy, predictions, deployed, out)
+    except (calibration.CalibrationError, MetricsError, OSError) as exc:
+        console.print(f"Cannot compare: {exc}", markup=False)
+        raise typer.Exit(1) from exc
+    title = "Predicted and measured, kgCO2e/yr"
+    t = Table(title=title + (" (synthetic)" if any(r.synthetic for r in found.rows) else ""))
+    for col in ("PR", "resource", "basis", "predicted", "range", "measured", "error", "CPU"):
+        t.add_column(col)
+    for r in found.rows:
+        name = f"{r.project}: {r.address}" if r.project else r.address
+        if r.observed_kg_co2e_yr is None or r.predicted_kg_co2e_yr is None:
+            reason = r.status.replace("_", " ")
+            t.add_row(str(r.pr_number), escape(name), r.basis, reason, "", "", "", "")
+            continue
+        band = (
+            f"{_f(r.predicted_low)} to {_f(r.predicted_high)}"
+            if r.predicted_low is not None and r.predicted_high is not None
+            else ""
+        )
+        t.add_row(
+            str(r.pr_number),
+            escape(name),
+            r.basis,
+            _f(r.predicted_kg_co2e_yr),
+            band + ("" if r.within_band is not False else " (outside)"),
+            _f(r.observed_kg_co2e_yr),
+            "" if r.error_pct is None else f"{r.error_pct:+.0f}%",
+            "" if r.observed_u_cpu is None else f"{r.observed_u_cpu:.0%}",
+        )
+    console.print(t)
+    for x in found.summary:
+        text = f"{x.basis}: {x.compared} compared, {x.not_compared} not"
+        if x.median_error_pct is not None:
+            text += f"; median error {x.median_error_pct:+.0f}%"
+        if x.within_band is not None and x.compared:
+            text += f"; {x.within_band} of {x.compared} inside the range"
+        console.print(text, markup=False)
+    console.print(f"{out / 'calibration.json'}", markup=False)
+
+
 @app.command("sync-feedback")
 def sync_feedback() -> None:
     """Read closed PR labels and gate predictions (live mode; designed, not built)."""

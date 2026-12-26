@@ -351,6 +351,18 @@ class GateEvaluation(Frozen):
     energy_label: Literal["measured", "estimated"] | None = None
 
 
+class PredictedMachine(Frozen):
+    """What a projection is of, so that it can be compared after deploy."""
+
+    address: str
+    project: str = ""
+    instance_type: str
+    count: int
+    region: str
+    hours_per_year: float  # per instance
+    telemetry: str  # the name of its series
+
+
 class GatePrediction(Frozen):
     """runs/<run_id>/prediction.json — kept as the artefact emissiongate-gate-<PR> (GATE §7)."""
 
@@ -362,21 +374,56 @@ class GatePrediction(Frozen):
     factor_version: str
     methodology_version: str = ""
     projections: list[Projection]  # assumed rows carry low/high
+    machines: list[PredictedMachine] = Field(default_factory=list)
+
+
+CalibrationStatus = Literal[
+    "ok",
+    "not_deployed",  # nobody said when this commit was deployed
+    "no_telemetry",
+    "insufficient_data",
+    "other_version",  # predicted with other factors or rules: the difference would be of those
+    "prediction_expired",
+    "no_prediction",
+]
 
 
 class CalibrationRow(Frozen):
     pr_number: int
     head_sha: str
     address: str
+    project: str = ""
     basis: UtilisationBasis
-    status: Literal["ok", "insufficient_data", "prediction_expired", "no_prediction"]
-    predicted_kg_co2e_yr: float | None = None
+    status: CalibrationStatus
+    predicted_kg_co2e_yr: float | None = None  # of the resource as it is after the pull request
     predicted_low: float | None = None
     predicted_high: float | None = None
-    observed_kg_co2e_yr: float | None = None
+    observed_kg_co2e_yr: float | None = None  # at the measured load and number of instances
+    observed_u_cpu: float | None = None
+    observed_instances: float | None = None  # mean over the hours
+    datapoints: int = 0
     within_band: bool | None = None  # assumed basis only
     error_pct: float | None = None  # (observed - predicted) / predicted × 100
     synthetic: bool  # True on the demo estate: proves the loop, not the default
+
+
+class CalibrationSummary(Frozen):
+    basis: UtilisationBasis
+    compared: int
+    not_compared: int
+    within_band: int | None = None  # assumed basis only
+    median_error_pct: float | None = None
+    median_abs_error_pct: float | None = None
+    median_u_cpu: float | None = None
+
+
+class Calibration(Frozen):
+    created_at: datetime
+    factor_version: str
+    methodology_version: str
+    ledger_run_id: str
+    rows: list[CalibrationRow]
+    summary: list[CalibrationSummary]
 
 
 # ---------- model bake-off (ADR-0013) ----------

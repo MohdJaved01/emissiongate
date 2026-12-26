@@ -1,4 +1,4 @@
-"""Prices the gate may show beside the carbon (METHODOLOGY §3d, ADR-0043). Pure.
+"""Prices the gate may show beside the carbon (METHODOLOGY §3b, ADR-0043). Pure.
 
 They come from a file that the customer makes: from AWS's public price list, or from their own
 billing export (`emissiongate prices`). The demo's synthetic table is read too. A price that is

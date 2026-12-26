@@ -168,6 +168,66 @@ def test_telemetry_is_not_guessed_for_a_resource_in_a_module(settings, tmp_path:
     assert p.quantified and p.basis == "assumed"
 
 
+def _telemetry(tmp_path: Path, **changes: object) -> None:
+    doc = {
+        "synthetic": False,
+        "start": "2026-11-01T00:00:00+00:00",
+        "running": [6] * 600,
+        "cpu": [0.2] * 600,
+    }
+    folder = tmp_path / "telemetry" / "metrics"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "web.json").write_text(json.dumps(doc | changes), encoding="utf-8")
+
+
+def test_a_customers_own_telemetry_is_used(settings, tmp_path: Path) -> None:
+    """It used to have to say that it was synthetic, and the gate stopped if it did not."""
+    _telemetry(tmp_path)
+    run = gate(settings, tmp_path, write(tmp_path, plan=fleet(6, 10)))
+    (p,) = run.result.projections
+    assert p.basis != "assumed" and p.kg_co2e_yr_after_low is None
+    assert "measured load not used" not in run.comment
+
+
+@pytest.mark.parametrize(
+    ("changes", "why"),
+    [
+        ({"synthetic": True}, "web.json says it is synthetic, the workflow says customer"),
+        ({"synthetic": None}, "web.json: synthetic"),
+        ({"cpu": [20.0] * 600}, "web.json: cpu"),
+        ({"running": "<img src=x>"}, "web.json: running"),
+    ],
+    ids=["other origin", "no label", "percent", "text"],
+)
+def test_telemetry_that_cannot_be_used_is_said_and_the_load_assumed(
+    settings, tmp_path: Path, changes: dict, why: str
+) -> None:
+    _telemetry(tmp_path, **changes)
+    run = gate(settings, tmp_path, write(tmp_path, plan=fleet(6, 10)))
+    (p,) = run.result.projections
+    assert p.quantified and p.basis == "assumed" and p.kg_co2e_yr_after_low is not None
+    assert "measured load not used, so it is assumed" in run.comment and "<img" not in run.comment
+    (load,) = [e for e in events(run) if e.tool == "metrics.load"]
+    assert why in load.detail["problem"]
+
+
+def test_a_prediction_can_be_compared_after_deploy(settings, tmp_path: Path) -> None:
+    """Predicted without telemetry; then 10 instances run at 50%, which is what was assumed."""
+    run = gate(settings, tmp_path, write(tmp_path, plan=fleet(6, 10)))
+    prediction = json.loads((run.run_dir / "prediction.json").read_text(encoding="utf-8"))
+    (machine,) = prediction["machines"]
+    assert (machine["telemetry"], machine["count"]) == ("web", 10)
+    _telemetry(tmp_path, running=[10] * 600, cpu=[0.5] * 600)
+    (tmp_path / "deployed.json").write_text(json.dumps({HEAD: "2026-11-01T00:00:00Z"}))
+    out = tmp_path / "calibration"
+    args = ["calibrate", "--predictions", str(run.run_dir), "--out", str(out)]
+    ran = CliRunner().invoke(app, [*args, "--deployed", str(tmp_path / "deployed.json")])
+    assert ran.exit_code == 0, ran.output
+    (row,) = json.loads((out / "calibration.json").read_text(encoding="utf-8"))["rows"]
+    assert row["status"] == "ok" and row["within_band"] is True and row["synthetic"] is False
+    assert row["error_pct"] == pytest.approx(0)
+
+
 # ---- refused plans ----
 
 

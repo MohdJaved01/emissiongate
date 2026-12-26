@@ -220,6 +220,22 @@ are never used in place of CCF's. The regions where they differ by more than a q
 
 `eu-central-2` is Zurich, and CCF gives it Germany's value. That looks like a mistake there. It is one of the questions for the review.
 
+## 3d. Was the prediction right?
+
+`emissiongate calibrate` compares what the gate predicted for a resource with what was measured after deploy (ADR-0045).
+
+- **Measured** is the same formula and the same factors, at the mean load of the hours after the deploy, weighted by the number of
+  instances in each hour, and with the mean number of instances that ran. It is scaled to a year.
+- **Error** = (measured − predicted) ÷ predicted. So it is an error of the load and of the number of instances. It says nothing about
+  the factors: they are the same on both sides. For those, see §4.
+- At least 500 hours are needed (`thresholds.min_datapoints`). A year is estimated from those weeks, so a season is not in it.
+- A prediction made with other factors or another version of these rules is listed and not compared.
+- The summary has the median error by basis (`assumed`, `observed_projected`, `observed`), and for `assumed` how many were inside
+  the published range. This is the evidence for or against the 50% default.
+
+Example, with G1 and G5: two `g5.2xlarge` were predicted at the assumed 50%, `683.517` kg, range `263.097` to `1103.937`. One ran, at 5% CPU
+and 4% GPU: `100.371` kg. The error is −85.3%, outside the range.
+
 ## 4. Reconciliation
 
 The run compares the bottom-up monthly total with a CCFT-shaped monthly total and reports the variance
