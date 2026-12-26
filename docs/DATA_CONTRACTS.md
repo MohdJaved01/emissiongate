@@ -272,6 +272,16 @@ class Projection(Frozen):
     quantified: bool = True
     reason: str | None = None  # why not quantified
     project: str = ""
+    environments: list[str]  # its `Environment` tags, before and after (ADR-0047)
+    environments_known: bool = False  # False: every rule for an environment covers it
+
+
+class RuleExceeded(Frozen):
+    """A policy rule whose own threshold is reached (ADR-0047)."""
+
+    rule: str
+    net_kg_co2e_yr: float  # of what it covers
+    threshold_kg_co2e_yr: float
 
 
 class GateSuggestion(Frozen):
@@ -313,6 +323,9 @@ class GateResult(Frozen):
     projects: list[ProjectResult]  # empty: one project, without a name
     accepted_by: str | None = None
     accepted_reason: str | None = None
+    accepted_how: Literal["approval", "break_glass"] | None = None  # (ADR-0049)
+    not_accepted: list[str]  # why someone's acceptance does not count (ADR-0048)
+    exceeded: list[RuleExceeded]  # publish works these out itself, like the status
     ledger_run_id: str
     projection_event_id: int | None = None  # ledger event holding every projection
     data_origin: DataOrigin | None = None  # EG_DATA_ORIGIN; None: not declared (invariant 12)

@@ -153,8 +153,9 @@ def test_evaluate_refuses_a_checkout_that_holds_a_token(tmp_path: Path, line: st
     assert not [c for c in _calls(tmp_path) if "docker run" in c]
 
 
-def test_evaluate_refuses_a_token(tmp_path: Path) -> None:
-    proc = _run("evaluate", tmp_path, GITHUB_TOKEN="x")
+@pytest.mark.parametrize("name", ["GITHUB_TOKEN", "EG_MEMBERS_TOKEN"])
+def test_evaluate_refuses_a_token(tmp_path: Path, name: str) -> None:
+    proc = _run("evaluate", tmp_path, **{name: "x"})
     assert proc.returncode == 1 and "must not be given a token" in proc.stderr
     assert _calls(tmp_path) == []
 
@@ -244,10 +245,12 @@ def test_a_missing_plan_stops_the_step(tmp_path: Path) -> None:
 
 
 def test_publish_never_puts_the_token_on_a_command_line(tmp_path: Path) -> None:
-    proc = _run("publish", tmp_path, GITHUB_TOKEN="sentinel-token")
+    proc = _run(
+        "publish", tmp_path, GITHUB_TOKEN="sentinel-token", EG_MEMBERS_TOKEN="sentinel-token"
+    )
     calls = _calls(tmp_path)
     (run,) = [c for c in calls if " gate-publish " in c]
-    assert "-e GITHUB_TOKEN " in run and "gate --ci" not in " ".join(calls)
+    assert "-e GITHUB_TOKEN -e EG_MEMBERS_TOKEN " in run and "gate --ci" not in " ".join(calls)
     assert "sentinel-token" not in " ".join(calls) + proc.stdout + proc.stderr
 
 

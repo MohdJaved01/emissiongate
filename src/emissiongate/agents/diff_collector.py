@@ -116,6 +116,20 @@ class Comparison:
     config: planjson.Config | None = field(default=None, repr=False)  # the pull request's
 
 
+def environments(*sides: Unit | None) -> dict[str, list[str] | bool]:
+    """The `Environment` tags of a resource, before and after, and whether each instance has one
+    that can be read. For the rules of an environment (core/approval.py)."""
+    units = [i for u in sides if u is not None for i in (u.instances or (u,))]
+    values, known = set(), bool(units)
+    for u in units:
+        value = u.tags.get("Environment", "").strip()
+        if not value or u.unclear_tags & {"*", "Environment"}:
+            known = False
+        else:
+            values.add(value)
+    return {"environments": sorted(values), "environments_known": known}
+
+
 def _distinct(found: list[TagSet]) -> list[TagSet]:
     """Without repetition: the instances of a large `count` usually have the same tags."""
     return list({(frozenset(t.items()), unclear): (t, unclear) for t, unclear in found}.values())

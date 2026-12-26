@@ -1,0 +1,4 @@
+# A repository's own `.emissiongate/config.yml` under the organisation's file beside this one.
+version: 1
+gate:
+  ack_kg_co2e_yr: 400

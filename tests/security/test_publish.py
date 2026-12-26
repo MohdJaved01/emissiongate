@@ -36,7 +36,12 @@ REASON = "Needed for the Q4 model launch; schedule follows."
 
 
 def _evaluation(
-    *, after: float = 150.0, status: str = "ack_required", net: float | None = None, **result
+    *,
+    after: float = 150.0,
+    status: str = "ack_required",
+    net: float | None = None,
+    environment: str | None = "dev",
+    **result,
 ) -> dict:
     p = Projection(
         address=ADDR,
@@ -46,6 +51,8 @@ def _evaluation(
         kwh_yr_delta=1.0,
         usd_yr_delta=1.0,
         provenance=[],
+        environments=[environment] if environment else [],
+        environments_known=environment is not None,
     )
     ch = ResourceChange(
         address=ADDR,
@@ -106,10 +113,17 @@ class Api:
         files: list[dict] | None = None,
         base_ref: str = "main",
         others: list[dict] | None = None,
+        author: str = "bob",
     ) -> None:
         self.checks: list[dict] = []
         self.comments: list[str] = []
-        pull = {"number": 7, "state": "open", "head": {"sha": pr_head}, "base": {"ref": base_ref}}
+        pull = {
+            "number": 7,
+            "state": "open",
+            "head": {"sha": pr_head},
+            "base": {"ref": base_ref},
+            "user": {"login": author},
+        }
         respx.get(f"{BASE}/pulls/7").mock(return_value=httpx.Response(200, json=pull))
         respx.get(f"{BASE}/commits/{HEAD}/pulls").mock(
             return_value=httpx.Response(200, json=[pull, *(others or [])])
@@ -142,9 +156,9 @@ class Api:
 
         return handler
 
-    def accepted_by_alice(self) -> None:
+    def accepted_by_alice(self, label: str = "eg/carbon-accepted", reason: str = REASON) -> None:
         respx.get(f"{BASE}/issues/7/labels").mock(
-            return_value=httpx.Response(200, json=[{"name": "eg/carbon-accepted"}])
+            return_value=httpx.Response(200, json=[{"name": label}])
         )
         respx.get(f"{BASE}/issues/7/events").mock(
             return_value=httpx.Response(
@@ -152,14 +166,14 @@ class Api:
                 json=[
                     {
                         "event": "labeled",
-                        "label": {"name": "eg/carbon-accepted"},
+                        "label": {"name": label},
                         "actor": {"login": "alice", "type": "User"},
                     }
                 ],
             )
         )
         review = {
-            "body": REASON,
+            "body": reason,
             "commit_id": HEAD,
             "state": "COMMENTED",
             "user": {"login": "alice", "type": "User"},
@@ -749,12 +763,12 @@ def test_only_what_the_workflow_asks_for_is_written(
         ({"config.yml": "version: 1\nsuppressions: [{until: 2027-02-30}]\n"}, "does not exist"),
         ({"policy.yaml": "gate: [\n"}, "ParserError"),
         ({"policy.yaml": "- a list\n"}, "not a YAML mapping"),
-        ({"suppressions.yaml": "suppressions: 7\n"}, "TypeError"),
+        ({"suppressions.yaml": "suppressions: 7\n"}, "should be a valid list"),
         ({"policy.yaml": ("max_suggestions: 3", "max_suggestions: .inf")}, "max_suggestions"),
         ({"policy.yaml": ("lookback_days: 35", "lookback_days: .inf")}, "lookback_days"),
         ({"policy.yaml": ("warn_kg_co2e_yr: 25.0", "warn_kg_co2e_yr: '25'")}, "warn_kg_co2e_yr"),
         ({"policy.yaml": ("ack_kg_co2e_yr: 100.0", "ack_kg_co2e_yr: yes")}, "ack_kg_co2e_yr"),
-        ({"policy.yaml": ("\ngate:", "\nold_gate:")}, "has no 'gate' section"),
+        ({"policy.yaml": ("\ngate:", "\nold_gate:")}, "old_gate: Extra"),
         ({"policy.yaml": "[" * 3000}, "RecursionError"),
         (None, "GitError"),  # a checkout without a commit
         ("organisation", "there is no config.yml"),
@@ -919,3 +933,260 @@ def test_project_names_and_reasons_are_escaped(tmp_path: Path) -> None:
         assert "\n## fake" not in body
         outside = re.sub(r"`[^`]*`", "", body)
         assert "<img" not in outside and "@org" not in outside and "](https://evil" not in outside
+
+
+# ---- who may accept, by the policy (ADR-0047 to ADR-0049) --------------------------------------
+
+
+def _config(tmp: Path, body: str) -> Path:
+    repo = tmp / "trusted"
+    (repo / ".emissiongate").mkdir(parents=True)
+    (repo / ".emissiongate" / "config.yml").write_text(f"version: 1\n{body}\n", encoding="utf-8")
+    _git(repo, "init", "-b", "main", "-q")
+    _git(repo, "config", "user.email", "test@example.invalid")
+    _git(repo, "config", "user.name", "sec-test")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "configuration")
+    return repo
+
+
+def _human_gates(run) -> list:
+    ledger = Ledger(run.run_dir / "ledger.sqlite", "read", lambda: None)  # type: ignore[arg-type,return-value]
+    return [e.detail for e in ledger.events() if e.kind == "human_gate"]
+
+
+@pytest.mark.parametrize(
+    ("environment", "author", "status"),
+    [
+        ("dev", "alice", "accepted"),
+        ("prod", "bob", "accepted"),
+        ("prod", "alice", "ack_required"),
+        ("Production", "Alice", "ack_required"),
+        (None, "alice", "ack_required"),  # no tag: it may be production
+        ("prod", "", "ack_required"),  # nobody knows who the author is
+    ],
+)
+@respx.mock
+def test_in_production_the_author_cannot_accept(
+    tmp_path: Path, environment, author: str, status: str
+) -> None:
+    """Without any configuration."""
+    api = Api(author=author)
+    api.accepted_by_alice()
+    run = _publish(tmp_path, _artefact(tmp_path, _evaluation(environment=environment)))
+    assert run.status == status
+    (gate,) = _human_gates(run)
+    if status == "accepted":
+        assert gate["accepted_by"] == "alice" and gate["gate"] == "carbon acknowledgement"
+    else:
+        assert gate["not_accepted_from"] == "alice" and gate["problems"]
+        assert "does not count" in api.comments[0] and "does not count" in _summary(api)
+
+
+def _summary(api: Api) -> str:
+    return api.checks[0]["output"]["summary"]
+
+
+@respx.mock
+def test_leaving_out_the_environment_never_helps(tmp_path: Path) -> None:
+    """The figures and tags of an evaluation are as good as the evaluate job; leaving them out is
+    never better than saying them."""
+    api = Api(author="alice")
+    api.accepted_by_alice()
+    doc = _evaluation()
+    for key in ("environments", "environments_known"):
+        del doc["result"]["projections"][0][key]
+    assert _publish(tmp_path, _artefact(tmp_path, doc)).status == "ack_required"
+
+
+TEAM = "https://api.github.com/orgs/owner/teams/leads/memberships/alice"
+
+
+@pytest.mark.parametrize(
+    ("answer", "status"),
+    [
+        (httpx.Response(200, json={"state": "active"}), "accepted"),
+        (httpx.Response(200, json={"state": "pending"}), "ack_required"),
+        (httpx.Response(404, json={"message": "Not Found"}), "ack_required"),
+        (httpx.Response(403, json={"message": "no"}), "ack_required"),
+    ],
+)
+@respx.mock
+def test_a_team_must_accept(tmp_path: Path, answer: httpx.Response, status: str) -> None:
+    api = Api()
+    api.accepted_by_alice()
+    respx.get(TEAM).mock(return_value=answer)
+    repo = _config(tmp_path, "gate: {approval: {approvers: {teams: [leads]}}}")
+    run = _publish(tmp_path, _artefact(tmp_path, _evaluation()), config_repo=repo)
+    assert run.status == status
+    assert (run.conclusion == "success") is (status == "accepted")
+
+
+@respx.mock
+def test_the_members_token_is_used_for_teams_only(tmp_path: Path) -> None:
+    seen = {}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen["team"] = request.headers["Authorization"]
+        return httpx.Response(200, json={"state": "active"})
+
+    respx.get(TEAM).mock(side_effect=answer)
+    other = respx.get(f"{BASE}/issues/7/labels").mock(return_value=httpx.Response(200, json=[]))
+    gh = GitHub("test-token-not-real", REPO, members_token="members-not-real")
+    assert gh.member("leads", "alice")
+    gh.labels(7)
+    assert seen["team"] == "Bearer members-not-real"
+    assert other.calls[0].request.headers["Authorization"] == "Bearer test-token-not-real"
+
+
+@respx.mock
+def test_a_rule_has_its_own_threshold(tmp_path: Path) -> None:
+    api = Api()
+    repo = _config(
+        tmp_path, "gate: {rules: [{name: tight, environments: [dev], ack_kg_co2e_yr: 20}]}"
+    )
+    doc = _evaluation(after=24.0, status="pass")  # below every threshold of the whole change
+    run = _publish(tmp_path, _artefact(tmp_path, doc), config_repo=repo)
+    assert (run.status, run.conclusion) == ("ack_required", "failure")
+    assert (
+        "The increase that the rule `tight` covers (+24.0) is at or above 20.0" in api.comments[0]
+    )
+    assert "The net increase is at or above" not in api.comments[0]
+    assert "Rule `tight`: +24.0 kgCO2e/yr, at or above its threshold of 20." in _summary(api)
+
+
+@respx.mock
+def test_too_little_coverage_is_not_a_pass(tmp_path: Path) -> None:
+    api = Api()
+    doc = _evaluation(after=1.0, status="pass")
+    one = doc["result"]["projections"][0]
+    gap = one | {"address": "aws_instance.x", "quantified": False, "reason": "no factor"}
+    doc["result"]["projections"].append(gap)
+    repo = _config(tmp_path, "gate: {min_coverage: 0.8}")
+    run = _publish(tmp_path, _artefact(tmp_path, doc), config_repo=repo)
+    assert (run.status, run.conclusion) == ("not_evaluated", "failure")
+    assert "1 of 2 changed resources have a figure" in api.comments[0]
+    assert "+1.0 kgCO2e/yr" in api.comments[0]  # what is known is still shown
+
+
+@respx.mock
+def test_an_acceptance_does_not_cover_what_has_no_figure(tmp_path: Path) -> None:
+    api = Api()
+    api.accepted_by_alice()
+    doc = _evaluation()
+    one = doc["result"]["projections"][0]
+    gap = one | {"address": "aws_instance.x", "quantified": False, "reason": "no factor"}
+    doc["result"]["projections"].append(gap)
+    repo = _config(tmp_path, "gate: {min_coverage: 0.8}")
+    run = _publish(tmp_path, _artefact(tmp_path, doc), config_repo=repo)
+    assert (run.status, run.conclusion) == ("not_evaluated", "failure")
+    assert [g["accepted_by"] for g in _human_gates(run)] == ["alice"]
+
+
+GLASS = "gate: {break_glass: {users: [alice]}}"
+
+
+@respx.mock
+def test_break_glass_on_what_has_no_figure_says_so(tmp_path: Path) -> None:
+    api = Api(author="alice")
+    api.accepted_by_alice("eg/break-glass", "Incident: capacity for the failover")
+    doc = _evaluation(environment="prod")
+    one = doc["result"]["projections"][0]
+    gap = one | {"address": "aws_instance.x", "quantified": False, "reason": "no factor"}
+    doc["result"]["projections"].append(gap)
+    repo = _config(tmp_path, "gate: {min_coverage: 0.8, break_glass: {users: [alice]}}")
+    run = _publish(tmp_path, _artefact(tmp_path, doc), config_repo=repo)
+    assert (run.status, run.conclusion) == ("not_evaluated", "failure")
+    assert "at merge time: ⚪ not evaluated" in api.comments[0]
+    assert "is let through by break-glass, by @alice" in api.comments[0]
+
+
+@pytest.mark.parametrize("bad", ["secret-value\n", "secret-value\r\n", "secret value", "sécret"])
+def test_a_token_is_never_quoted_by_an_error(bad: str) -> None:
+    for tokens in ({"token": bad}, {"token": "x", "members_token": bad}):
+        with pytest.raises(ScmError) as exc:
+            GitHub(repo=REPO, **tokens)
+        assert "cret" not in str(exc.value) and "TOKEN" in str(exc.value)
+
+
+@respx.mock
+def test_an_error_of_the_http_library_gives_only_its_type(monkeypatch) -> None:
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    respx.get(TEAM).mock(side_effect=httpx.LocalProtocolError("Illegal header b'Bearer secret'"))
+    with pytest.raises(ScmError, match=r"LocalProtocolError$") as exc:
+        GitHub("x", REPO, members_token="y").member("leads", "alice")
+    assert "secret" not in str(exc.value)
+
+
+@respx.mock
+def test_break_glass_is_recorded_and_shown(tmp_path: Path) -> None:
+    """The author of a change in production, alone in an incident."""
+    api = Api(author="alice")
+    api.accepted_by_alice("eg/break-glass", "Incident: capacity for the failover")
+    run = _publish(
+        tmp_path,
+        _artefact(tmp_path, _evaluation(environment="prod")),
+        config_repo=_config(tmp_path, GLASS),
+    )
+    assert (run.status, run.conclusion) == ("accepted", "success")
+    (gate,) = _human_gates(run)
+    assert (gate["gate"], gate["accepted_by"], gate["head_sha"]) == ("break-glass", "alice", HEAD)
+    assert "increase let through by break-glass" in api.comments[0]
+    assert "increase accepted by a human" not in api.comments[0]
+    assert "break-glass" in api.checks[0]["output"]["title"]
+    result = json.loads((run.run_dir / "gate_result.json").read_text(encoding="utf-8"))
+    assert result["accepted_how"] == "break_glass"
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        ("", "Incident: capacity for the failover"),  # nobody is named: it is off
+        ("gate: {break_glass: {users: [carol]}}", "Incident: capacity for the failover"),
+        (GLASS, "incident"),  # too short
+    ],
+)
+@respx.mock
+def test_break_glass_is_not_for_everyone(tmp_path: Path, body: str, reason: str) -> None:
+    api = Api(author="alice")
+    api.accepted_by_alice("eg/break-glass", reason)
+    run = _publish(
+        tmp_path,
+        _artefact(tmp_path, _evaluation(environment="prod")),
+        config_repo=_config(tmp_path, body),
+    )
+    assert (run.status, run.conclusion) == ("ack_required", "failure")
+    assert not any("accepted_by" in g for g in _human_gates(run))
+
+
+@respx.mock
+def test_break_glass_does_not_pass_what_was_not_evaluated(tmp_path: Path) -> None:
+    """ADR-0022: it is for an increase, never for a result that nobody has."""
+    api = Api()
+    api.accepted_by_alice("eg/break-glass", "Incident: capacity for the failover")
+    doc = _evaluation(after=0.0, status="not_evaluated")
+    run = _publish(tmp_path, _artefact(tmp_path, doc), config_repo=_config(tmp_path, GLASS))
+    assert (run.status, run.conclusion) == ("not_evaluated", "failure")
+
+
+@pytest.mark.parametrize(
+    "forged", [{"accepted_how": "break_glass"}, {"not_accepted": ["x"]}, {"accepted_by": "alice"}]
+)
+@respx.mock
+def test_an_evaluation_with_any_word_on_acceptance_is_refused(tmp_path: Path, forged) -> None:
+    Api()
+    doc = _evaluation()
+    doc["result"] |= forged
+    run = _publish(tmp_path, _artefact(tmp_path, doc))
+    assert run.status is None and "acceptance" in run.problem
+
+
+@respx.mock
+def test_a_forged_rule_is_not_shown(tmp_path: Path) -> None:
+    api = Api()
+    doc = _evaluation()
+    doc["result"]["exceeded"] = [
+        {"rule": "<img src=x>", "net_kg_co2e_yr": 9.0, "threshold_kg_co2e_yr": 1.0}
+    ]
+    _publish(tmp_path, _artefact(tmp_path, doc))
+    assert "<img" not in api.comments[0] and "that the rule" not in api.comments[0]

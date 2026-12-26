@@ -123,7 +123,8 @@ Boxes are ticked only when an item is complete. Partial work is listed here.
 | E1 | trusted configuration (`--ci`, `--config-from-base`); tree export from git objects; acknowledgement bound to the head SHA with a permission check; escaped output; coverage in every comment; `tests/security/` | threat model written, not yet independently reviewed; security regression suite complete 23 Dec (each built control cites its tests, enforced by `test_threat_model.py`); parser-based screen built 22 Dec (`core/hclparse.py`, a fail-closed reader with no new dependency, and an allowlist in `core/safety.py`; `*.tf.json`/`*.tofu` now screened instead of refused, `templatefile()` templates and auto-loaded `*.tfvars` screened, checked against real `tofu` in `test_hcl_differential.py`), ADR-0023 accepted 22 Dec; the differential test passes against `tofu` in Linux CI; reference workflow: actions pinned by SHA, and since 19 Nov a two-step gate (evaluate with no token; `workflow_run` publish that validates `evaluation.json`, re-derives the status in `core/verdict.py`, and sets the `EmissionGate / carbon` check), which also covers fork PRs and refuses results it cannot trust: PRs that change `.github/`, other open PRs on the same commit, non-default bases, non-finite figures (`test_publish.py`, `test_workflows.py`); "not evaluated" now fails by default (`gate.not_evaluated_conclusion`, ADR-0022); still open in the reference workflow: engine pinned to a release and publish-job egress (evaluate has none, ADR-0025); `zizmor` 1.33.1 and `actionlint` 1.7.12, pinned by hash, run in CI on every workflow since 22 Dec with no findings (one reviewed suppression: `workflow_run` in publish, by design), and the publish job no longer writes `$GITHUB_ENV`; team-membership checks not started; sandboxed planning partly built 22 Dec (ADR-0024: allowlisted environment, empty home and CLI config, read-only inputs, generated offline provider override, so a PR's provider block written for real AWS now plans; network and user isolation in `scripts/sandbox.sh` per ADR-0025, accepted: the evaluate step and this repository's tests run with no network as an unprivileged user; publish-job egress still open) |
 | E2 | everything that can be built (ADR-0026 to ADR-0035), and release 0.2.0, 23 Dec | for the owner: PyPI trusted publisher, Marketplace listing. Not tested on a real system: GitHub Enterprise Server, and the plan recipes other than GitHub Actions |
 | E3 | everything (ADR-0036 to ADR-0040), 24 Dec, released as 0.3.0, 26 Dec | — |
-| E4 | everything that can be built (ADR-0041 to ADR-0046, accepted), 26 Dec; reviewed by the invariant and methodology agents, findings fixed | the methodology review, by a person outside the project; a second grid value for the US (EPA's site could not be reached) |
+| E4 | everything that can be built (ADR-0041 to ADR-0046, accepted), 26 Dec, released as 0.4.0; reviewed by the invariant and methodology agents, findings fixed | the methodology review, by a person outside the project; a second grid value for the US (EPA's site could not be reached) |
+| E5 | everything that has something to guard today (ADR-0047 to ADR-0051), 26 Dec | for E11, with live pull requests: `sync-feedback`, the sweep's opt-in, rate limit, quiet hours and kill switch, an enterprise model endpoint |
 | E7 | read-only default `permissions` in `ci.yml`; `CODEOWNERS`; Dependabot for Python packages (uv), the base image and Actions; every action pinned by full SHA with its version as a comment (19 Nov); `SECURITY.md` | — (private vulnerability reporting enabled in the repository settings, 19 Nov) |
 | E8 | `LICENSE` (Apache-2.0 text), `NOTICE` with the copyright holder, `GOVERNANCE.md` | contribution terms beyond Apache-2.0 §5, privacy statement, procurement pack |
 
@@ -389,30 +390,29 @@ data origin and uncertainty. *(26 Dec: all but the review. Coverage is 34 of 34 
 
 ## E5 — Policy-as-code and human-approval guardrails  `[ ]`
 
-- [ ] **Policy schema.** A pydantic model and a published JSON Schema for policy, suppressions and
+- [x] **Policy schema.** A pydantic model and a published JSON Schema for policy, suppressions and
   config, each with a `version`.
-  - Unknown keys or wrong types fail closed. Today `core/policy.py` checks that required keys exist, not
-    their types.
+  - Unknown keys or wrong types fail closed. The same for the whole `policy.yaml` since ADR-0047.
   - `emissiongate policy validate`, and `policy test` (fixtures in, expected verdicts out).
-- [ ] **Hierarchy.** Policy resolves organisation, then repository, then path.
+- [x] **Hierarchy.** (ADR-0047) Policy resolves organisation, then repository, then path.
   - A repository can only make guardrails stricter: protected tags, required tags, advisory-only kinds.
   - Thresholds can move only within organisation bounds.
   - Policy files are owned by CODEOWNERS.
-- [ ] **Who can accept an increase.**
-  - Named teams or CODEOWNERS.
+- [x] **Who can accept an increase.** (ADR-0048)
+  - Named teams and users. Not CODEOWNERS: GitHub can require its reviews itself.
   - Separation of duties: the acknowledger is not the PR author. On by default for production
     environments.
   - A minimum reason length, an optional ticket pattern, and per-environment thresholds.
   - One acknowledgement per head SHA (E1).
-- [ ] **Break-glass.** A restricted override for incidents. It is always recorded and listed in the
+- [x] **Break-glass.** (ADR-0049; the evidence export is E6) A restricted override for incidents. It is always recorded and listed in the
   evidence export.
-- [ ] **Error semantics.** `on_error: neutral | fail` and `min_coverage`, set per organisation. The
-  default is neutral and visible.
-- [ ] **Suppressions.** Owner, reason and expiry are required. Expired entries are reported.
+- [x] **Error semantics.** `min_coverage` (ADR-0050). `on_error` is `gate.not_evaluated_conclusion`, whose default is
+  `failure` (ADR-0022).
+- [ ] **Suppressions.** Built, except `sync-feedback`, which needs live pull requests (E11). Owner, reason and expiry are required. Expired entries are reported.
   `sync-feedback` proposes changes by PR, never by a direct commit.
-- [ ] **Sweep guardrails.** Opt-in per repository, a PR rate limit per repository, quiet hours, and an
+- [ ] **Sweep guardrails.** Moved to E11: the sweep opens no pull requests yet (ADR-0051). Opt-in per repository, a PR rate limit per repository, quiet hours, and an
   organisation kill switch. Advisory-only kinds stay advisory.
-- [ ] **LLM guardrails.** These apply to the sweep only; the gate stays free of any LLM.
+- [x] **LLM guardrails.** (ADR-0051; an enterprise endpoint comes with E11) These apply to the sweep only; the gate stays free of any LLM.
   - A provider allowlist: local by default; enterprise endpoints through the existing
     OpenAI-compatible path.
   - Typed facts only in prompts, with tag values allowlisted.
@@ -591,6 +591,7 @@ behave as documented; the runbooks are reviewed.
     repositories only.
   - A duplicate check, branch naming and labels; CODEOWNERS respected.
   - `sync-feedback` proposes suppressions by PR.
+  - Opt-in per repository, a rate limit, quiet hours and an organisation's kill switch, from E5.
   - Gate 1 approval through a GitHub Environment with required reviewers, instead of `--approve`.
 - [ ] **Scheduling and resume.** Run from the customer's scheduler with the budgets from policy. Build
   `--resume`, the gap left in M6.

@@ -1,0 +1,548 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/MohdJaved01/emissiongate/main/src/emissiongate/data/policy.schema.json",
+  "title": "EmissionGate policy",
+  "$defs": {
+    "Approval": {
+      "additionalProperties": false,
+      "description": "What an acceptance must meet, beyond write access and a review on the last commit.",
+      "properties": {
+        "separation_of_duties": {
+          "type": "boolean",
+          "description": "Whoever accepts must not be the author of the pull request.",
+          "title": "Separation Of Duties"
+        },
+        "approvers": {
+          "$ref": "#/$defs/Approvers"
+        },
+        "min_reason_chars": {
+          "maximum": 500,
+          "minimum": 1,
+          "type": "integer",
+          "title": "Min Reason Chars"
+        },
+        "ticket": {
+          "maxLength": 50,
+          "pattern": "^[A-Za-z0-9_/-]*#[A-Za-z0-9_/-]*$",
+          "type": "string",
+          "description": "A ticket the reason must name; `#` is a number, as in `OPS-#`.",
+          "title": "Ticket"
+        }
+      },
+      "title": "Approval",
+      "type": "object"
+    },
+    "Approvers": {
+      "additionalProperties": false,
+      "description": "One of these must be the person who accepts.",
+      "properties": {
+        "users": {
+          "default": [],
+          "description": "GitHub user names.",
+          "items": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$",
+            "type": "string"
+          },
+          "title": "Users",
+          "type": "array"
+        },
+        "teams": {
+          "default": [],
+          "description": "Short names of teams in the repository's organisation.",
+          "items": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$",
+            "type": "string"
+          },
+          "title": "Teams",
+          "type": "array"
+        }
+      },
+      "title": "Approvers",
+      "type": "object"
+    },
+    "BreakGlass": {
+      "additionalProperties": false,
+      "description": "Who may let an increase through in an incident. Off until someone is named.",
+      "properties": {
+        "label": {
+          "default": "eg/break-glass",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,49}$",
+          "title": "Label",
+          "type": "string"
+        },
+        "users": {
+          "default": [],
+          "items": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$",
+            "type": "string"
+          },
+          "title": "Users",
+          "type": "array"
+        },
+        "teams": {
+          "default": [],
+          "items": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$",
+            "type": "string"
+          },
+          "title": "Teams",
+          "type": "array"
+        }
+      },
+      "title": "BreakGlass",
+      "type": "object"
+    },
+    "Ceilings": {
+      "additionalProperties": false,
+      "properties": {
+        "max_prs_per_run": {
+          "maximum": 1000000000,
+          "minimum": 0,
+          "title": "Max Prs Per Run",
+          "type": "integer"
+        },
+        "max_repair_attempts": {
+          "maximum": 3,
+          "minimum": 1,
+          "title": "Max Repair Attempts",
+          "type": "integer"
+        },
+        "max_llm_calls_per_run": {
+          "maximum": 1000000000,
+          "minimum": 0,
+          "title": "Max Llm Calls Per Run",
+          "type": "integer"
+        },
+        "max_tokens_per_run": {
+          "maximum": 1000000000,
+          "minimum": 0,
+          "title": "Max Tokens Per Run",
+          "type": "integer"
+        },
+        "max_wall_seconds": {
+          "maximum": 1000000000,
+          "minimum": 1,
+          "title": "Max Wall Seconds",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_prs_per_run",
+        "max_repair_attempts",
+        "max_llm_calls_per_run",
+        "max_tokens_per_run",
+        "max_wall_seconds"
+      ],
+      "title": "Ceilings",
+      "type": "object"
+    },
+    "Gate": {
+      "additionalProperties": false,
+      "description": "The pull-request gate (docs/GATE.md).",
+      "properties": {
+        "warn_kg_co2e_yr": {
+          "maximum": 1000000000000.0,
+          "minimum": 0,
+          "type": "number",
+          "description": "Net change that adds a warning.",
+          "title": "Warn Kg Co2E Yr"
+        },
+        "ack_kg_co2e_yr": {
+          "maximum": 1000000000000.0,
+          "minimum": 0,
+          "type": "number",
+          "description": "Net change that needs a human's acknowledgement.",
+          "title": "Ack Kg Co2E Yr"
+        },
+        "ack_label": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,49}$",
+          "type": "string",
+          "description": "The label that, with a review, acknowledges an increase.",
+          "title": "Ack Label"
+        },
+        "not_evaluated_conclusion": {
+          "enum": [
+            "failure",
+            "neutral"
+          ],
+          "type": "string",
+          "description": "The check when a change is not evaluated. GitHub counts neutral as passing.",
+          "title": "Not Evaluated Conclusion"
+        },
+        "min_coverage": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number",
+          "description": "Share of the changed resources of a kind the gate can measure that must have a figure. Below it the change counts as not evaluated.",
+          "title": "Min Coverage"
+        },
+        "assumed_utilisation_band": {
+          "items": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array",
+          "description": "Lowest and highest load assumed for a resource without telemetry.",
+          "title": "Assumed Utilisation Band"
+        },
+        "assumed_gpu_utilisation": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number",
+          "description": "GPU load assumed for a resource without telemetry.",
+          "title": "Assumed Gpu Utilisation"
+        },
+        "max_suggestions": {
+          "maximum": 20,
+          "minimum": 0,
+          "type": "integer",
+          "title": "Max Suggestions"
+        },
+        "assumed_schedule": {
+          "items": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array",
+          "description": "On and off time, as weekly cron, of a suggested schedule.",
+          "title": "Assumed Schedule"
+        },
+        "approval": {
+          "$ref": "#/$defs/Approval",
+          "description": "Asked of every acceptance."
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/Rule"
+          },
+          "maxItems": 50,
+          "type": "array",
+          "description": "Stricter thresholds or approvals for a part of a pull request.",
+          "title": "Rules"
+        },
+        "break_glass": {
+          "$ref": "#/$defs/BreakGlass"
+        }
+      },
+      "title": "Gate",
+      "type": "object"
+    },
+    "Llm": {
+      "additionalProperties": false,
+      "description": "What the sweep may ask a model with. The gate never does.",
+      "properties": {
+        "providers": {
+          "default": [
+            "ollama"
+          ],
+          "description": "Empty: no model at all.",
+          "items": {
+            "const": "ollama",
+            "type": "string"
+          },
+          "title": "Providers",
+          "type": "array"
+        },
+        "hosts": {
+          "default": [
+            "localhost",
+            "127.0.0.1",
+            "::1"
+          ],
+          "description": "Where prompts may go. Another machine sees resource names and tags.",
+          "items": {
+            "pattern": "^[A-Za-z0-9.:_-]{1,253}$",
+            "type": "string"
+          },
+          "title": "Hosts",
+          "type": "array"
+        }
+      },
+      "title": "Llm",
+      "type": "object"
+    },
+    "ProtectedTag": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Key",
+          "type": "string"
+        },
+        "values": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Values",
+          "type": "array"
+        },
+        "action": {
+          "enum": [
+            "refuse",
+            "restrict"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "allow_interventions": {
+          "default": [],
+          "items": {
+            "enum": [
+              "rightsize",
+              "schedule",
+              "graviton",
+              "storage_tier",
+              "time_shift"
+            ],
+            "type": "string"
+          },
+          "title": "Allow Interventions",
+          "type": "array"
+        },
+        "forbid": {
+          "default": [],
+          "items": {
+            "enum": [
+              "expiration",
+              "deletion"
+            ],
+            "type": "string"
+          },
+          "title": "Forbid",
+          "type": "array"
+        }
+      },
+      "required": [
+        "key",
+        "values",
+        "action"
+      ],
+      "title": "ProtectedTag",
+      "type": "object"
+    },
+    "Rule": {
+      "additionalProperties": false,
+      "description": "Stricter for some environments, some directories, or both. Rules only add up.",
+      "properties": {
+        "name": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,49}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "environments": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array",
+          "description": "Values of the `Environment` tag, in any case.",
+          "title": "Environments"
+        },
+        "paths": {
+          "items": {
+            "maxLength": 500,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array",
+          "description": "Directories of projects, with all below them; `.` is everything.",
+          "title": "Paths"
+        },
+        "warn_kg_co2e_yr": {
+          "maximum": 1000000000000.0,
+          "minimum": 0,
+          "type": "number",
+          "title": "Warn Kg Co2E Yr"
+        },
+        "ack_kg_co2e_yr": {
+          "maximum": 1000000000000.0,
+          "minimum": 0,
+          "type": "number",
+          "title": "Ack Kg Co2E Yr"
+        },
+        "approval": {
+          "$ref": "#/$defs/Approval"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "Rule",
+      "type": "object"
+    },
+    "Thresholds": {
+      "additionalProperties": false,
+      "description": "When the sweep finds something.",
+      "properties": {
+        "lookback_days": {
+          "maximum": 366,
+          "minimum": 1,
+          "title": "Lookback Days",
+          "type": "integer"
+        },
+        "min_datapoints": {
+          "minimum": 1,
+          "title": "Min Datapoints",
+          "type": "integer"
+        },
+        "idle_cpu_p95": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Idle Cpu P95",
+          "type": "number"
+        },
+        "idle_gpu_avg": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Idle Gpu Avg",
+          "type": "number"
+        },
+        "rightsize_target_p95_max": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Rightsize Target P95 Max",
+          "type": "number"
+        },
+        "schedule_max_active_share": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Schedule Max Active Share",
+          "type": "number"
+        },
+        "weekly_pattern_min_regularity": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Weekly Pattern Min Regularity",
+          "type": "number"
+        },
+        "schedule_min_mask_coverage": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Schedule Min Mask Coverage",
+          "type": "number"
+        },
+        "min_saving_kg_co2e_yr": {
+          "maximum": 1000000000000.0,
+          "minimum": 0,
+          "title": "Min Saving Kg Co2E Yr",
+          "type": "number"
+        },
+        "time_shift_allowed_window": {
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$",
+          "title": "Time Shift Allowed Window",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lookback_days",
+        "min_datapoints",
+        "idle_cpu_p95",
+        "idle_gpu_avg",
+        "rightsize_target_p95_max",
+        "schedule_max_active_share",
+        "weekly_pattern_min_regularity",
+        "schedule_min_mask_coverage",
+        "min_saving_kg_co2e_yr",
+        "time_shift_allowed_window"
+      ],
+      "title": "Thresholds",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "`policy.yaml`: every guardrail and ceiling. A file that replaces it must say all of them.",
+  "properties": {
+    "version": {
+      "const": 1,
+      "title": "Version",
+      "type": "integer"
+    },
+    "required_tags": {
+      "items": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Required Tags",
+      "type": "array"
+    },
+    "missing_required_tag": {
+      "const": "protect",
+      "title": "Missing Required Tag",
+      "type": "string"
+    },
+    "protected_tags": {
+      "items": {
+        "$ref": "#/$defs/ProtectedTag"
+      },
+      "title": "Protected Tags",
+      "type": "array"
+    },
+    "schedule_allowed_environments": {
+      "items": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Schedule Allowed Environments",
+      "type": "array"
+    },
+    "advisory_only": {
+      "items": {
+        "enum": [
+          "region_shift",
+          "decommission"
+        ],
+        "type": "string"
+      },
+      "title": "Advisory Only",
+      "type": "array"
+    },
+    "thresholds": {
+      "$ref": "#/$defs/Thresholds"
+    },
+    "ceilings": {
+      "$ref": "#/$defs/Ceilings"
+    },
+    "gate": {
+      "$ref": "#/$defs/Gate"
+    },
+    "llm": {
+      "$ref": "#/$defs/Llm",
+      "default": {
+        "providers": [
+          "ollama"
+        ],
+        "hosts": [
+          "localhost",
+          "127.0.0.1",
+          "::1"
+        ]
+      }
+    }
+  },
+  "required": [
+    "version",
+    "required_tags",
+    "missing_required_tag",
+    "protected_tags",
+    "schedule_allowed_environments",
+    "advisory_only",
+    "thresholds",
+    "ceilings"
+  ],
+  "type": "object"
+}

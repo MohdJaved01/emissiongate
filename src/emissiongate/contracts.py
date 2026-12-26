@@ -278,6 +278,18 @@ class Projection(Frozen):
     provenance: list[Provenance]
     quantified: bool = True
     reason: str | None = None  # why not quantified
+    # Its `Environment` tags, before and after. Not known: a tag is missing or unclear, and every
+    # rule for an environment covers it (core/approval.py).
+    environments: list[str] = Field(default_factory=list)
+    environments_known: bool = False
+
+
+class RuleExceeded(Frozen):
+    """A policy rule whose own threshold is reached (ADR-0047)."""
+
+    rule: str
+    net_kg_co2e_yr: float  # of what it covers
+    threshold_kg_co2e_yr: float
 
 
 class GateSuggestion(Frozen):
@@ -324,6 +336,9 @@ class GateResult(Frozen):
     projects: list[ProjectResult] = Field(default_factory=list)  # empty: one, without a name
     accepted_by: str | None = None
     accepted_reason: str | None = None
+    accepted_how: Literal["approval", "break_glass"] | None = None
+    not_accepted: list[str] = Field(default_factory=list)  # why someone's acceptance does not count
+    exceeded: list[RuleExceeded] = Field(default_factory=list)  # rules that ask for an acceptance
     ledger_run_id: str
     projection_event_id: int | None = None  # ledger event holding every projection
     data_origin: DataOrigin | None = None  # EG_DATA_ORIGIN; None: not declared (invariant 12)

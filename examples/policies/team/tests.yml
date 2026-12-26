@@ -1,0 +1,57 @@
+# emissiongate policy test examples/policies/team/tests.yml --config examples/policies/team/config.yml
+version: 1
+cases:
+  - name: the reason names a ticket
+    author: sam
+    changes: [{environment: dev, path: envs/app, kg_co2e_yr: 150}]
+    accepted: {by: sam, reason: "OPS-12: a load test for two weeks"}
+    expect: {status: accepted, check: success}
+  - name: a reason without a ticket is not enough
+    author: sam
+    changes: [{environment: dev, path: envs/app, kg_co2e_yr: 150}]
+    accepted: {by: sam, reason: a load test for two weeks}
+    expect: {status: ack_required, check: failure}
+  - name: the network has a lower threshold
+    changes: [{environment: dev, path: envs/network/vpn, kg_co2e_yr: 30}]
+    expect: {status: ack_required}
+  - name: and its owners accept
+    author: sam
+    changes: [{environment: dev, path: envs/network, kg_co2e_yr: 30}]
+    accepted: {by: alex, teams: [network-owners], reason: "OPS-12: a second VPN gateway"}
+    expect: {status: accepted}
+  - name: nobody else does
+    author: sam
+    changes: [{environment: dev, path: envs/network, kg_co2e_yr: 30}]
+    accepted: {by: alex, reason: "OPS-12: a second VPN gateway"}
+    expect: {status: ack_required}
+  - name: in production not the author
+    author: sam
+    changes: [{environment: prod, path: envs/app, kg_co2e_yr: 150}]
+    accepted: {by: sam, reason: "OPS-12: a second node for the launch"}
+    expect: {status: ack_required}
+  - name: in an incident the people on call
+    author: sam
+    changes: [{environment: prod, path: envs/app, kg_co2e_yr: 150}]
+    accepted: {by: sam, teams: [on-call], label: break-glass, reason: "incident 7: capacity for the failover"}
+    expect: {status: accepted, check: success}
+  - name: and nobody else
+    author: sam
+    changes: [{environment: prod, path: envs/app, kg_co2e_yr: 150}]
+    accepted: {by: sam, label: break-glass, reason: "incident 7: capacity for the failover"}
+    expect: {status: ack_required, check: failure}
+  - name: half of a change without a figure is not a pass
+    changes: [{environment: dev, kg_co2e_yr: 1}, {environment: dev}]
+    expect: {status: not_evaluated, check: failure}
+  - name: a payments resource gets no suggestion
+    tags: {Environment: dev, Owner: web, Team: payments}
+    expect: {suggestions: []}
+  - name: another one does
+    tags: {Environment: dev, Owner: web, Team: search}
+    expect: {suggestions: [rightsize, schedule, graviton, storage_tier, time_shift]}
+  - name: a resource without an owner gets none
+    tags: {Environment: dev}
+    expect: {suggestions: []}
+  - name: a suppressed suggestion
+    resource_id: aws_autoscaling_group.batch
+    tags: {Environment: dev, Owner: data-platform}
+    expect: {suggestions: [rightsize, graviton, storage_tier, time_shift]}

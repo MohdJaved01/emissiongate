@@ -34,6 +34,7 @@ API_URL = re.compile(
 ACTIONS_LOGIN = "github-actions[bot]"
 ACK_PERMISSIONS = frozenset({"admin", "maintain", "write"})
 ACK_REVIEW_STATES = frozenset({"APPROVED", "COMMENTED"})
+TOKEN = re.compile(r"[!-~]+")  # what a header may hold; an error about it would quote the token
 MAX_PAGES = 1000  # stops a server that never ends a list; no real one is this long
 MAX_FILES = 3000  # GitHub lists no more files of a pull request than this, and does not say so
 
@@ -41,12 +42,17 @@ MAX_FILES = 3000  # GitHub lists no more files of a pull request than this, and 
 class GitHub:
     kind = "github"
 
-    def __init__(self, token: str, repo: str, api_url: str = API) -> None:
+    def __init__(self, token: str, repo: str, api_url: str = API, members_token: str = "") -> None:
+        """`members_token` only reads team members, which the Actions token may not."""
         if not token:
             raise ScmError("GITHUB_TOKEN is not set in this process's environment")
+        for name, value in (("GITHUB_TOKEN", token), ("EG_MEMBERS_TOKEN", members_token)):
+            if value and not TOKEN.fullmatch(value):
+                raise ScmError(f"{name} has a space or a line break in it; store it again without")
         if not API_URL.fullmatch(api_url):  # the token goes there
             raise ScmError("the GitHub API address must be https, without a user or a query")
         self.repo = repo
+        self._members_token = members_token
         self._login: str | None = None  # looked up once, only if needed
         self._client = httpx.Client(
             base_url=api_url,
@@ -60,7 +66,7 @@ class GitHub:
         )
 
     def _request(self, method: str, path: str, **kwargs: object) -> httpx.Response:
-        last: Exception | None = None
+        last: ScmError | None = None
         for attempt in range(3):  # 1 try + 2 retries (GATE §5)
             try:
                 resp = self._client.request(method, path, **kwargs)  # type: ignore[arg-type]
@@ -72,9 +78,12 @@ class GitHub:
                         resp.status_code,
                     )
                 return resp
-            except (httpx.HTTPError, ScmError) as exc:
+            except httpx.HTTPError as exc:  # its text can quote a header, and so a token
+                last = ScmError(f"{method} {path}: {type(exc).__name__}")
+                time.sleep(1.5 * (attempt + 1))
+            except ScmError as exc:
                 last = exc
-                if isinstance(exc, ScmError) and (exc.status or 0) < 500:
+                if (exc.status or 0) < 500:
                     break
                 time.sleep(1.5 * (attempt + 1))
         raise ScmError(str(last), getattr(last, "status", None))
@@ -98,6 +107,7 @@ class GitHub:
             head_sha=str((item.get("head") or {}).get("sha") or ""),
             base_ref=str((item.get("base") or {}).get("ref") or ""),
             changed_files=item.get("changed_files"),  # absent in a list of pull requests
+            author=str((item.get("user") or {}).get("login") or ""),
         )
 
     # ---- reads ---------------------------------------------------------------------------------
@@ -148,6 +158,23 @@ class GitHub:
                 return "none"
             raise
         return str(data.get("role_name") or data.get("permission") or "none")
+
+    def member(self, team: str, login: str) -> bool:
+        """Active members only, not people who were invited. GitHub answers 404 for someone who is
+        not in the team, and also for a team that the token may not see."""
+        org = self.repo.split("/")[0]
+        headers = (
+            {"Authorization": f"Bearer {self._members_token}"} if self._members_token else None
+        )
+        try:
+            data = self._request(
+                "GET", f"/orgs/{org}/teams/{team}/memberships/{login}", headers=headers
+            ).json()
+        except ScmError as exc:
+            if exc.status == 404:
+                return False
+            raise
+        return data.get("state") == "active"
 
     def acceptance(self, pr: int, label: str, head_sha: str) -> tuple[str | None, str | None]:
         """(who accepted, their reason) for exactly `head_sha`, or (None, None).

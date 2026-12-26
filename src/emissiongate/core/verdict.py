@@ -11,6 +11,7 @@ import math
 from dataclasses import dataclass
 
 from emissiongate.contracts import Projection
+from emissiongate.core.approval import WARN, Dirs, exceeded
 
 INPUT_STATUSES = frozenset({"pass", "not_evaluated"})
 CONCLUSIONS = {
@@ -64,32 +65,46 @@ def factor_range(projections: list[Projection]) -> tuple[float, float] | None:
     return (low, high) if high - low > 1e-9 else None
 
 
+def coverage_gap(projections: list[Projection], gate_cfg: dict) -> str | None:
+    """Why too little of a change has a figure for the policy, or None (`gate.min_coverage`)."""
+    least = float(gate_cfg.get("min_coverage") or 0.0)
+    done = sum(p.quantified for p in projections)
+    if not done or done >= least * len(projections) - 1e-9:  # none at all has its own reason
+        return None
+    return (
+        f"{done} of {len(projections)} changed resources have a figure, and the policy asks for "
+        f"{least:.0%} (gate.min_coverage)"
+    )
+
+
 def verdict(
-    prior: str, projections: list[Projection], gate_cfg: dict
+    prior: str, projections: list[Projection], gate_cfg: dict, dirs: Dirs | None = None
 ) -> tuple[str, str | None, Totals]:
-    """(status, reason, totals). `prior` is "pass" (evaluated) or "not_evaluated".
+    """(status, reason, totals). `prior` is "pass" (evaluated) or "not_evaluated". `dirs` says where
+    each project is, for the rules of a path (core/approval.py).
 
     Thresholds are inclusive and come from `policy.yaml -> gate`; a missing key or a
     non-finite total raises.
     """
+    dirs = dirs or {}
     if prior not in INPUT_STATUSES:
         raise ValueError(f"verdict input status must be pass or not_evaluated, got {prior!r}")
     t = totals(projections)
     if not all(math.isfinite(x) for x in (t.net, t.low, t.high)):
         # NaN compares false with every threshold, which would read as a pass.
         raise ValueError("projection totals are not finite")
+    over = t.net >= float(gate_cfg["ack_kg_co2e_yr"]) or bool(exceeded(projections, gate_cfg, dirs))
     if prior != "pass":
         # Of several projects some were not evaluated (GATE §3c). What the others add still needs a
         # human: with a neutral `not_evaluated_conclusion` a broken project would hide it.
-        over = t.net >= float(gate_cfg["ack_kg_co2e_yr"])
         return ("ack_required" if over else prior), None, t
     if not projections:
         return prior, None, t
     if not any(p.quantified for p in projections):
         return "not_evaluated", "nothing quantifiable", t
-    if t.net >= float(gate_cfg["ack_kg_co2e_yr"]):
+    if over:
         return "ack_required", None, t
-    if t.net >= float(gate_cfg["warn_kg_co2e_yr"]):
+    if t.net >= float(gate_cfg["warn_kg_co2e_yr"]) or exceeded(projections, gate_cfg, dirs, WARN):
         return "pass_with_warning", None, t
     return "pass", None, t
 

@@ -11,8 +11,10 @@ from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import date
 
+from pydantic import ValidationError
+
 from emissiongate.contracts import Intervention, Resource
-from emissiongate.core.projection import hours_per_year
+from emissiongate.core.policyfile import PolicyFile, Suppression, SuppressionsFile, told
 
 ALL_INTERVENTIONS: tuple[Intervention, ...] = (
     "rightsize",
@@ -20,15 +22,6 @@ ALL_INTERVENTIONS: tuple[Intervention, ...] = (
     "graviton",
     "storage_tier",
     "time_shift",
-)
-REQUIRED_KEYS = (
-    "required_tags",
-    "missing_required_tag",
-    "protected_tags",
-    "schedule_allowed_environments",
-    "advisory_only",
-    "thresholds",
-    "ceilings",
 )
 
 
@@ -52,35 +45,20 @@ class Verdict:
 @dataclass(frozen=True)
 class Policy:
     raw: dict
-    suppressions: tuple[dict, ...] = field(default_factory=tuple)
+    suppressions: tuple[Suppression, ...] = field(default_factory=tuple)
 
     @classmethod
     def from_docs(cls, policy: dict, suppressions: dict | None) -> Policy:
         if not isinstance(policy, dict):
             raise PolicyError("policy must be a mapping")
-        missing = [k for k in REQUIRED_KEYS if k not in policy]
-        if missing:
-            raise PolicyError(f"policy.yaml missing keys: {missing}")
-        if policy["missing_required_tag"] != "protect":
-            raise PolicyError("missing_required_tag must be 'protect' (fail closed)")
-        for rule in policy["protected_tags"]:
-            if rule.get("action") not in ("refuse", "restrict"):
-                raise PolicyError(f"unknown protected_tags action: {rule.get('action')!r}")
-        gate = policy.get("gate")
-        if isinstance(gate, dict) and "assumed_schedule" in gate:
-            try:
-                on, off = gate["assumed_schedule"]
-                hours_per_year([(on, "", 1), (off, "", 0)])
-            except (TypeError, ValueError, AttributeError):
-                raise PolicyError(
-                    "gate.assumed_schedule must be a weekly on time and a weekly off time"
-                ) from None
-        if suppressions is None or "suppressions" not in suppressions:
-            raise PolicyError("suppressions.yaml must contain a 'suppressions' list")
-        entries = suppressions["suppressions"] or []
-        for e in entries:
-            if "resource_id" not in e or "intervention" not in e:
-                raise PolicyError(f"malformed suppression entry: {e}")
+        try:
+            PolicyFile.model_validate(policy)
+        except ValidationError as exc:
+            raise PolicyError(f"policy.yaml: {told(exc)}") from None
+        try:
+            entries = SuppressionsFile.model_validate(suppressions).suppressions
+        except ValidationError as exc:
+            raise PolicyError(f"suppressions.yaml: {told(exc)}") from None
         return cls(policy, tuple(entries))
 
     @property
@@ -106,17 +84,22 @@ class Policy:
             return True
         return tags.get("Environment") in self.raw["schedule_allowed_environments"]
 
-    def _suppressed(self, resource: Resource, today: date) -> list[tuple[str, str]]:
+    def _named(self, resource: Resource) -> list[Suppression]:
         """An entry names a resource by its id or by its address in the code."""
-        out = []
-        for e in self.suppressions:
-            if e["resource_id"] not in (resource.resource_id, resource.tf_address):
-                continue
-            until = e.get("until")
-            if until and date.fromisoformat(str(until)) < today:
-                continue
-            out.append((str(e["intervention"]), str(e.get("label", "suppressed"))))
-        return out
+        names = (resource.resource_id, resource.tf_address)
+        return [e for e in self.suppressions if e.resource_id in names]
+
+    def _suppressed(self, resource: Resource, today: date) -> list[tuple[str, str]]:
+        return [
+            (e.intervention, e.label or "suppressed")
+            for e in self._named(resource)
+            if e.until >= today
+        ]
+
+    def expired(self, today: date, resource: Resource | None = None) -> list[Suppression]:
+        """Entries that no longer apply: all of them, or those of one resource."""
+        entries = self.suppressions if resource is None else self._named(resource)
+        return [e for e in entries if e.until < today]
 
     def evaluate(
         self, resource: Resource, today: date, unknown_tags: Collection[str] = ()

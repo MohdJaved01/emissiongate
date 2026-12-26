@@ -1,0 +1,22 @@
+# emissiongate policy test examples/policies/organisation/tests.yml --org-config examples/policies/organisation
+version: 1
+cases:
+  - name: production needs a platform lead
+    author: sam
+    changes: [{environment: prod, kg_co2e_yr: 60}]
+    accepted: {by: alex, teams: [platform-leads], reason: a second node for the launch week}
+    expect: {status: accepted, check: success}
+  - name: who is not the author
+    author: alex
+    changes: [{environment: prod, kg_co2e_yr: 60}]
+    accepted: {by: alex, teams: [platform-leads], reason: a second node for the launch week}
+    expect: {status: ack_required, check: failure}
+  - name: a resource without a readable environment counts as production
+    changes: [{kg_co2e_yr: 60}]
+    expect: {status: ack_required}
+  - name: a saving elsewhere does not hide an increase in production
+    changes: [{environment: prod, kg_co2e_yr: 60}, {environment: dev, kg_co2e_yr: -500}]
+    expect: {status: ack_required}
+  - name: a resource without a cost centre gets no suggestion
+    tags: {Environment: dev, Owner: web}
+    expect: {suggestions: []}

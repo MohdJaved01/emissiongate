@@ -157,7 +157,8 @@ def test_scale_out_warns_and_suggests_graviton(tmp_path, estate, pr_repo) -> Non
         ("protected_tags: [{key: Owner, values: [ml], action: refuse}]", "tag:Owner=ml"),
         ("required_tags: [CostCentre]", "missing-tag:CostCentre"),
         (
-            "suppressions: [{resource_id: aws_autoscaling_group.gpu_fleet, intervention: '*'}]",
+            "suppressions: [{resource_id: aws_autoscaling_group.gpu_fleet, intervention: '*', "
+            "owner: ml, reason: a test, until: 2099-01-01}]",
             None,
         ),
     ],

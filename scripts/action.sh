@@ -104,7 +104,7 @@ org_config() {  # the organisation's defaults, from the workflow and never from 
 }
 
 evaluate() {
-  [ -z "${GITHUB_TOKEN:-}" ] || fail "evaluate plans untrusted code and must not be given a token"
+  [ -z "${GITHUB_TOKEN:-}${EG_MEMBERS_TOKEN:-}" ] || fail "evaluate plans untrusted code and must not be given a token"
   need BASE_SHA '[0-9a-f]{40}' "base-sha must be a full commit SHA"
   need HEAD_SHA '[0-9a-f]{40}' "head-sha must be a full commit SHA"
   need PR_NUMBER '[1-9][0-9]*' "pr-number is missing: run evaluate on pull_request"
@@ -306,7 +306,7 @@ publish() {
   fi
   said docker run "${locked[@]}" ${network[@]+"${network[@]}"} -v "$trusted:/estate:ro" \
     -v "$evaluation:/evaluation:ro" -v "$work/out:/work" ${ca[@]+"${ca[@]}"} ${org[@]+"${org[@]}"} \
-    -e GITHUB_TOKEN -e "GITHUB_API_URL=$api_url" -e EG_DATA_ORIGIN "$img" \
+    -e GITHUB_TOKEN -e EG_MEMBERS_TOKEN -e "GITHUB_API_URL=$api_url" -e EG_DATA_ORIGIN "$img" \
     gate-publish --evaluation /evaluation --repo "${GITHUB_REPOSITORY:?}" --head-sha "$HEAD_SHA" \
     --base-branch "$BASE_BRANCH" --report "$REPORT" --config-repo /estate || code=$?
   # No result: refused, or (exit 0) the pull request has moved on and nothing was published.

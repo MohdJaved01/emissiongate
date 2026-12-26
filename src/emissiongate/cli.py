@@ -5,15 +5,21 @@ from __future__ import annotations
 import json
 import os
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import typer
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from emissiongate.config import PACKAGE_DATA, load_settings
+from emissiongate.config import PACKAGE_DATA, load_settings, load_yaml
 from emissiongate.report.render import published_delta
+
+if TYPE_CHECKING:
+    from emissiongate.core.consumer import ConsumerConfig
+    from emissiongate.core.policy import Policy
 
 for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
@@ -39,40 +45,135 @@ config_app = typer.Typer(help="A repository's or an organisation's configuration
 app.add_typer(config_app, name="config", no_args_is_help=True)
 
 
+policy_app = typer.Typer(help="Check a policy, and what it makes of a change.")
+app.add_typer(policy_app, name="policy", no_args_is_help=True)
+
+ORG = typer.Option(None, help="The organisation's config.yml, or the directory it is in.")
+
+
+def _own_config(path: Path) -> ConsumerConfig:
+    """The repository's `config.yml`, refused where the gate would refuse it."""
+    from emissiongate.core.consumer import ConfigError, parse
+    from emissiongate.orchestrator.configuration import WHOLE
+
+    if path.is_symlink() or path.parent.is_symlink():
+        raise ConfigError("the gate does not follow a symlink")
+    if not path.is_file():
+        raise ConfigError("there is no such file")
+    if path.name != "config.yml":
+        raise ConfigError("the gate reads only a file named config.yml")
+    beside = [n for n in ("config.yaml", *WHOLE.values()) if (path.parent / n).exists()]
+    if beside:
+        raise ConfigError(f"the gate refuses it together with {', '.join(beside)} beside it")
+    return parse(path.read_bytes())
+
+
+def _in_force(config: Path | None, org_config: Path | None) -> Policy:
+    """The policy of the package, changed by the files that are given."""
+    from emissiongate.core.policy import Policy
+    from emissiongate.orchestrator.configuration import effective, organisation
+
+    org = organisation(org_config)[0] if org_config else None
+    own = _own_config(config) if config else None
+    return Policy.from_docs(*effective(load_settings(ci=True), org, own))
+
+
+def _show_expired(policy: Policy) -> None:
+    for e in policy.expired(datetime.now(UTC).date()):
+        what = "every suggestion" if e.intervention == "*" else e.intervention
+        console.print(
+            f"  expired on {e.until}: {what} for {e.resource_id} (owner: {e.owner})", markup=False
+        )
+
+
 @config_app.command("validate")
 def config_validate(
     path: Path = typer.Argument(
         Path(".emissiongate/config.yml"), help="The repository's configuration."
     ),
-    org_config: Path | None = typer.Option(
-        None, help="The organisation's config.yml, or the directory it is in."
-    ),
+    org_config: Path | None = ORG,
 ) -> None:
     """Check a configuration and print the gate settings it leads to. Exit 2 if it is refused."""
-    from emissiongate.core.consumer import ConfigError, parse
-    from emissiongate.orchestrator.configuration import WHOLE, effective, organisation
-
-    REPLACED = ("config.yaml", *WHOLE.values())
+    from emissiongate.core.consumer import ConfigError
 
     try:
-        configs = [organisation(org_config)[0]] if org_config else []
-        if path.is_symlink() or path.parent.is_symlink():
-            raise ConfigError("the gate does not follow a symlink")
-        if not path.is_file():
-            raise ConfigError("there is no such file")
-        if path.name != "config.yml":
-            raise ConfigError("the gate reads only a file named config.yml")
-        beside = [n for n in REPLACED if (path.parent / n).exists()]
-        if beside:
-            raise ConfigError(f"the gate refuses it together with {', '.join(beside)} beside it")
-        configs.append(parse(path.read_bytes()))
-        policy, _ = effective(load_settings(ci=True), configs)
+        policy = _in_force(path, org_config)
     except ConfigError as exc:
         console.print(f"{path}: {exc}", markup=False)
         raise typer.Exit(2) from exc
     console.print(f"{path}: valid. The gate uses:", markup=False)
-    for key, value in policy["gate"].items():
+    for key, value in policy.gate.items():
         console.print(f"  {key}: {value}", markup=False)
+    _show_expired(policy)
+
+
+@policy_app.command("validate")
+def policy_validate(
+    path: Path = typer.Argument(..., help="An organisation's config.yml, or a whole policy.yaml."),
+) -> None:
+    """Check an organisation's file, or one that replaces every default. Exit 2 if it is refused."""
+    from emissiongate.core.consumer import document
+    from emissiongate.core.policy import Policy, PolicyError
+    from emissiongate.orchestrator.configuration import WHOLE
+
+    settings = load_settings(ci=True)
+    try:
+        if path.name in WHOLE.values():
+            whole = {k: load_yaml(getattr(settings, f"{k}_path")) for k in WHOLE}
+            key = next(k for k, name in WHOLE.items() if name == path.name)
+            whole[key] = document(path.read_bytes())
+            policy = Policy.from_docs(whole["policy"], whole["suppressions"])
+        else:
+            policy = _in_force(None, path)
+    except (PolicyError, OSError) as exc:
+        console.print(f"{path}: {exc}", markup=False)
+        raise typer.Exit(2) from exc
+    console.print(f"{path}: valid.", markup=False)
+    _show_expired(policy)
+
+
+@policy_app.command("test")
+def policy_test(
+    cases: list[Path] = typer.Argument(..., help="Files with cases (docs/CONFIGURATION.md)."),
+    config: Path | None = typer.Option(None, help="The repository's config.yml."),
+    org_config: Path | None = ORG,
+) -> None:
+    """Run made-up changes through a policy. Exit 1 if one comes out other than expected, 2 if a
+    file cannot be read. Without files, the policy is the package's."""
+    from emissiongate.core import policytest
+    from emissiongate.core.consumer import ConfigError
+
+    where = config or org_config
+    try:
+        policy = _in_force(config, org_config)
+        found = []
+        for where in cases:
+            found += policytest.run(
+                policytest.parse(where.read_bytes()), policy, datetime.now(UTC).date()
+            )
+    except (ConfigError, OSError) as exc:
+        console.print(f"{where}: {exc}", markup=False)
+        raise typer.Exit(2) from exc
+    for o in found:
+        console.print(f"{'FAIL' if o.wrong else 'ok  '} {o.name}", markup=False)
+        for line in o.wrong:
+            console.print(f"     {line}", markup=False)
+    failed = sum(bool(o.wrong) for o in found)
+    console.print(f"{len(found)} cases, {failed} failed.")
+    raise typer.Exit(1 if failed else 0)
+
+
+@policy_app.command("schema")
+def policy_schema(
+    kind: str = typer.Argument("policy", help="config, policy or suppressions."),
+) -> None:
+    """Print the JSON Schema of one of the files, for editors."""
+    from emissiongate.core.consumer import SCHEMAS, schema
+
+    if kind not in SCHEMAS:
+        console.print(f"it must be one of {', '.join(SCHEMAS)}")
+        raise typer.Exit(2)
+    typer.echo(schema(kind), nl=False)
 
 
 @config_app.command("schema")
@@ -258,9 +359,11 @@ def run(
         raise typer.Exit(1)
     llm, note = None, None
     if mode == "local":
+        from emissiongate.core.policy import Policy
         from emissiongate.llm.factory import make_client
 
-        llm, note = make_client(settings)
+        policy = Policy.from_docs(settings.policy(), settings.suppressions())
+        llm, note = make_client(settings, policy)
         console.print(note)
     result = Machine(
         settings,
@@ -778,8 +881,6 @@ def grid_snapshot(
     ),
 ) -> None:
     """Fetch a UK grid-intensity snapshot (network; human-run, then committed)."""
-    from datetime import UTC, datetime
-
     from emissiongate.core.grid import parse_snapshot
     from emissiongate.tools.grid_uk import snapshot
 

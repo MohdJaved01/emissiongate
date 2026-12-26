@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
 from emissiongate.contracts import GateResult, Projection, ResourceChange, SourceBlock, in_project
-from emissiongate.core import fleet, locate
+from emissiongate.core import approval, fleet, locate
 from emissiongate.core.factors import Factors
 from emissiongate.core.methodology import METHODOLOGY_VERSION, SCOPE
 from emissiongate.core.runs import USAGE_BASED
@@ -22,6 +22,20 @@ STATUS = {
     "accepted": ("✅", "increase accepted by a human"),
     "not_evaluated": ("⚪", "not evaluated"),
 }
+
+
+GLASS = ("🚨", "increase let through by break-glass")
+
+
+def _status(result: GateResult) -> tuple[str, str]:
+    glass = result.status == "accepted" and result.accepted_how == "break_glass"
+    return GLASS if glass else STATUS[result.status]
+
+
+def _asked(result: GateResult, gate_cfg: dict) -> list[str]:
+    """What the policy asks of whoever accepts this increase, in words of the engine."""
+    dirs = approval.directories(result)
+    return approval.describe(approval.needs(result.projections, gate_cfg, dirs))
 
 
 def _hours(text: str | None) -> str:
@@ -280,6 +294,14 @@ def _priced(result: GateResult) -> str:
     return PRICES[result.price_source].format(as_of=as_of)
 
 
+def net_over(result: GateResult, gate_cfg: dict) -> str:
+    """Which threshold the whole change reaches: "ack", "warn" or neither."""
+    for name in ("ack", "warn"):
+        if result.net_kg_co2e_yr >= float(gate_cfg[f"{name}_kg_co2e_yr"]):
+            return name
+    return ""
+
+
 def gate_comment(
     result: GateResult,
     gate_cfg: dict,
@@ -292,7 +314,7 @@ def gate_comment(
     notes: list[str] | None = None,
     publish_run_id: str | None = None,
 ) -> str:
-    icon, label = STATUS[result.status]
+    icon, label = _status(result)
     by_addr = {(p.project, p.address): p for p in result.projections}
     rows = []
     for c in result.changes:
@@ -348,6 +370,9 @@ def gate_comment(
         single=_single(result),
         other_source=_other_source(result),
         one_grid=_one_grid(result),
+        asked=_asked(result, gate_cfg) if result.status == "ack_required" else [],
+        glass=approval.BreakGlass.of(gate_cfg),
+        over=net_over(result, gate_cfg),
         methodology=METHODOLOGY_VERSION,
         priced=_priced(result),
         scope=SCOPE,
@@ -375,7 +400,7 @@ def check_output(
     notes: Sequence[str] = (),
 ) -> tuple[str, str]:
     """(title, summary) for the check run: fixed wording, core numbers, escaped text, provenance."""
-    _, label = STATUS[result.status]
+    _, label = _status(result)
     net = result.net_kg_co2e_yr
     if result.status == "not_evaluated":
         title = "not evaluated"
@@ -400,8 +425,24 @@ def check_output(
     if result.projects:
         failed = sum(1 for p in result.projects if p.reason)
         lines.append(f"Projects: {len(result.projects)} changed, {failed} not evaluated.")
-    if result.status == "accepted":
-        lines.append(f"Accepted by {checked('login', result.accepted_by or '')} on this commit.")
+    lines += [
+        f"Rule {code(x.rule)}: {x.net_kg_co2e_yr:+.1f} kgCO2e/yr, at or above its threshold of "
+        f"{x.threshold_kg_co2e_yr:,.0f}."
+        for x in result.exceeded[:MAX_CHECK_NOTES]
+    ]
+    if result.accepted_by:
+        how = (
+            "Let through by break-glass, by"
+            if result.accepted_how == "break_glass"
+            else ("Accepted by")
+        )
+        lines.append(f"{how} {checked('login', result.accepted_by)} on this commit.")
+    elif result.status == "ack_required":
+        if asked := _asked(result, gate_cfg):
+            lines.append(f"The policy asks: {'; '.join(text(x) for x in asked)}.")
+        if result.not_accepted:
+            why = "; ".join(text(x) for x in result.not_accepted)
+            lines.append(f"The acceptance on this commit does not count: {why}.")
     projections = (
         f", projections #{result.projection_event_id}" if result.projection_event_id else ""
     )

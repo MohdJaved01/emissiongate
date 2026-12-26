@@ -162,6 +162,9 @@ emissiongate gate --estate-dir . --base <main commit> --head <PR commit> \
    (not a bot) with write, maintain or admin permission, and that same person reviewed **exactly the
    head commit** with a reason. The binding is the
    commit SHA, so a new push always needs a new review, whatever the commit dates say.
+   In production, and for a resource without a readable `Environment` tag, that person must not have opened the pull request. Your
+   policy can ask for more: named people or teams, a ticket, a longer reason ([CONFIGURATION.md](CONFIGURATION.md#who-may-accept)). The
+   comment says what is asked, and why an acceptance does not count.
 4. **Record** — who accepted, why and for which head commit is written to the ledger and shown in the
    comment.
 

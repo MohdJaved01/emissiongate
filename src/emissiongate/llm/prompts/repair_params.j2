@@ -4,8 +4,7 @@ Candidate: {{ candidate.candidate_id }}
 Template (fixed): {{ candidate.intervention }}
 Parameters that were tried: {{ decision.params | tojson }}
 Failed command: {{ command }}
-Error output (tail):
-{{ stderr }}
+What OpenTofu reported: {{ errors | join("; ") }}
 
 Allowed values (choose exactly one per parameter; never invent a value):
 {% for o in candidate.options %}

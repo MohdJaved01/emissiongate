@@ -142,7 +142,10 @@ def test_disabled_provider_means_offline(provider: str) -> None:
     import dataclasses
 
     from emissiongate.config import load_settings
+    from emissiongate.core.policy import Policy
     from emissiongate.llm.factory import make_client
 
-    client, note = make_client(dataclasses.replace(load_settings(), llm_provider=provider))
+    s = load_settings()
+    policy = Policy.from_docs(s.policy(), s.suppressions())
+    client, note = make_client(dataclasses.replace(s, llm_provider=provider), policy)
     assert client is None and "offline" in note

@@ -40,6 +40,7 @@ from emissiongate.contracts import (
     in_project,
 )
 from emissiongate.core import (
+    approval,
     energy,
     fleet,
     hclparse,
@@ -62,7 +63,8 @@ from emissiongate.core.prices import Prices
 from emissiongate.core.projects import Project
 from emissiongate.core.regions import REGION_TIME_ZONES
 from emissiongate.core.utilisation import summarise
-from emissiongate.core.verdict import accepted_status, conclusion, verdict
+from emissiongate.core.verdict import accepted_status, conclusion, coverage_gap, verdict
+from emissiongate.orchestrator.acceptance import accept
 from emissiongate.orchestrator.budget import Budget, BudgetExceeded
 from emissiongate.orchestrator.configuration import trusted_settings, unread
 from emissiongate.orchestrator.local import Local
@@ -180,6 +182,7 @@ class _Ctx:
     origin: DataOrigin | None = None  # what the workflow declares
     links: dict[str, str | None] = field(default_factory=dict)  # entries that were not exported
     left_out: bool = False  # whether a note says that something was not evaluated
+    unseen: str | None = None  # changed code of no project, where that is more than a note
     sources: dict[str, list[SourceBlock]] = field(default_factory=dict)
     # Telemetry and suggestions find a resource by its name. In several projects the same name can
     # be two resources, and one file can be the code of several.
@@ -262,6 +265,16 @@ def _left_out(selection: projects.Selection) -> list[str]:
         some = ", ".join(selection.absent[:3]) + (", ..." if n > 3 else "")
         out.append(f"{n} listed project{'s have' if n > 1 else ' has'} no configuration ({some})")
     return out
+
+
+def _unseen(s: Settings, selection: projects.Selection) -> str | None:
+    """Why changes that belong to no project leave the pull request not evaluated, or None: a
+    repository's list of projects may leave code out. Not below an organisation's file, whose rules
+    the list would switch off (ADR-0047)."""
+    if s.projects and not (selection.orphans and s.org_config is not None):
+        return None
+    what = "; ".join(_left_out(selection))
+    return f"{what}; list the projects in .emissiongate/config.yml" if what else None
 
 
 def _ledger_history(c: _Ctx, ws: tf.Workspace, start: int, agent: str, **detail: object) -> int:
@@ -428,49 +441,6 @@ def _solve_u(factors: Factors, state: pj.UnitState, kg_target: float, u_gpu: flo
     if e1 == e0:
         return 0.0
     return max(0.0, min(1.0, (kg_target - e0) / (e1 - e0)))
-
-
-def accept(
-    ledger: Ledger, scm: Scm, pr: int, label: str, head_sha: str, net: float, state: str
-) -> tuple[str | None, str | None]:
-    """Acknowledgement for exactly `head_sha` (THREAT_MODEL B4), ledgered; errors fail closed."""
-    accepted_by = accepted_reason = None
-    try:
-        accepted_by, accepted_reason = scm.acceptance(pr, label, head_sha=head_sha)
-        ledger.append(
-            state=state,
-            kind="tool_call",
-            agent="reporter",
-            tool=f"{scm.kind}.acceptance",
-            detail={
-                "label": label,
-                "head_sha": head_sha,
-                "found": bool(accepted_by),
-                "reason_found": bool(accepted_reason),
-            },
-        )
-    except ScmError as exc:
-        ledger.append(
-            state=state,
-            kind="fallback",
-            agent="reporter",
-            tool=f"{scm.kind}.acceptance",
-            detail={"reason": str(exc)[:300]},
-        )
-    if not (accepted_by and accepted_reason):
-        return None, None
-    ledger.append(
-        state="ACCEPTED",
-        kind="human_gate",
-        detail={
-            "gate": "carbon acknowledgement",
-            "accepted_by": accepted_by,
-            "reason": accepted_reason[:500],
-            "head_sha": head_sha,
-            "net_kg_co2e_yr": net,
-        },
-    )
-    return accepted_by, accepted_reason
 
 
 def upsert(ledger: Ledger, scm: Scm, pr: int, comment: str, state: str) -> str | None:
@@ -652,6 +622,7 @@ class Gate:
                 "ci": s.ci,
                 "policy_source": config_sources["policy"],
                 "suppressions_source": config_sources["suppressions"],
+                "suppressions_expired": len(policy.expired(started.date())),
                 "data_origin": s.data_origin or "not declared",
                 "plan_source": self.plans.source if self.plans else "sandbox",
             },
@@ -716,13 +687,10 @@ class Gate:
         if len(selection.projects) > MAX_PLANS:
             return finish([], reason=f"it changes more than {MAX_PLANS} projects")
         outcomes = [self._planned(c, s, cfg, p, texts, trees) for p in selection.projects]
-        what = _left_out(selection)
-        if what and s.projects:  # the repository says what its projects are
-            c.notes += what
-        reason = "; ".join(what) if not s.projects else ""  # changes nobody looked at
-        if reason:
-            reason += "; list the projects in .emissiongate/config.yml"
-        return finish(outcomes, reason=reason or None, told=bool(selection.orphans))
+        reason = _unseen(s, selection)
+        if not reason:
+            c.notes += _left_out(selection)
+        return finish(outcomes, reason=reason, told=bool(selection.orphans))
 
     def _planned(
         self,
@@ -944,7 +912,7 @@ class Gate:
             given = {n for n, _ in sets}
             missing = [p for p in need if p.stem not in given]
             outcomes += [Outcome(p, reason="there is no plan for it") for p in missing]
-        return finish(outcomes, told=c.left_out)
+        return finish(outcomes, reason=c.unseen, told=c.left_out)
 
     def _is_of(self, c: _Ctx, found: diff_collector.Comparison, folder: str) -> bool:
         return any(locate.declares(f, found.config, folder) for f in (c.head_files, c.base_files))
@@ -964,8 +932,9 @@ class Gate:
             c.left_out = True
             return ()
         found = projects.select(s.projects, c.base_files, c.head_files, names, c.links)
-        what = _left_out(found)
-        c.notes += what
+        c.unseen = _unseen(s, found)
+        if not c.unseen:
+            c.notes += _left_out(found)
         c.left_out = bool(found.orphans)
         return found.projects
 
@@ -1131,6 +1100,14 @@ class Gate:
                     c.prices,
                 )
             )
+        projections = [
+            p.model_copy(
+                update=diff_collector.environments(
+                    found.before.get(p.address), found.after.get(p.address)
+                )
+            )
+            for p in projections
+        ]
         suggestions: list[GateSuggestion] = []
         if suggest is not None:
             try:
@@ -1208,6 +1185,21 @@ class Gate:
                 edits = [i for i in edits if i in allowed]
                 blocked = sorted({*blocked, *more})
                 suppressed = sorted({*suppressed, *others})
+            today = self.clock().date()
+            named = (resource, *([as_template] if template_file else []))
+            for old in sorted(
+                {
+                    (e.intervention, e.until.isoformat(), e.owner)
+                    for r in named
+                    for e in c.policy.expired(today, r)
+                }
+            ):
+                what = "all suggestions" if old[0] == "*" else old[0]
+                c.note(
+                    project,
+                    f"the suppression of {what} for {p.address} expired on {old[1]} (owner: "
+                    f"{old[2]})",
+                )
             if blocked or suppressed:
                 c.ledger.append(
                     state=STATE,
@@ -1457,18 +1449,17 @@ class Gate:
                 reason = f"{len(failed)} of {len(outcomes)} projects could not be evaluated"
         no_comment = not reason and not told and all(o.nothing for o in outcomes)
         event_id = self._record(c, projections) if any(o.projections for o in outcomes) else None
+        reason = reason or coverage_gap(projections, gate_cfg)
         prior = "not_evaluated" if reason else "pass"
-        status, why, totals = verdict(prior, projections, gate_cfg)
-        reason = reason or why
-        net, low, high = totals.net, totals.low, totals.high
+        source: PlanSource = self.plans.source if self.plans else "sandbox"
         evaluated = GateResult(
             pr_number=self.pr,
             base_sha=base_sha,
             head_sha=head_sha,
-            status=status,  # type: ignore[arg-type]
-            net_kg_co2e_yr=net,
-            net_kg_co2e_yr_low=low,
-            net_kg_co2e_yr_high=high,
+            status="not_evaluated",  # until the verdict below
+            net_kg_co2e_yr=0.0,
+            net_kg_co2e_yr_low=0.0,
+            net_kg_co2e_yr_high=0.0,
             changes=changes,
             projections=projections,
             suggestions=suggestions,
@@ -1485,12 +1476,25 @@ class Gate:
             ledger_run_id=c.ledger.run_id,
             projection_event_id=event_id,
             data_origin=self.s.data_origin,
-            plan_source=self.plans.source if self.plans else "sandbox",
+            plan_source=source,
             methodology_version=METHODOLOGY_VERSION,
             price_source=c.prices.source if c.prices else None,
             price_as_of=c.prices.as_of if c.prices else "",
             assumed_band=tuple(float(x) for x in gate_cfg["assumed_utilisation_band"]),
             assumed_gpu=float(gate_cfg["assumed_gpu_utilisation"]),
+        )
+        dirs = approval.directories(evaluated)
+        status, why, totals = verdict(prior, projections, gate_cfg, dirs)
+        reason = reason or why
+        net, low, high = totals.net, totals.low, totals.high
+        evaluated = evaluated.model_copy(
+            update={
+                "status": status,
+                "net_kg_co2e_yr": net,
+                "net_kg_co2e_yr_low": low,
+                "net_kg_co2e_yr_high": high,
+                "exceeded": approval.reached(status, projections, gate_cfg, dirs),
+            }
         )
         measurement = tracker.stop()
         runtime_s = time.monotonic() - t0
@@ -1513,14 +1517,19 @@ class Gate:
         )
         result = evaluated
         if status == "ack_required" and self.scm is not None and self.pr:
-            by, why_accepted = accept(
-                c.ledger, self.scm, self.pr, gate_cfg["ack_label"], head_sha, net, STATE
-            )
-            if by:
+            need = approval.needs(projections, gate_cfg, dirs)
+            given = accept(c.ledger, self.scm, self.pr, gate_cfg, need, head_sha, net, STATE)
+            if given.by:
                 status = accepted_status(prior)
-                result = evaluated.model_copy(
-                    update={"status": status, "accepted_by": by, "accepted_reason": why_accepted}
-                )
+            result = evaluated.model_copy(
+                update={
+                    "status": status,
+                    "accepted_by": given.by,
+                    "accepted_reason": given.reason,
+                    "accepted_how": given.how,
+                    "not_accepted": given.not_enough,
+                }
+            )
         comment = None
         if not no_comment:
             comment = reporter.gate_comment(

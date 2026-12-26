@@ -39,14 +39,15 @@ from pydantic import ValidationError
 from emissiongate.agents import reporter
 from emissiongate.config import Settings
 from emissiongate.contracts import GateEvaluation
-from emissiongate.core import locate
+from emissiongate.core import approval, locate
 from emissiongate.core.consumer import ConfigError
 from emissiongate.core.factors import FACTORS_FILE, Factors
 from emissiongate.core.ledger import Ledger
 from emissiongate.core.methodology import METHODOLOGY_VERSION
-from emissiongate.core.verdict import accepted_status, conclusion, verdict
+from emissiongate.core.verdict import accepted_status, conclusion, coverage_gap, verdict
+from emissiongate.orchestrator.acceptance import accept
 from emissiongate.orchestrator.configuration import trusted_settings
-from emissiongate.orchestrator.gate import accept, upsert
+from emissiongate.orchestrator.gate import upsert
 from emissiongate.tools.scm import MARKER, Annotation, ChangedFile, PullRequest, Scm, ScmError
 
 STATE = "PUBLISHING"
@@ -153,7 +154,9 @@ def load_evaluation(path: Path) -> tuple[GateEvaluation, str, int]:
             f"evaluation.json does not match the schema ({exc.error_count()} errors)"
         ) from exc
     r = ev.result
-    if r.status == "accepted" or r.accepted_by is not None or r.accepted_reason is not None:
+    if r.status == "accepted" or any(
+        (r.accepted_by, r.accepted_reason, r.accepted_how, r.not_accepted)
+    ):
         raise InvalidEvaluation("an evaluation cannot carry an acceptance")
     if r.methodology_version != METHODOLOGY_VERSION:
         # Its figures would be explained with rules that did not make them.
@@ -471,9 +474,11 @@ class Publisher:
         gate_cfg = policy.gate
         whole = ev.result.status != "not_evaluated" and ev.reason is None
         whole = whole and not any(p.reason for p in ev.result.projects)
-        prior = "pass" if whole else "not_evaluated"
+        projections, dirs = list(ev.result.projections), approval.directories(ev.result)
+        gap = coverage_gap(projections, gate_cfg)
+        prior = "pass" if whole and not gap else "not_evaluated"
         try:
-            status, why, totals = verdict(prior, list(ev.result.projections), gate_cfg)
+            status, why, totals = verdict(prior, projections, gate_cfg, dirs)
             conclusion(status, gate_cfg)  # an invalid policy value fails here, not later
         except ValueError as exc:
             ledger.append(
@@ -486,7 +491,7 @@ class Publisher:
             check_url = self._check(ledger, "failure", title, summary, "REFUSED")
             ledger.close()
             return PublishRun(None, "failure", None, run_dir, 1, None, check_url, str(exc))
-        reason = ev.reason or why
+        reason = ev.reason or gap or why
         notes = list(ev.notes)
         if reporter.assumptions_differ(ev.result, gate_cfg):
             notes.append(
@@ -499,18 +504,24 @@ class Publisher:
                 "net_kg_co2e_yr": totals.net,
                 "net_kg_co2e_yr_low": totals.low,
                 "net_kg_co2e_yr_high": totals.high,
+                "exceeded": approval.reached(status, projections, gate_cfg, dirs),
                 "data_origin": s.data_origin,  # this job's own setting, never the artefact's
             }
         )
         if status == "ack_required":
-            by, why_accepted = accept(
-                ledger, self.scm, pr, gate_cfg["ack_label"], self.head_sha, totals.net, STATE
-            )
-            if by:
+            need = approval.needs(projections, gate_cfg, dirs)
+            given = accept(ledger, self.scm, pr, gate_cfg, need, self.head_sha, totals.net, STATE)
+            if given.by:
                 status = accepted_status(prior)
-                result = result.model_copy(
-                    update={"status": status, "accepted_by": by, "accepted_reason": why_accepted}
-                )
+            result = result.model_copy(
+                update={
+                    "status": status,
+                    "accepted_by": given.by,
+                    "accepted_reason": given.reason,
+                    "accepted_how": given.how,
+                    "not_accepted": given.not_enough,
+                }
+            )
         comment = None
         if ev.comment:
             comment = reporter.gate_comment(

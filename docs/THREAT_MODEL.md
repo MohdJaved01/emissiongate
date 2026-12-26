@@ -2,10 +2,10 @@
 
 Scope: `emissiongate gate` running in an infrastructure repository's CI on pull requests (ADR-0015,
 ADR-0018). The sweep runs on a maintainer's machine or scheduler against the customer's own data and is
-covered by E5 and E11. Review this document at every release; a change to a trust boundary needs an
+covered by E11, except for what its model may see (B6). Review this document at every release; a change to a trust boundary needs an
 update here in the same pull request.
 
-Status: first version 25 Oct 2026, last updated 23 Dec 2026, for E1 in
+Status: first version 25 Oct 2026, last updated 26 Dec 2026, for E1 and E5 in
 [ENTERPRISE_READINESS.md](ENTERPRISE_READINESS.md). **Not yet independently reviewed.**
 
 ## Assets
@@ -45,6 +45,7 @@ flowchart LR
   CFG -->|"B2 settings"| ENG
   ENG -->|"B3 plan (sandbox mode)"| TOFU
   TXT -->|"B4 acknowledgement"| ENG
+  T -.->|"B6 names, tags"| LLM["Local model<br/>sweep only"]
   ENG -->|"B5 comment, check"| SCM
 ```
 
@@ -84,6 +85,7 @@ proves nothing listed here. CI runs them all inside the sandbox, and a skipped t
 | B2.7 | A configuration with a misspelt key, a wrong type or an empty value, or an organisation's file that is missing, or that is a symlink, leaves a weaker default in force without anyone noticing; or a pull request supplies the organisation's file | T, R | One strict schema for `.emissiongate/config.yml` and the organisation's file; anything else is refused, evaluate stops and publish fails the check. Files can add protected and required tags, not remove them. The repository's file comes from the base commit or the default branch, and an organisation's file inside the checkout is refused. Every source is in the ledger (ADR-0033). Not covered: a repository that raises a threshold its organisation set (E5) | built | `test_trusted_config.py::test_config_yml_comes_from_the_base_commit_after_the_organisations`<br>`test_trusted_config.py::test_an_unusable_configuration_stops_the_gate`<br>`test_trusted_config.py::test_a_configuration_that_is_not_a_plain_file_is_refused`<br>`test_trusted_config.py::test_an_organisation_file_that_is_missing_is_not_ignored`<br>`test_publish.py::test_a_configuration_that_cannot_be_used_fails_the_check`<br>`test_action.py::test_an_organisation_configuration_in_the_pull_request_is_refused`<br>`test_action.py::test_publish_without_the_organisations_file_still_ends_in_a_check` |
 | B2.8 | Someone checks another person's branch on their own machine, and the branch holds a `git.exe`, a `typer.py` or an `emissiongate/` folder that is run in place of the real one | E | `gate --local` reads no `.env` and refuses tool and data paths inside the repository; the hook starts Python isolated (`-I`); on Windows no program is looked up in the current directory (ADR-0034). Not covered: `python -m emissiongate` without `-I`, and the plan itself runs without CI's sandbox | built | `test_local.py::test_nothing_in_the_repository_is_run`<br>`test_local.py::test_programs_are_not_looked_up_in_the_current_directory`<br>`test_local.py::test_a_path_inside_the_repository_is_refused` |
 | B2.9 | The published image is not what the pinned commit describes: someone moves a tag, pushes an image from another branch or a laptop, or a release names an outdated one | T, S | The Action takes an image only by the digest in its own commit's `image.lock`, and only if both that file's hash and the image's own label fit the commit's files; else it builds. `image.yml` publishes from `main` only, what it tested, with signed provenance; `release.yml` verifies that and refuses parts that do not agree (ADR-0035). Not covered: someone who can write to `main` or push a `v*` tag (E7) | built | `test_release.py::test_the_action_uses_the_published_image_only_for_the_same_files`<br>`test_release.py::test_the_hash_covers_what_the_image_is_built_from`<br>`test_release.py::test_only_main_publishes_an_image_and_it_is_the_one_that_was_tested`<br>`test_release.py::test_a_release_needs_parts_that_agree`<br>`test_release.py::test_a_release_checks_first_and_each_job_can_do_only_its_part` |
+| B2.10 | A repository's own file loosens what its organisation set: a higher threshold, `neutral` for what was not evaluated, a lower assumed load, people for break-glass, or a list of projects that leaves code out | T, E | The organisation's values are limits; a file that goes past one is refused and the check fails; changed code of no listed project is not evaluated (ADR-0047) | built | `test_trusted_config.py::test_a_list_of_projects_hides_nothing_from_the_organisation`<br>`test_trusted_config.py::test_an_unusable_configuration_stops_the_gate`<br>`test_consumer_config.py::test_a_repository_cannot_loosen_what_its_organisation_set` |
 
 ### B3 — engine → OpenTofu (sandbox mode)
 
@@ -105,8 +107,10 @@ proves nothing listed here. CI runs them all inside the sandbox, and a skipped t
 | B4.1 | Acknowledgement carries over to a later push by backdating the new commit's committer date (the old check compared label time with commit time) | S, T | Bind the acknowledgement to the head SHA: a pull-request review whose `commit_id` equals the head SHA | built | `test_acknowledgement.py::test_a_review_on_an_older_commit_does_not_carry_over` |
 | B4.2 | A user without write access (or a bot) acknowledges | S, E | Reviewer must be a `User` with `write`, `maintain` or `admin` permission, checked server-side | built | `test_acknowledgement.py::test_reviewer_without_write_access_cannot_accept`<br>`test_acknowledgement.py::test_bot_review_is_not_an_acknowledgement` |
 | B4.3 | A bot or triage-role user adds the label and someone's unrelated review completes it | S | The latest label event's actor must be a `User`, and the same person must give the head-commit review | built | `test_acknowledgement.py::test_label_added_by_a_bot_is_not_an_acknowledgement`<br>`test_acknowledgement.py::test_label_and_reason_must_come_from_the_same_person` |
-| B4.4 | PR author acknowledges their own increase | R | Separation of duties, on by default for production environments | later (E5) | — |
+| B4.4 | PR author acknowledges their own increase | R | Separation of duties, on by default for production and for resources without a readable `Environment` tag; named users and teams (ADR-0048) | built | `test_publish.py::test_in_production_the_author_cannot_accept`<br>`test_publish.py::test_a_team_must_accept` |
 | B4.5 | SCM API error while checking | D | Fail closed: no acknowledgement; the check stays failing; the error is ledgered | built | `test_acknowledgement.py::test_permission_api_failure_fails_closed`<br>`test_publish.py::test_acknowledgement_api_failure_keeps_the_check_failing` |
+| B4.6 | Break-glass is used by someone it is not for, or is mistaken for a normal acceptance | S, R | Off until a policy names people; the same label, review, commit and permission checks; shown and recorded as break-glass; never for a result that was not evaluated (ADR-0049) | built | `test_publish.py::test_break_glass_is_not_for_everyone`<br>`test_publish.py::test_break_glass_is_recorded_and_shown`<br>`test_publish.py::test_break_glass_does_not_pass_what_was_not_evaluated` |
+| B4.7 | An evaluation leaves out a resource's environment, or says it is not known, to avoid the rules for production | T | What is not known is covered by every rule; its savings offset nothing (ADR-0047) | built | `test_publish.py::test_leaving_out_the_environment_never_helps`<br>`test_approval.py::test_an_environment_nobody_can_read_counts_everywhere_but_never_offsets` |
 
 ### B5 — engine → comment and check
 
@@ -129,6 +133,18 @@ proves nothing listed here. CI runs them all inside the sandbox, and a skipped t
 | B5.15 | The token is sent to an address that someone else chose, through a file in a checkout or a crafted URL | I | The API's address comes only from `GITHUB_API_URL`, which the runner sets; a `.env` file sets only `EG_*` names; it must be https, a host and at most `/api/v3`; the publish network then allows only that host (ADR-0032) | built | `test_publish.py::test_a_token_is_not_sent_to_a_strange_address`<br>`test_trusted_config.py::test_a_dotenv_file_sets_only_emissiongates_own_settings`<br>`test_action.py::test_publish_refuses_an_api_address_that_is_not_githubs`<br>`test_action.py::test_publish_reaches_only_the_github_the_runner_is_on` |
 | B5.16 | A forged evaluation puts a misleading annotation on a file or line of its choice, or hostile text in one | T, S | A location is used only when the platform's own diff lists that line as added; the figure comes from the validated projection; the text is plain, one line, without links or mentions | built | `test_publish.py::test_a_forged_location_gets_no_annotation`<br>`test_publish.py::test_annotation_text_is_plain` |
 | B5.17 | A pull request breaks one project on purpose, so that a large increase in another one reads "not evaluated", which is neutral in some configurations, or is accepted together with something nobody has seen; or an evaluation has a figure for a project that it does not list | T, R | An increase over the threshold needs an acknowledgement also beside an unread project; an acknowledgement does not turn an unread project into a pass; every figure must belong to a listed project | built | `test_publish.py::test_a_broken_project_does_not_hide_an_increase_where_that_is_neutral`<br>`test_publish.py::test_accepting_an_increase_does_not_accept_what_nobody_has_seen`<br>`test_publish.py::test_invalid_evaluation_fails_closed_without_a_comment` |
+| B5.18 | A token with a line break in it is quoted by the HTTP library's error, and reaches the ledger and the uploaded evidence | I | Such a token is refused by name; errors of the HTTP library give only their type | built | `test_publish.py::test_a_token_is_never_quoted_by_an_error` |
+
+### B6 — repository text → the sweep's model
+
+The gate has no model. The sweep's model chooses among allowed values and writes prose for a pull request.
+
+| ID | Threat | STRIDE | Control | Status | Tests |
+|---|---|---|---|---|---|
+| B6.1 | A tag, a name, a comment in the code or an error message instructs the model | T | Prompts hold no free text from a repository: known tag values, plain names, OpenTofu's own summaries (ADR-0051) | built | `test_prompt_injection.py::test_no_tag_value_reaches_the_prompt`<br>`test_prompt_injection.py::test_a_name_that_is_not_plain_is_never_sent`<br>`test_prompt_injection.py::test_an_error_gives_only_the_summaries_that_opentofu_has`<br>`test_prompt_injection.py::test_a_prompt_has_only_the_facts_it_is_known_to_have` |
+| B6.2 | The model does what someone else wants | T, E | Only an allowed value of the candidate counts; anything else gives the rule-based choice | built | `test_prompt_injection.py::test_a_model_that_obeys_someone_else_changes_nothing` |
+| B6.3 | The model's prose carries markup, links or mentions, or passes for a person's | S, T | Escaped, and labelled as written by a language model | built | `test_prompt_injection.py::test_what_a_model_writes_is_inert_and_labelled` |
+| B6.4 | Prompts with resource names go to another machine | I | The policy names providers and hosts; proxies of the environment are ignored; `EG_LLM_PROVIDER=none` | built | `test_prompt_injection.py::test_no_prompt_goes_where_the_policy_does_not_say`<br>`test_prompt_injection.py::test_a_proxy_of_the_environment_never_gets_a_prompt` |
 
 ## Residual risks and assumptions
 
@@ -167,5 +183,9 @@ proves nothing listed here. CI runs them all inside the sandbox, and a skipped t
   make it plan their code can make the figure anything.
 - An OpenTofu plan made with `-target` does not say that it is partial, so what it leaves out is missing
   from the result without a warning. The recipes say never to use it.
+- **The `Environment` tag is written by the author of a change.** Someone who tags a production resource `dev` gets the rules for `dev`, and the reviewer sees the
+  tag in the diff. A rule for a directory does not depend on it.
+- **Separation of duties compares who opened the pull request with who accepts.** Two accounts of one person, or a push to someone else's
+  branch, get past it. GitHub's *require approval of the most recent push* covers the second.
 - Hosted runners report no hardware counters; the gate's own energy is labelled "estimated".
 - The independent security review required before 1.0 has not happened yet.

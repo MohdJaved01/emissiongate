@@ -20,6 +20,7 @@
 **Not assessed** (types this check has no figures for, and changes such as tags): {% for c in items[:listed] %}{{ c.address | code }} ({{ c.change }}{% if usage_based(c.address) %}; its energy follows its use, which a plan does not say{% endif %}){% if not loop.last %}, {% endif %}{% endfor %}{% if items | length > listed %}, and {{ items | length - listed }} more in the run's `gate_result.json`{% endif %}
 
 {% endmacro %}
+{% macro rules(found) %}{% for x in found[:listed] %}{% if not loop.first %}, {% endif %}{{ "t" if loop.first and over else ("T" if loop.first else "t") }}he increase that the rule {{ x.rule | code }} covers ({{ x.net_kg_co2e_yr | signed }}) is at or above {{ x.threshold_kg_co2e_yr | kg }} kgCO2e/yr{% endfor %}{% if found | length > listed %}, and so for {{ found | length - listed }} more rules{% endif %}{% endmacro %}
 {{ marker }}
 ## EmissionGate — carbon at merge time: {{ icon }} {{ label }}
 
@@ -30,10 +31,10 @@
 {% endif %}
 
 {% if r.status == "not_evaluated" %}
-This pull request was **not evaluated**: {{ reason | text(400) }}.{% if unevaluated_conclusion == "neutral" %} The check passes as neutral; other CI owns syntax errors.{% else %} The check fails until it can be evaluated (`gate.not_evaluated_conclusion`).{% endif %}{% if r.accepted_by %} The increase of the projects that were evaluated is accepted by @{{ r.accepted_by | checked_login }}: “{{ r.accepted_reason | text(500) }}”.{% endif %}
+This pull request was **not evaluated**: {{ reason | text(400) }}.{% if unevaluated_conclusion == "neutral" %} The check passes as neutral; other CI owns syntax errors.{% else %} The check fails until it can be evaluated (`gate.not_evaluated_conclusion`).{% endif %}{% if r.accepted_by %} The increase of the projects that were evaluated is {% if r.accepted_how == "break_glass" %}let through by break-glass, by{% else %}accepted by{% endif %} @{{ r.accepted_by | checked_login }}: “{{ r.accepted_reason | text(500) }}”.{% endif %}
 
 {% endif %}
-{% if r.status != "not_evaluated" or r.projects %}
+{% if r.status != "not_evaluated" or r.projects or quantified %}
 {% if r.status != "not_evaluated" or quantified %}
 
 **Net change{% if r.projects %} of {{ evaluated }} of {{ r.projects | length }} changed projects{% endif %}: {{ net | signed }} kgCO2e/yr**{% if assumed %} (range {{ r.net_kg_co2e_yr_low | kg }} – {{ r.net_kg_co2e_yr_high | kg }}, assumed load){% endif %} · {{ kwh | signed }} kWh/yr · {% if usd is none %}cost unknown (no price for these resources){% else %}{{ usd | signed(0) }} USD/yr{% if priced %} ({{ priced }}{% if cost_unknown %}, unknown for {{ cost_unknown }} of {{ cost_rows }} resources{% endif %}){% elif cost_unknown %} (unknown for {{ cost_unknown }} of {{ cost_rows }} resources){% endif %}{% endif %}
@@ -84,11 +85,19 @@ No change that this check has a figure for.
 {% endif %}
 {% if r.status == "ack_required" %}
 
-**What to do.** The net increase is at or above {{ gate.ack_kg_co2e_yr | kg }} kgCO2e/yr, so this check fails until a human {% if suggestions %}either commits one of the suggestions below **or** {% endif %}adds the label `{{ gate.ack_label }}` and, as the same person, submits a pull-request review (Comment or Approve) on the latest commit giving the reason. Only someone with write access can accept, and a new push needs a new review. Merging is still your decision.
+**What to do.** {% if over == "ack" %}The net increase is at or above {{ gate.ack_kg_co2e_yr | kg }} kgCO2e/yr{% endif %}{% if r.exceeded %}{% if over == "ack" %}, and {% endif %}{{ rules(r.exceeded) }}{% endif %}, so this check fails until a human {% if suggestions %}either commits one of the suggestions below **or** {% endif %}adds the label `{{ gate.ack_label }}` and, as the same person, submits a pull-request review (Comment or Approve) on the latest commit giving the reason. Only someone with write access can accept, and a new push needs a new review.{% if asked %} The policy also asks: {% for a in asked %}{{ a | text }}{% if not loop.last %}; {% endif %}{% endfor %}.{% endif %} Merging is still your decision.
+{% if r.not_accepted %}
+
+**The acceptance on this commit does not count:** {% for a in r.not_accepted %}{{ a | text }}{% if not loop.last %}; {% endif %}{% endfor %}.
+{% endif %}
+{% if glass.on %}
+
+In an incident, the people the policy names for it can use the label `{{ glass.label }}` instead, with a review and a reason in the same way. It is recorded.
+{% endif %}
 {% elif r.status == "accepted" %}
-**Accepted** by @{{ r.accepted_by | checked_login }} for {{ r.head_sha[:7] | code }}: “{{ r.accepted_reason | text(500) }}” — recorded in the ledger ({{ (publish_run_id or r.ledger_run_id) | code }}).
+**{% if r.accepted_how == "break_glass" %}Let through by break-glass{% else %}Accepted{% endif %}** by @{{ r.accepted_by | checked_login }} for {{ r.head_sha[:7] | code }}: “{{ r.accepted_reason | text(500) }}” — recorded in the ledger ({{ (publish_run_id or r.ledger_run_id) | code }}).
 {% elif r.status == "pass_with_warning" %}
-**Warning.** The net increase is above {{ gate.warn_kg_co2e_yr | kg }} kgCO2e/yr. No action is required{% if suggestions %}; please read the suggestions{% endif %}.
+**Warning.** {% if over == "warn" %}The net increase is at or above {{ gate.warn_kg_co2e_yr | kg }} kgCO2e/yr{% endif %}{% if r.exceeded %}{% if over == "warn" %}, and {% endif %}{{ rules(r.exceeded) }}{% endif %}. No action is required{% if suggestions %}; please read the suggestions{% endif %}.
 {% endif %}
 {% if suggestions %}
 

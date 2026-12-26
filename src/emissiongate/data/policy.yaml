@@ -53,5 +53,20 @@ gate:                                  # PR gate thresholds (docs/GATE.md). Net 
   assumed_gpu_utilisation: 0.50        # no published default; stated as an assumption
   max_suggestions: 3
   assumed_schedule: ["0 8 * * MON-FRI", "0 20 * * MON-FRI"]   # schedule suggestion for resources without telemetry; labelled assumed
-  watch_paths: ["**/*.tf"]
+  min_coverage: 0.0                    # share of changed resources that must have a figure; 0: any
+  approval:                            # asked of every acceptance (ADR-0048)
+    min_reason_chars: 10
+  rules:                               # stricter for some environments or directories; they add up
+    - name: production                 # a resource without a readable Environment tag counts too
+      environments: [prod, production, prd, live]
+      approval:
+        separation_of_duties: true     # whoever accepts is not the author
+  break_glass:                         # an incident: off until someone is named (ADR-0049)
+    label: eg/break-glass
+    users: []
+    teams: []
+
+llm:                                   # the sweep only; the gate never uses a model (ADR-0051)
+  providers: [ollama]                  # []: none
+  hosts: [localhost, 127.0.0.1, "::1"] # where prompts may go
 

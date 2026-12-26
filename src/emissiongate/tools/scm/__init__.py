@@ -30,6 +30,7 @@ class PullRequest:
     head_sha: str
     base_ref: str
     changed_files: int | None = None  # how many it says it changes
+    author: str = ""  # who opened it; "" if the platform does not say
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,11 @@ class Scm(Protocol):
         """(who accepted exactly `head_sha`, their reason), or (None, None). THREAT_MODEL B4."""
         ...
 
+    def member(self, team: str, login: str) -> bool:
+        """Whether someone is in a team of the repository's organisation. "No" also when the token
+        may not see the team."""
+        ...
+
     def upsert_comment(self, pr: int, body: str) -> str:
         """Update the gate's own comment, or post it; its URL."""
         ...
@@ -88,4 +94,9 @@ def connect(repo: str) -> Scm:
     no file in a checkout can redirect the token."""
     from emissiongate.tools.scm.github import API, GitHub
 
-    return GitHub(os.environ.get("GITHUB_TOKEN", ""), repo, os.environ.get("GITHUB_API_URL") or API)
+    return GitHub(
+        os.environ.get("GITHUB_TOKEN", ""),
+        repo,
+        os.environ.get("GITHUB_API_URL") or API,
+        os.environ.get("EG_MEMBERS_TOKEN", ""),
+    )
