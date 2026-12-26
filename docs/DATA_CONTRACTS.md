@@ -364,6 +364,129 @@ class GateEvaluation(Frozen):
     energy_label: Literal["measured", "estimated"] | None = None
 
 
+class NodeGroup(Frozen):
+    """Nodes that run one of these types, or a mix (core/fleet.py)."""
+
+    role: str = ""
+    options: list[tuple[str, int]]  # (type, how many of it)
+
+
+class Side(Frozen):
+    """What a figure needs to know of a resource, before or after a change. Never its tags."""
+
+    region: str
+    instance_type: str | None = None
+    count: int = 1
+    copies: int = 1
+    hours_per_year: float = 8760.0
+    nodes: list[NodeGroup] = Field(default_factory=list)
+    storage_gb: float | None = None
+    storage_type: str | None = None
+
+
+class Load(Frozen):
+    """A measured load, 0 to 1."""
+
+    cpu: float
+    gpu: float | None = None
+    cpu_p95: float | None = None
+
+
+class Fact(Frozen):
+    """What one projection was made from (core/figures.py). With the policy, the prices and the
+    factors of the same version it gives the same figure again (ADR-0053)."""
+
+    address: str
+    project: str = ""
+    kind: Literal["compute", "storage"]
+    missing: list[str] = Field(default_factory=list)  # what the plan did not say: no figure
+    before: Side | None = None
+    after: Side | None = None
+    observed: Load | None = None
+    environments: list[str] = Field(default_factory=list)
+    environments_known: bool = False
+
+
+class SavingFact(Frozen):
+    """What a suggestion's figure was made from: the pull request's state and the suggested one."""
+
+    ledger_event_id: int
+    address: str
+    project: str = ""
+    before: Side
+    after: Side
+    cpu_before: float
+    cpu_after: float
+    gpu: float | None
+
+
+class RunInputs(Frozen):
+    """runs/<run_id>/inputs.json — what a result was made from, for `gate --replay` and the
+    evidence. Never the plan, which holds secrets."""
+
+    schema_version: Literal[1] = 1
+    policy: dict  # in force: the package's, the organisation's and the repository's
+    suppressions: dict
+    policy_source: str
+    suppressions_source: str
+    factors_version: str
+    factors_sha256: str
+    methodology_version: str
+    data_origin: DataOrigin | None = None
+    prices: dict | None = None  # only the prices that a figure used (core/prices.py)
+    facts: list[Fact] = Field(default_factory=list)
+    savings: list[SavingFact] = Field(default_factory=list)
+    reason: str | None = None  # why it was not evaluated, before the policy was asked
+
+
+Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+class Engine(Frozen):
+    """What made a result: with the image's digest, the same engine can be had again."""
+
+    version: str
+    image: str | None = None  # "name@sha256:...", or the ID of one built on the runner
+    methodology_version: str
+    factors_version: str | None = None  # None: the run ended before they were read
+    factors_sha256: Sha256 | None = None
+
+
+class EvidenceInput(Frozen):
+    """Something the run read and does not keep, by its hash."""
+
+    read_by: str  # the ledger's name of the tool: "plan.read"
+    name: str = ""  # which one, where there are several
+    sha256: Sha256
+
+
+class EvidenceFile(Frozen):
+    path: str = Field(max_length=300)  # below the run's directory, with `/`
+    sha256: Sha256
+    bytes: int = Field(ge=0)
+
+
+class Evidence(Frozen):
+    """runs/<run_id>/evidence.json — the list of all a run leaves, written last (ADR-0052). Whoever
+    signs this one file has signed the ledger, the result and everything beside them."""
+
+    schema_version: Literal[1] = 1
+    kind: Literal["evaluate", "publish", "sweep", "calibrate", "reconcile"]
+    run_id: str
+    created_at: datetime
+    status: str
+    repo: str = ""
+    pr_number: int = 0
+    head_sha: str = ""
+    engine: Engine
+    inputs: list[EvidenceInput]
+    ledger_events: int
+    ledger_head: Sha256  # the hash of the ledger's last row
+    files: list[EvidenceFile]
+    # Of a copy without names (`evidence pseudonymise`): the hash of the evidence.json it is of.
+    pseudonymised_from: Sha256 | None = None
+
+
 class PredictedMachine(Frozen):
     """What a projection is of, so that it can be compared after deploy."""
 
@@ -517,6 +640,9 @@ class Score(Frozen):
 ```
 
 ## Validation rules outside the type system
+
+- 26 Dec 2026 (E6, ADR-0052 to ADR-0054): `RunInputs` (`inputs.json`) and `Evidence` (`evidence.json`) added. The ledger's table has two more columns, `previous` and `hash`:
+  the hash of a row covers its content and the hash of the row before, and the first `previous` is made from the run's id. `metrics.load` events now carry `sha256`.
 
 - 23 Dec 2026 (E2, ADR-0033): `.emissiongate/config.yml` and an organisation's file follow `ConsumerConfig` in
   `core/consumer.py`, published as `data/config.schema.json`. Every model there is strict: an unknown key is

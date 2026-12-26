@@ -191,6 +191,34 @@ jobs:
           echo "$GOT"
           [ "$GOT" = "pass_with_warning 59.2 1/1" ]
           [ -s "$(find "$EVIDENCE" -name evaluation.json)" ] && [ -s "$(find "$EVIDENCE" -name ledger.sqlite)" ]
+      - name: A copy of that run, as another workflow would download it
+        env:
+          EVIDENCE: ${{ steps.action.outputs.evidence-path }}
+        run: cp -R "$EVIDENCE" "$RUNNER_TEMP/kept"
+      - name: The Action checks it and takes the names out (ADR-0052, ADR-0054)
+        id: evidence
+        uses: ./ # zizmor: ignore[self-repository]
+        with:
+          command: evidence
+          image: emissiongate:ci
+          path: ${{ runner.temp }}/kept
+          data-origin: synthetic
+          pseudonym-key: not-a-secret-only-for-this-synthetic-run
+      - name: The run and its copy give the same result again; a changed one does not (ADR-0053)
+        env:
+          COPY: ${{ steps.evidence.outputs.evidence-path }}
+        run: |
+          replay() {
+            docker run --rm --network none --read-only --user "$(id -u):$(id -g)" -v "$1:/runs:ro" \
+              emissiongate:ci gate --replay "/runs/$run"
+          }
+          run="$(basename "$RUNNER_TEMP"/kept/*)"
+          replay "$RUNNER_TEMP/kept" | tee "$RUNNER_TEMP/replay.txt"
+          grep -q "Reproduced exactly: pass_with_warning, +59.2" "$RUNNER_TEMP/replay.txt"
+          grep -q '"image": "emissiongate:ci"' "$RUNNER_TEMP/kept/$run/evidence.json"
+          replay "$COPY"
+          sed -i 's/pass_with_warning/pass/' "$RUNNER_TEMP/kept/$run/gate_result.json"
+          if replay "$RUNNER_TEMP/kept"; then exit 1; fi
       - name: The plans a plan job would have made of it (ADR-0031)
         run: |
           plans="$RUNNER_TEMP/plans"

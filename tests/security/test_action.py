@@ -145,6 +145,16 @@ def test_evidence_wants_one_run_with_a_plain_name(tmp_path: Path, runs: tuple[st
     assert proc.returncode == 1 and "::error" in proc.stderr and _calls(tmp_path) == []
 
 
+def test_evidence_never_empties_what_it_reads(tmp_path: Path) -> None:
+    """The directory that the Action hands on is made fresh each time."""
+    own = tmp_path / "emissiongate" / "evidence"
+    (own / "gate-1").mkdir(parents=True)
+    (own / "gate-1" / "evidence.json").write_text("{}", encoding="utf-8")
+    proc = _run("evidence", tmp_path, TARGET=own.as_posix())
+    assert proc.returncode == 1 and "must be a copy" in proc.stderr
+    assert (own / "gate-1" / "evidence.json").is_file() and _calls(tmp_path) == []
+
+
 def test_every_run_records_the_image_it_ran_in(tmp_path: Path) -> None:
     for command, env in {"evaluate": {}, "publish": {"GITHUB_TOKEN": "x"}}.items():
         (tmp_path / command).mkdir()

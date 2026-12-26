@@ -320,6 +320,8 @@ evidence() {  # what publish left is checked, and with a key copied without name
   [ -z "${GITHUB_TOKEN:-}${EG_MEMBERS_TOKEN:-}" ] || fail "evidence needs no token"
   local source img run runs
   source="$(realpath -e "${TARGET:?}")" || fail "path is missing: was the artefact of publish downloaded?"
+  # Both are emptied below. Paths that exist, so a link cannot hide it.
+  [[ "$source/" != "$(realpath -m "$work")"/* ]] || fail "path must be a copy outside the Action's own directory"
   runs="$(find "$source" -mindepth 2 -maxdepth 2 -type f -name evidence.json)"
   [ "$(grep -c . <<< "$runs")" = 1 ] || fail "path must hold the evidence of one run"
   run="$(basename "$(dirname "$runs")")"

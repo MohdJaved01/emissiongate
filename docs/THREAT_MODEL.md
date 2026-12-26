@@ -2,10 +2,10 @@
 
 Scope: `emissiongate gate` running in an infrastructure repository's CI on pull requests (ADR-0015,
 ADR-0018). The sweep runs on a maintainer's machine or scheduler against the customer's own data and is
-covered by E11, except for what its model may see (B6). Review this document at every release; a change to a trust boundary needs an
+covered by E11, except for what its model may see (B6) and the evidence it leaves (B7). Review this document at every release; a change to a trust boundary needs an
 update here in the same pull request.
 
-Status: first version 25 Oct 2026, last updated 26 Dec 2026, for E1 and E5 in
+Status: first version 25 Oct 2026, last updated 26 Dec 2026, for E1, E5 and E6 in
 [ENTERPRISE_READINESS.md](ENTERPRISE_READINESS.md). **Not yet independently reviewed.**
 
 ## Assets
@@ -47,6 +47,7 @@ flowchart LR
   TXT -->|"B4 acknowledgement"| ENG
   T -.->|"B6 names, tags"| LLM["Local model<br/>sweep only"]
   ENG -->|"B5 comment, check"| SCM
+  ENG -->|"B7 evidence"| STORE[("The customer's<br/>archive")]
 ```
 
 ## Threats and controls (STRIDE per boundary)
@@ -146,6 +147,21 @@ The gate has no model. The sweep's model chooses among allowed values and writes
 | B6.3 | The model's prose carries markup, links or mentions, or passes for a person's | S, T | Escaped, and labelled as written by a language model | built | `test_prompt_injection.py::test_what_a_model_writes_is_inert_and_labelled` |
 | B6.4 | Prompts with resource names go to another machine | I | The policy names providers and hosts; proxies of the environment are ignored; `EG_LLM_PROVIDER=none` | built | `test_prompt_injection.py::test_no_prompt_goes_where_the_policy_does_not_say`<br>`test_prompt_injection.py::test_a_proxy_of_the_environment_never_gets_a_prompt` |
 
+### B7 — a run → its evidence
+
+Whoever reads the evidence later has only the files. How to sign and keep them: [EVIDENCE.md](EVIDENCE.md).
+
+| ID | Threat | STRIDE | Control | Status | Tests |
+|---|---|---|---|---|---|
+| B7.1 | Someone changes, removes or inserts an event of the ledger after the run | T, R | Each row holds the hash of the one before; the last hash is in `evidence.json` (ADR-0052) | built | `test_evidence.py::test_ledger_verify_finds_an_edit`<br>`test_ledger.py::test_any_edit_is_found` |
+| B7.2 | Someone changes, removes or adds a file of the run | T, R | `evidence.json` lists every file with its hash; `evidence verify` | built | `test_evidence.py::test_any_edit_of_a_run_is_found`<br>`test_evidence.py::test_a_directory_without_evidence_is_no_pass` |
+| B7.3 | The stored figures, status or acceptance do not follow from what the run knew | T, R | `gate --replay` makes them again and allows no difference; with other factors or rules it refuses (ADR-0053) | built | `test_evidence.py::test_a_replay_finds_what_does_not_follow`<br>`test_evidence.py::test_a_replay_finds_an_acceptance_that_nobody_gave`<br>`test_evidence.py::test_a_replay_uses_the_policy_of_the_run`<br>`test_evidence.py::test_another_version_is_named_and_not_guessed` |
+| B7.4 | The evidence carries secrets of the plan, or rates of the customer that it does not need | I | Facts by name, never the plan; only the prices that were used | built | `test_evidence.py::test_the_record_has_no_secret_and_no_price_that_was_not_used` |
+| B7.5 | Names and reasons end up where nobody can delete them | I | A copy with pseudonyms, made with the customer's key; a known name that is left stops it (ADR-0054) | built | `test_evidence.py::test_a_copy_has_no_names_and_can_still_be_checked`<br>`test_evidence.py::test_a_name_in_an_unexpected_place_stops_the_copy`<br>`test_evidence.py::test_a_copy_is_not_made_of_what_was_changed_or_with_a_short_key` |
+| B7.6 | Evidence made by someone else names a path outside its directory, and checking it reads that | I | Only plain names below the directory are read, and no links | built | `test_evidence.py::test_a_listed_path_never_leaves_the_directory` |
+| B7.7 | What is signed was changed between publish and the signature | T | The Action's `evidence` command checks it first, with no token and no network, and hands on nothing if it differs. The example job has no right to write to the repository | built | `test_action.py::test_evidence_that_was_changed_is_not_handed_on`<br>`test_action.py::test_evidence_is_checked_without_a_token_or_a_network`<br>`test_workflows.py::test_the_evidence_example_signs_only_what_was_checked` |
+| B7.8 | Someone rewrites the whole run and all its hashes | T, R | A signature and a store that nobody can delete from, both the customer's; an example workflow | open | — |
+
 ## Residual risks and assumptions
 
 - **Token in the parent process (closed in the reference workflow, 19 Nov 2026).** Evaluate holds no
@@ -187,5 +203,7 @@ The gate has no model. The sweep's model chooses among allowed values and writes
   tag in the diff. A rule for a directory does not depend on it.
 - **Separation of duties compares who opened the pull request with who accepts.** Two accounts of one person, or a push to someone else's
   branch, get past it. GitHub's *require approval of the most recent push* covers the second.
+- **Evidence is only as good as where it is kept (B7.8).** Without a signature or a store of its own, someone who can replace the artefact can replace all of it. The example
+  workflow signs and stores it, but has not been tried on a real bucket. The signature also covers what a compromised evaluate job would have written (see above).
 - Hosted runners report no hardware counters; the gate's own energy is labelled "estimated".
 - The independent security review required before 1.0 has not happened yet.

@@ -91,7 +91,7 @@ Dockerfile             the image: engine + pinned OpenTofu and provider (ADR-002
 image.lock             the published image and the hash of the files it was built from (ADR-0035)
 requirements/          hash-locked dependencies: runtime, dev, build (ADR-0027; written by `make lock`)
 runs/<run_id>/         ledger.sqlite, checkpoint.json, manifest.json, report.html, prs/*.md,
-                       prediction.json (gate runs) — all gitignored; predictions return via sync-feedback
+                       evidence.json (written last), inputs.json, prediction.json (gate runs) — all gitignored; predictions return via sync-feedback
 ```
 
 Import direction: `cli -> orchestrator -> agents -> (core | llm | tools)`. `core` imports only
@@ -247,6 +247,7 @@ Single test: `.venv/bin/pytest tests/unit/test_energy.py -k gpu -q`
 | Reading a customer's own plan, recipes | `docs/PLAN_JSON.md` |
 | A repository's or organisation's `config.yml` | `docs/CONFIGURATION.md` |
 | The gate before a push, pre-commit hooks | `docs/LOCAL.md` |
+| What a run leaves, checking and replaying it, names in it | `docs/EVIDENCE.md` |
 | What to build next | `docs/BUILD_PLAN.md`, then `docs/ENTERPRISE_READINESS.md` |
 | Gate threats and their controls | `docs/THREAT_MODEL.md` |
 | Tool setup: Codex, Claude Code, sandbox, cloud, reviews | `docs/DEVELOPING.md` |

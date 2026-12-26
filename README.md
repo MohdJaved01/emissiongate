@@ -134,6 +134,7 @@ repository needs first (credential-free plans, real utilisation data, a pinned v
 | `runs/<id>/report.html` ([sample](docs/sample-run/report.html)) | per-resource kgCO2e with provenance, carbon vs cost ranking, refused and advisory items with reasons, PR drafts, the agent's own energy and kgCO2e |
 | `runs/<id>/prs/*.md` ([sample](docs/sample-run/prs/gpu-inference.md)) | each PR body as it would appear on GitHub |
 | `runs/<id>/ledger.sqlite` | every state transition, tool call and LLM call with tokens and timings |
+| `runs/<id>/evidence.json` | the hash of everything the run left, so a later edit is found ([how](docs/EVIDENCE.md)) |
 | gate comment | net kgCO2e/yr per changed resource, assumption range, suggestions, check status |
 
 ## Sample data
@@ -259,7 +260,7 @@ tests/              unit, golden values, ground truth (sweep and gate scenarios)
 ```
 
 More: [Architecture](docs/ARCHITECTURE.md) · [Methodology](docs/METHODOLOGY.md) · [PR gate](docs/GATE.md) ·
-[Using the gate](docs/USING_THE_GATE.md) ·
+[Using the gate](docs/USING_THE_GATE.md) · [Evidence](docs/EVIDENCE.md) ·
 [Interventions](docs/INTERVENTIONS.md) · [Data contracts](docs/DATA_CONTRACTS.md) ·
 [Build plan](docs/BUILD_PLAN.md) · [Decisions](docs/adr/README.md) · [Demo script](docs/hackathon/DEMO_SCRIPT.md) ·
 [Developing with Codex or Claude Code](docs/DEVELOPING.md) · [Third-party components](THIRD_PARTY.md)

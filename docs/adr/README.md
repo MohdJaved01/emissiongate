@@ -55,3 +55,6 @@ Short, immutable records. To change a decision, add a new ADR that supersedes th
 | [0049](0049-break-glass.md) | Break-glass, for the people a policy names | accepted |
 | [0050](0050-coverage-and-suppressions.md) | A policy can ask for coverage, and a suppression ends | accepted |
 | [0051](0051-what-the-sweeps-model-may-see.md) | What the sweep's model may see, and where it may run | accepted |
+| [0052](0052-evidence-of-a-run.md) | The evidence of a run: a chained ledger and one file to sign | accepted |
+| [0053](0053-a-result-can-be-made-again.md) | A result can be made again from what the run recorded | accepted |
+| [0054](0054-names-in-evidence.md) | Names in evidence, and how long it is kept | accepted |
