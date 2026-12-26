@@ -15,6 +15,9 @@ Evaluate and publish must be the same version.
   use the figure itself, and no figure changed.
 - **The methodology has a version**, in every comment, check, ledger and prediction. What is in scope and what is not is
   written down ([METHODOLOGY.md](docs/METHODOLOGY.md#0-scope)), and each comment says it in one sentence.
+- **Real prices.** `emissiongate prices` makes the gate's price file from AWS's public price list or your billing export
+  ([how](docs/USING_THE_GATE.md#prices)). The comment says which one it used. With your billing export, readers of the comments
+  can work out your rates.
 
 ### Fixed
 

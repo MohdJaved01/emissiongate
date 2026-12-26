@@ -93,8 +93,8 @@ eu-west-1 305.0, eu-west-2 305.0, eu-north-1 8.0, ap-south-1 951.82.
 
 ## 3. Savings per intervention
 
-All savings are annual, location-based, and computed in `core/`. Cost savings use synthetic list prices
-from the estate generator and are labelled synthetic.
+All savings are annual, location-based, and computed in `core/`. The sweep's cost savings use
+synthetic list prices from the estate generator and are labelled synthetic.
 
 | Template | kWh saving | Notes |
 |---|---|---|
@@ -165,6 +165,15 @@ Cost is shown beside the carbon and decides nothing. When a price is missing, th
 **unknown**: never zero, and never a reason to withhold its carbon figure (ADR-0029). A sum over resources
 with an unknown cost says how many are missing. A missing energy coefficient or grid intensity is
 different: without it there is no carbon figure, and the resource is "not quantified".
+
+The yearly cost is price × count × hours for compute, and price × GB × 12 for volumes. The price is that of the
+resource's own region, from one of these (ADR-0043). The comment names which one.
+
+| Source | What the price is |
+|---|---|
+| AWS's public price list | on demand, Linux, shared tenancy, nothing pre-installed |
+| the customer's billing export (CUR 2.0) | effective cost ÷ hours, with reservations and savings plans shared out |
+| the demo | synthetic |
 
 Every comment and check states the data origin that the workflow declares with `EG_DATA_ORIGIN`
 (`synthetic` or `customer`), or "not declared". It has no default.

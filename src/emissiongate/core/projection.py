@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from emissiongate.contracts import Projection, Provenance
 from emissiongate.core import energy, uncertainty
 from emissiongate.core.factors import FactorNotFound, Factors
+from emissiongate.core.prices import Prices
 
 HOURS_PER_YEAR = 8760.0
 HOURS_PER_WEEK = 168.0
@@ -219,7 +220,7 @@ def project(
     observed: Observed | None,
     factors: Factors,
     gate: dict,
-    usd_per_hour: dict[str, float] | None = None,
+    prices: Prices | None = None,
 ) -> Projection:
     try:
         if before is None and after is None:
@@ -250,7 +251,7 @@ def project(
                 kg_co2e_yr_factors_low=f_lo,
                 kg_co2e_yr_factors_high=f_hi,
                 kwh_yr_delta=(a.kwh if a else 0.0) - (b.kwh if b else 0.0),
-                usd_synthetic_yr_delta=_usd(before, after, usd_per_hour),
+                usd_yr_delta=_usd(before, after, prices),
                 provenance=list(dict.fromkeys((*prov, *_sources(factors, before, after)))),
             )
         b = energy_kg(factors, before, observed.u_cpu, observed.u_gpu) if before else None
@@ -282,7 +283,7 @@ def project(
             kg_co2e_yr_factors_low=f_lo,
             kg_co2e_yr_factors_high=f_hi,
             kwh_yr_delta=(a.kwh if a else 0.0) - (b.kwh if b else 0.0),
-            usd_synthetic_yr_delta=_usd(before, after, usd_per_hour),
+            usd_yr_delta=_usd(before, after, prices),
             provenance=list(dict.fromkeys((*prov, *_sources(factors, before, after)))),
         )
     except (FactorNotFound, ValueError) as exc:
@@ -292,16 +293,14 @@ def project(
             kg_co2e_yr_before=0.0,
             kg_co2e_yr_after=0.0,
             kwh_yr_delta=0.0,
-            usd_synthetic_yr_delta=None,
+            usd_yr_delta=None,
             provenance=[],
             quantified=False,
             reason=str(exc),
         )
 
 
-def _usd(
-    before: UnitState | None, after: UnitState | None, prices: dict[str, float] | None
-) -> float | None:
+def _usd(before: UnitState | None, after: UnitState | None, prices: Prices | None) -> float | None:
     """Change in yearly cost, or None when a price is missing: unknown, never zero, and never a
     reason to withhold the carbon figure (METHODOLOGY §3b)."""
     if before == after:
@@ -310,7 +309,7 @@ def _usd(
     for sign, state in ((-1, before), (1, after)):
         if state is None:
             continue
-        price = (prices or {}).get(state.instance_type)
+        price = prices.hour(state.region, state.instance_type) if prices else None
         if price is None:
             return None
         total += sign * price * state.count * state.hours_per_year

@@ -19,6 +19,7 @@ from emissiongate.contracts import Projection
 from emissiongate.core import projection as pj
 from emissiongate.core import uncertainty
 from emissiongate.core.factors import FactorNotFound, Factors
+from emissiongate.core.prices import Prices
 
 MAX_NODES = 1_000_000
 MAX_OPTIONS = 100
@@ -105,7 +106,7 @@ def project(
     after: Fleet | None,
     factors: Factors,
     gate: dict,
-    usd_per_hour: dict[str, float] | None = None,
+    prices: Prices | None = None,
 ) -> Projection:
     """A projection for groups of nodes that nobody has measured. Always assumed.
 
@@ -188,7 +189,7 @@ def project(
             kg_co2e_yr_factors_low=f_lo,
             kg_co2e_yr_factors_high=f_hi,
             kwh_yr_delta=sums["kwh"],
-            usd_synthetic_yr_delta=_usd(before, after, usd_per_hour or {}),
+            usd_yr_delta=_usd(before, after, prices),
             provenance=list(provenance),
         )
     except (FactorNotFound, ValueError) as exc:
@@ -198,22 +199,24 @@ def project(
             kg_co2e_yr_before=0.0,
             kg_co2e_yr_after=0.0,
             kwh_yr_delta=0.0,
-            usd_synthetic_yr_delta=None,
+            usd_yr_delta=None,
             provenance=[],
             quantified=False,
             reason=str(exc),
         )
 
 
-def _usd(before: Fleet | None, after: Fleet | None, prices: dict[str, float]) -> float | None:
+def _usd(before: Fleet | None, after: Fleet | None, prices: Prices | None) -> float | None:
     """Change in yearly cost at the mean price of each group's types, or None: unknown."""
     if before == after:
         return 0.0
     total = 0.0
     for sign, fleet in ((-1, before), (1, after)):
         for g in fleet.nodes if fleet else ():
-            if any(t not in prices for t in g.types):
+            assert fleet is not None
+            hourly = [prices.hour(fleet.region, t) if prices else None for t in g.types]
+            if None in hourly:
                 return None
-            mean = sum(prices[t] * n for t, n in g.options) / len(g.options)
-            total += sign * mean * fleet.hours_per_year  # type: ignore[union-attr]
+            cost = [p * n for p, (_, n) in zip(hourly, g.options, strict=True) if p is not None]
+            total += sign * sum(cost) / len(cost) * fleet.hours_per_year
     return total

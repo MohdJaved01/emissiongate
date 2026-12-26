@@ -111,6 +111,45 @@ def estate(
     console.print("Traps (must be refused): dr-standby, monthend-close, compliance-logs")
 
 
+@app.command()
+def prices(
+    price_list: list[Path] = typer.Option(
+        [], "--price-list", help="AWS's price list of AmazonEC2 for a region, as CSV. Repeatable."
+    ),
+    billing: Path | None = typer.Option(
+        None, "--billing", help="A Cost and Usage Report 2.0 export: a file or a directory."
+    ),
+    out: Path = typer.Option(..., "--out", help="Where to write prices.json."),
+) -> None:
+    """Make the gate's price file from AWS's price list or your billing export. No network."""
+    from emissiongate.core.prices import PriceError
+    from emissiongate.tools import prices as tool
+
+    if bool(price_list) == bool(billing):
+        console.print("[red]Give either --price-list or --billing.[/red]")
+        raise typer.Exit(2)
+    left = 0
+    try:
+        if billing:
+            found = tool.from_billing(billing)
+        else:
+            found, left = tool.from_price_list(price_list)
+    except (PriceError, OSError) as exc:
+        console.print(f"Cannot use it: {exc}", markup=False)
+        raise typer.Exit(1) from exc
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(found.model_dump_json(indent=1) + "\n", encoding="utf-8", newline="\n")
+    types = sum(len(x) for x in found.instance_usd_per_hour.values())
+    console.print(
+        f"{out}: {types} instance types in {len(found.instance_usd_per_hour)} regions, "
+        f"{found.source}, {found.as_of or 'no date'}"
+        + (f"; {left} left out, they have more than one price" if left else ""),
+        markup=False,
+    )
+    if billing:
+        console.print("These are your own rates: the gate's comments show costs made with them.")
+
+
 def _approver() -> str:
     return os.environ.get("USER") or os.environ.get("USERNAME") or "unknown-human"
 

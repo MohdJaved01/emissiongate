@@ -21,7 +21,7 @@ def _p(before: float, after: float, *, low=None, high=None, quantified=True) -> 
         kg_co2e_yr_after_low=low,
         kg_co2e_yr_after_high=high,
         kwh_yr_delta=0.0,
-        usd_synthetic_yr_delta=0.0,
+        usd_yr_delta=0.0,
         provenance=[],
         quantified=quantified,
     )

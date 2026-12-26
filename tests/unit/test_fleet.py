@@ -7,6 +7,7 @@ import pytest
 from emissiongate.core import fleet
 from emissiongate.core.factors import Factors
 from emissiongate.core.fleet import Fleet, Nodes
+from emissiongate.core.prices import synthetic
 from emissiongate.core.verdict import totals
 
 GATE = {"assumed_utilisation_band": [0.10, 0.90], "assumed_gpu_utilisation": 0.50}
@@ -86,10 +87,12 @@ def test_one_type_without_a_figure_leaves_the_whole_unknown(factors: Factors) ->
 def test_cost_is_the_mean_price_or_unknown(factors: Factors) -> None:
     nodes = Nodes((("m5.large", 2), ("m5a.large", 2)))
     after = Fleet((nodes,), "eu-west-1", 100.0)
-    p = fleet.project("x", None, after, factors, GATE, {"m5.large": 0.2, "m5a.large": 0.1})
-    assert p.usd_synthetic_yr_delta == pytest.approx(0.15 * 2 * 100)
-    p = fleet.project("x", None, after, factors, GATE, {"m5.large": 0.2})
-    assert p.quantified and p.usd_synthetic_yr_delta is None
+    p = fleet.project(
+        "x", None, after, factors, GATE, synthetic({"m5.large": 0.2, "m5a.large": 0.1})
+    )
+    assert p.usd_yr_delta == pytest.approx(0.15 * 2 * 100)
+    p = fleet.project("x", None, after, factors, GATE, synthetic({"m5.large": 0.2}))
+    assert p.quantified and p.usd_yr_delta is None
 
 
 def test_reordering_a_list_changes_nothing(factors: Factors) -> None:

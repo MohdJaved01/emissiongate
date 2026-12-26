@@ -49,12 +49,14 @@ from emissiongate.core import (
     targets,
     uncertainty,
 )
+from emissiongate.core import prices as price_file
 from emissiongate.core import projection as pj
 from emissiongate.core.consumer import ConfigError
 from emissiongate.core.factors import FACTORS_FILE, FactorNotFound, Factors
 from emissiongate.core.ledger import Ledger
 from emissiongate.core.methodology import METHODOLOGY_VERSION
 from emissiongate.core.policy import Policy
+from emissiongate.core.prices import Prices
 from emissiongate.core.projects import Project
 from emissiongate.core.regions import REGION_TIME_ZONES
 from emissiongate.core.utilisation import summarise
@@ -167,7 +169,7 @@ class _Ctx:
     budget: Budget
     policy: Policy
     factors: Factors
-    prices: dict
+    prices: Prices | None
     notes: list[str] = field(default_factory=list)
     head_files: dict[str, str | None] = field(default_factory=dict)  # the code, by path
     base_files: dict[str, str | None] = field(default_factory=dict)
@@ -203,7 +205,7 @@ def _not_quantified(address: str, reason: str) -> Projection:
         kg_co2e_yr_before=0.0,
         kg_co2e_yr_after=0.0,
         kwh_yr_delta=0.0,
-        usd_synthetic_yr_delta=None,
+        usd_yr_delta=None,
         provenance=[],
         quantified=False,
         reason=reason,
@@ -303,8 +305,6 @@ def _observed(c: _Ctx, data_dir: Path, unit: Unit) -> pj.Observed | None:
 
 
 def _storage_projection(c: _Ctx, addr: str, b: Unit | None, h: Unit | None) -> Projection:
-    storage_prices = c.prices.get("storage_usd_per_gb_month_synthetic", {})
-
     def side(u: Unit | None) -> tuple[float, float, float | None, tuple]:
         if u is None:
             return 0.0, 0.0, 0.0, ()
@@ -313,7 +313,7 @@ def _storage_projection(c: _Ctx, addr: str, b: Unit | None, h: Unit | None) -> P
         gb = u.storage_gb * u.count
         s = energy.storage(c.factors, gb / 1000.0, u.storage_type)
         i = c.factors.region_g_per_kwh(u.region)
-        price = storage_prices.get(u.storage_type)
+        price = c.prices.gb_month(u.region, u.storage_type) if c.prices else None
         usd = None if price is None else gb * price * 12  # unknown cost, known carbon
         return s.kwh, energy.kg_co2e(s.kwh, i.value), usd, (*s.provenance, i.provenance)
 
@@ -333,9 +333,37 @@ def _storage_projection(c: _Ctx, addr: str, b: Unit | None, h: Unit | None) -> P
         kg_co2e_yr_before=bg,
         kg_co2e_yr_after=hg,
         kwh_yr_delta=hk - bk,
-        usd_synthetic_yr_delta=None if hu is None or bu is None else hu - bu,
+        usd_yr_delta=None if hu is None or bu is None else hu - bu,
         provenance=list(dict.fromkeys((*(hp or bp), *other))),
     )
+
+
+def _prices(data_dir: Path, ledger: Ledger) -> tuple[Prices | None, str | None]:
+    """(prices, what is wrong with them). The customer's file comes before the demo's. One that
+    cannot be used leaves the cost unknown and says so; carbon does not depend on it (ADR-0029)."""
+    own, demo = data_dir / price_file.FILE, data_dir / price_file.SYNTHETIC_FILE
+    path = next((p for p in (own, demo) if p.exists()), None)
+    prices, problem, data = None, None, b""
+    if path is not None:
+        try:
+            data = path.read_bytes()
+            prices = price_file.parse(json.loads(data), is_synthetic=path == demo)
+        except (OSError, ValueError, RecursionError) as exc:
+            problem = f"{path.name} cannot be used, so the cost is unknown ({str(exc)[:200]})"
+    ledger.append(
+        state=STATE,
+        kind="tool_call",
+        agent="diff_collector",
+        tool="prices.load",
+        detail={
+            "found": path is not None,
+            "sha256": hashlib.sha256(data).hexdigest() if data else None,
+            "source": prices.source if prices else None,
+            "as_of": prices.as_of if prices else None,
+            "problem": problem,
+        },
+    )
+    return prices, problem
 
 
 def _solve_u(factors: Factors, state: pj.UnitState, kg_target: float, u_gpu: float | None) -> float:
@@ -536,19 +564,7 @@ class Gate:
         s, policy, config_sources = self._trusted_settings(tmp, ledger)
         tracker = Tracker(s.country_iso)
         tracker.start()
-        prices_path = s.data_dir / "prices_synthetic.json"
-        prices_file = prices_path.read_bytes() if prices_path.exists() else None
-        prices = json.loads(prices_file) if prices_file is not None else {}
-        ledger.append(
-            state=STATE,
-            kind="tool_call",
-            agent="diff_collector",
-            tool="prices.load",
-            detail={
-                "found": prices_file is not None,
-                "sha256": hashlib.sha256(prices_file).hexdigest() if prices_file else None,
-            },
-        )
+        prices, price_problem = _prices(s.data_dir, ledger)
         c = _Ctx(
             ledger=ledger,
             budget=Budget(policy.ceilings),
@@ -556,6 +572,8 @@ class Gate:
             factors=Factors.load(s.factors_dir / FACTORS_FILE),
             prices=prices,
         )
+        if price_problem:
+            c.notes.append(price_problem)
         if self.estate_dir is not None and not self.config_from_base:
             note = unread(self.estate_dir, self.base_ref, ledger, STATE)
             c.notes += [note] if note else []
@@ -1028,13 +1046,12 @@ class Gate:
             if unit.tf_type in diff_collector.STORAGE_TYPES:
                 projections.append(_storage_projection(c, ch.address, b, h))
                 continue
-            hourly = c.prices.get("instance_usd_per_hour_synthetic")
             if any(
                 u is not None and u.nodes for u in (b, h)
             ):  # telemetry is of one kind of machine
                 projections.append(
                     fleet.project(
-                        ch.address, _fleet(b), _fleet(h), c.factors, c.policy.gate, hourly
+                        ch.address, _fleet(b), _fleet(h), c.factors, c.policy.gate, c.prices
                     )
                 )
                 continue
@@ -1050,7 +1067,7 @@ class Gate:
                     obs,
                     c.factors,
                     c.policy.gate,
-                    hourly,
+                    c.prices,
                 )
             )
         suggestions: list[GateSuggestion] = []
@@ -1320,9 +1337,7 @@ class Gate:
                 "projections": len(projections),
                 "tier": "annual",
                 "methodology": METHODOLOGY_VERSION,
-                "cost_unknown": sum(
-                    p.quantified and p.usd_synthetic_yr_delta is None for p in projections
-                ),
+                "cost_unknown": sum(p.quantified and p.usd_yr_delta is None for p in projections),
             },
         )
         return event.seq
@@ -1406,6 +1421,8 @@ class Gate:
             data_origin=self.s.data_origin,
             plan_source=self.plans.source if self.plans else "sandbox",
             methodology_version=METHODOLOGY_VERSION,
+            price_source=c.prices.source if c.prices else None,
+            price_as_of=c.prices.as_of if c.prices else "",
             assumed_band=tuple(float(x) for x in gate_cfg["assumed_utilisation_band"]),
             assumed_gpu=float(gate_cfg["assumed_gpu_utilisation"]),
         )

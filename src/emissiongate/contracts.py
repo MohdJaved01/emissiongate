@@ -18,6 +18,8 @@ class Frozen(BaseModel):
 
 GridTier = Literal["live", "snapshot", "annual"]
 DataOrigin = Literal["synthetic", "customer"]
+# Where prices are from: AWS's public list, the customer's own bill, or the demo (ADR-0043).
+PriceSource = Literal["aws-price-list", "billing", "synthetic"]
 
 
 class Provenance(Frozen):
@@ -272,7 +274,7 @@ class Projection(Frozen):
     kg_co2e_yr_factors_low: float | None = None
     kg_co2e_yr_factors_high: float | None = None
     kwh_yr_delta: float
-    usd_synthetic_yr_delta: float | None  # None: a price is missing, so the cost is unknown
+    usd_yr_delta: float | None  # None: a price is missing, so the cost is unknown
     provenance: list[Provenance]
     quantified: bool = True
     reason: str | None = None  # why not quantified
@@ -327,6 +329,8 @@ class GateResult(Frozen):
     data_origin: DataOrigin | None = None  # EG_DATA_ORIGIN; None: not declared (invariant 12)
     plan_source: PlanSource = "sandbox"
     methodology_version: str = Field(default="", max_length=20)  # core/methodology.py
+    price_source: PriceSource | None = None  # None: there was no file with prices
+    price_as_of: str = Field(default="", pattern=r"^([0-9]{4}-[0-9]{2}-[0-9]{2})?$")
     # The loads assumed figures were made with: publish's own configuration may differ by now.
     assumed_band: tuple[Share, Share] | None = None
     assumed_gpu: Share | None = None

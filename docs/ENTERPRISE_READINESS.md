@@ -370,11 +370,11 @@ sections. *(Met 24 Dec: 64 of 70 resources, 91%, `tests/corpus`; and
 - [ ] **Reconciliation.** Compare monthly totals with the provider's own carbon reports (AWS Customer
   Carbon Footprint Tool, Azure Emissions Impact Dashboard, Google Cloud Carbon Footprint). Explain
   differences; never force agreement.
-- [ ] **Cost.** Replace synthetic prices with the customer's billing (effective cost) or public
+- [x] **Cost.** Replace synthetic prices with the customer's billing (effective cost) or public
   price-list files, and label the source.
   *(23 Dec, ADR-0029: cost is optional in the gate. A missing price used to stop the carbon figure too, so any
   repository without the demo's `prices_synthetic.json` was "not evaluated". Now the carbon is published
-  and the cost is stated as unknown. Real prices are still to come.)*
+  and the cost is stated as unknown.)* *(26 Dec, ADR-0043: `emissiongate prices` for the gate; the sweep gets them in E11.)*
 - [ ] **Review.** A carbon-accounting practitioner reviews the methodology. Its version appears in every
   comment and evidence bundle.
 

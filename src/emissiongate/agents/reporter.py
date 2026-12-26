@@ -254,6 +254,21 @@ def _single(result: GateResult) -> int:
     )
 
 
+PRICES = {
+    "aws-price-list": "AWS list prices{as_of}: on demand, Linux",
+    "billing": "effective prices in your billing export{as_of}",
+    "synthetic": "synthetic prices",
+}
+
+
+def _priced(result: GateResult) -> str:
+    """Fixed wording for where the prices are from; the date has a checked form."""
+    if result.price_source is None:
+        return "prices of unknown origin"
+    as_of = f" of {result.price_as_of}" if result.price_as_of else ""
+    return PRICES[result.price_source].format(as_of=as_of)
+
+
 def gate_comment(
     result: GateResult,
     gate_cfg: dict,
@@ -290,7 +305,7 @@ def gate_comment(
     other = [c for c in result.changes if not c.carbon_relevant and c.change != "unchanged"]
     assumed = any(p.basis == "assumed" and p.quantified for p in result.projections)
     kwh = sum(p.kwh_yr_delta for p in result.projections if p.quantified)
-    costs = [p.usd_synthetic_yr_delta for p in result.projections]  # none if not quantified
+    costs = [p.usd_yr_delta for p in result.projections]  # none if not quantified
     known = [c for c in costs if c is not None]
     net = sum(r["delta"] for r in rows)
     long = len(rows) > MAX_LISTED
@@ -322,6 +337,7 @@ def gate_comment(
         single=_single(result),
         other_source=_other_source(result),
         methodology=METHODOLOGY_VERSION,
+        priced=_priced(result),
         scope=SCOPE,
         seen=seen,
         gate=gate_cfg,

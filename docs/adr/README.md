@@ -46,3 +46,4 @@ Short, immutable records. To change a decision, add a new ADR that supersedes th
 | [0040](0040-an-editor-on-our-own-reader.md) | HCL is edited where our own reader found it | accepted |
 | [0041](0041-the-methodology-has-a-version-and-a-scope.md) | The methodology has a version and a written scope | proposed |
 | [0042](0042-a-range-from-the-other-published-values.md) | Each figure has a range from the other published values | proposed |
+| [0043](0043-prices-from-the-customers-own-files.md) | Prices come from the customer's own files | proposed |

@@ -267,7 +267,7 @@ class Projection(Frozen):
     kg_co2e_yr_factors_low: float | None = None  # the change with the other published values
     kg_co2e_yr_factors_high: float | None = None  # (ADR-0042); equal: there are none
     kwh_yr_delta: float
-    usd_synthetic_yr_delta: float | None  # None: a price is missing, so the cost is unknown
+    usd_yr_delta: float | None  # None: a price is missing, so the cost is unknown
     provenance: list[Provenance]
     quantified: bool = True
     reason: str | None = None  # why not quantified
@@ -318,6 +318,10 @@ class GateResult(Frozen):
     data_origin: DataOrigin | None = None  # EG_DATA_ORIGIN; None: not declared (invariant 12)
     plan_source: PlanSource = "sandbox"  # "sandbox" | "plan-json" | "plan-pair" (ADR-0031)
     methodology_version: str  # publish refuses an evaluation made with another one
+    price_source: (
+        Literal["aws-price-list", "billing", "synthetic"] | None
+    )  # None: no prices (ADR-0043)
+    price_as_of: str  # YYYY-MM-DD or ""
     assumed_band: tuple[float, float] | None  # loads, 0 to 1, that assumed figures were made with
     assumed_gpu: float | None  # (ADR-0033); publish states these, not its own
 

@@ -5,8 +5,10 @@ import pytest
 from emissiongate.core import fleet
 from emissiongate.core import projection as pj
 from emissiongate.core.factors import Factors
-from emissiongate.estate.generator import PRICES_USD_PER_HOUR_SYNTHETIC as PRICES
+from emissiongate.core.prices import synthetic
+from emissiongate.estate.generator import PRICES_USD_PER_HOUR_SYNTHETIC
 
+PRICES = synthetic(PRICES_USD_PER_HOUR_SYNTHETIC)
 GATE = {"assumed_utilisation_band": [0.10, 0.90], "assumed_gpu_utilisation": 0.50}
 
 
@@ -146,7 +148,7 @@ def test_unknown_type_is_not_quantified(factors: Factors) -> None:
 def test_missing_price_is_never_a_silent_zero(factors: Factors) -> None:
     after = pj.UnitState("g5.2xlarge", 2, "us-east-1", 8760.0)
     p = pj.project("aws_autoscaling_group.gpu_fleet", None, after, None, factors, GATE, None)
-    assert p.usd_synthetic_yr_delta is None  # unknown and said so (ADR-0029), never 0.0
+    assert p.usd_yr_delta is None  # unknown and said so (ADR-0029), never 0.0
     assert p.quantified and p.kg_co2e_yr_after == pytest.approx(683.517, abs=5e-4)
 
 

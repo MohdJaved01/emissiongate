@@ -65,7 +65,7 @@ KG_FIELDS = (
 )
 CHANGES = (
     "kwh_yr_delta",
-    "usd_synthetic_yr_delta",
+    "usd_yr_delta",
     "kg_co2e_yr_delta_low",
     "kg_co2e_yr_delta_high",
     "kg_co2e_yr_factors_low",

@@ -44,7 +44,7 @@ def _evaluation(
         kg_co2e_yr_before=0.0,
         kg_co2e_yr_after=after,
         kwh_yr_delta=1.0,
-        usd_synthetic_yr_delta=1.0,
+        usd_yr_delta=1.0,
         provenance=[],
     )
     ch = ResourceChange(
@@ -648,7 +648,7 @@ def test_acknowledgement_api_failure_keeps_the_check_failing(tmp_path: Path) -> 
 
 
 @respx.mock
-@pytest.mark.parametrize("field", ["usd_synthetic_yr_delta", "kwh_yr_delta"])
+@pytest.mark.parametrize("field", ["usd_yr_delta", "kwh_yr_delta"])
 @pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity", 1.7e308, -1e16])
 def test_cost_and_energy_figures_must_be_real_numbers(tmp_path: Path, field, value) -> None:
     """They decide nothing, but "nan USD" in the gate's own comment is a forged figure too. A JSON
