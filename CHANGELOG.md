@@ -4,9 +4,10 @@ What changes for people who use EmissionGate. Versions follow [semantic versioni
 before 1.0 a minor version may break things, and says so here. A release cannot be made without a section
 in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
-## [Unreleased]
+## [0.4.0]
 
-Evaluate and publish must be the same version.
+The figures say how sure they are, and you can check them. Evaluate and publish must be the same version. The methodology has not
+yet been reviewed by a carbon accountant outside the project.
 
 ### Added
 
@@ -22,6 +23,10 @@ Evaluate and publish must be the same version.
   ([how](docs/GATE.md#7-calibration-loop--predict-on-the-pr-verify-after-deploy)).
 - **Beside AWS's own figures.** `emissiongate reconcile` compares our figure for a bill with AWS's carbon export, by month, region
   and service ([what is compared](docs/METHODOLOGY.md#4-reconciliation)).
+
+### Changed
+
+- In the gate's JSON files, `usd_synthetic_yr_delta` is now `usd_yr_delta`, because the prices can be real.
 
 ### Fixed
 
