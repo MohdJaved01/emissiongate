@@ -36,7 +36,7 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           path: trusted
           persist-credentials: false
-      - uses: MohdJaved01/emissiongate@5a2374b6673e9bbc1de67aeb7f2153fb009d386a # v0.5.0
+      - uses: MohdJaved01/emissiongate@ccfdf3231173a9a61cbc6da5d9f5ef8494785c6d # v0.6.0
         with:
           command: publish
           path: trusted
