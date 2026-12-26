@@ -270,7 +270,8 @@ def test_config_yml_comes_from_the_base_commit_after_the_organisations(tmp_path:
     repo = _config_repo(
         tmp_path,
         {
-            "config.yml": "version: 1\ngate:\n  ack_kg_co2e_yr: 60\n  not_evaluated_conclusion: failure\n"
+            "config.yml": "version: 1\ngate:\n  ack_kg_co2e_yr: 60\n"
+            "  not_evaluated_conclusion: failure\n"
         },
     )
     base = gitrefs.rev_parse(repo, "HEAD")

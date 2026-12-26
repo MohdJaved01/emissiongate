@@ -1,0 +1,22 @@
+# emissiongate policy test examples/policies/one-person/tests.yml --config examples/policies/one-person/config.yml
+version: 1
+cases:
+  - name: a small change in production passes
+    changes: [{environment: prod, kg_co2e_yr: 20}]
+    expect: {status: pass, check: success}
+  - name: production has the lower threshold
+    changes: [{environment: prod, kg_co2e_yr: 60}]
+    expect: {status: ack_required, check: failure}
+  - name: the same increase in development only warns
+    changes: [{environment: dev, kg_co2e_yr: 60}]
+    expect: {status: pass_with_warning, check: success}
+  - name: the author can accept
+    author: sam
+    changes: [{environment: prod, kg_co2e_yr: 60}]
+    accepted: {by: sam, reason: a second node for the launch week}
+    expect: {status: accepted, check: success}
+  - name: a reason is still needed
+    author: sam
+    changes: [{environment: prod, kg_co2e_yr: 60}]
+    accepted: {by: sam, reason: ok}
+    expect: {status: ack_required}

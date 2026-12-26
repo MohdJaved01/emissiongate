@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from emissiongate.contracts import Candidate, Narrative, PatchDecision, PlanResult
 from emissiongate.core.interventions import Valuation
+from emissiongate.llm import facts as allowed
 from emissiongate.llm.client import Tier, structured
 
 PROMPTS = Path(__file__).parent / "prompts"
@@ -43,6 +44,14 @@ def _call[M: BaseModel](
     temperature: float,
     **facts: object,
 ) -> M | None:
+    if not allowed.nameable(facts["candidate"].resource_id):  # type: ignore[attr-defined]
+        ctx.ledger.append(
+            state=ctx.state,
+            kind="fallback",
+            agent="strategist",
+            detail={"call_site": call_site, "reason": "resource name not allowed in a prompt"},
+        )
+        return None
     system = _render("system.j2")
     prompt = _render(template, **facts)
     parsed, records = structured(
@@ -95,6 +104,7 @@ def decide_patch(ctx: Any, strategy: Any, candidate: Candidate) -> PatchDecision
         DECISION_TEMPERATURE,
         candidate=candidate,
         resource=f.resource,
+        tags=allowed.tags(f.resource.tags),
         util=f.util,
         alternatives=[a.intervention for a in alternatives],
     )
@@ -112,8 +122,8 @@ def repair_params(
         DECISION_TEMPERATURE,
         candidate=candidate,
         decision=decision,
-        stderr=result.stderr_tail[-2000:],
-        command=result.command,
+        errors=allowed.plan_errors(result.stderr_tail),
+        command=allowed.command(result.command),
     )
 
 

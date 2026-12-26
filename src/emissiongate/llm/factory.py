@@ -7,6 +7,8 @@ from dataclasses import dataclass
 import httpx
 
 from emissiongate.config import Settings
+from emissiongate.core.policy import Policy
+from emissiongate.core.policyfile import PolicyFile
 from emissiongate.llm.client import LLMTransport, Tier
 from emissiongate.llm.ollama import OllamaTransport
 
@@ -18,13 +20,29 @@ class LLM:
     large: Tier  # patch decision, parameter repair (EG_THINK_LARGE)
 
 
-def make_client(settings: Settings) -> tuple[LLM | None, str]:
-    """Return (client, note). Without a reachable model the run continues in offline behaviour."""
-    if settings.llm_provider != "ollama":
-        return None, (
-            f"LLM provider {settings.llm_provider!r} is not enabled in this build; "
-            "the run uses offline behaviour (rule-based choices, templated prose)."
-        )
+def refusal(settings: Settings, policy: Policy) -> str | None:
+    """Why no model may be asked, or None. The switch is `EG_LLM_PROVIDER=none`; the policy names
+    the providers and the machines that prompts may go to (ADR-0051)."""
+    allowed = PolicyFile.model_validate(policy.raw).llm
+    if settings.llm_provider == "none":
+        return "The model is switched off (EG_LLM_PROVIDER=none)"
+    if settings.llm_provider not in allowed.providers:
+        return f"The policy does not allow the LLM provider {settings.llm_provider!r}"
+    try:
+        url = httpx.URL(settings.ollama_url)
+    except httpx.InvalidURL:
+        return "EG_OLLAMA_URL is not an address"
+    if url.scheme not in ("http", "https") or url.userinfo:
+        return "EG_OLLAMA_URL must be http or https, without a user"
+    if url.host not in allowed.hosts:
+        return f"The policy does not allow prompts to go to {url.host!r} (llm.hosts)"
+    return None
+
+
+def make_client(settings: Settings, policy: Policy) -> tuple[LLM | None, str]:
+    """Return (client, note). Without a model the run continues in offline behaviour."""
+    if why := refusal(settings, policy):
+        return None, f"{why}; offline behaviour (rule-based choices, templated prose)."
     if not settings.model_small or not settings.model_large:
         return None, "EG_MODEL_SMALL/EG_MODEL_LARGE not set; offline behaviour."
     transport = OllamaTransport(settings.ollama_url, settings.num_ctx)

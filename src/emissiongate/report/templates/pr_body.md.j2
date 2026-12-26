@@ -1,4 +1,4 @@
-## {{ title }}
+## {{ title | text }}
 
 > **Synthetic estate — all data is synthetic.** Drafted by EmissionGate (`{{ mode }}` run `{{ run_id }}`).
 > Nothing has been applied: EmissionGate cannot apply, merge or delete. A human decides.
@@ -11,7 +11,7 @@
 
 **What changes.** {{ change }}
 
-**Why.** {{ narrative }}
+**Why{% if narrative_source == "llm" %} (written by a language model){% endif %}.** {% if narrative_source == "llm" %}{{ narrative | text(600) }}{% else %}{{ narrative }}{% endif %}
 
 **Evidence** ({{ util.window_days }}-day window, {{ util.datapoints }} hourly datapoints)
 {% if util.cpu_avg is not none %}
@@ -21,9 +21,9 @@
 {% if util.active_hour_share is not none %}
 - Active {{ util.active_hour_share | pct }} of hours; weekly regularity {{ util.weekly_regularity | pct }}; activity inside the weekly mask {{ util.mask_coverage | pct }}
 {% endif %}
-- Resource: `{{ resource.tf_address }}` in `{{ resource.tf_file }}`, {{ resource.region }}{% if resource.instance_type %}, {{ resource.count }} × {{ resource.instance_type }}{% endif %}
+- Resource: {{ resource.tf_address | code }} in {{ resource.tf_file | code }}, {{ resource.region }}{% if resource.instance_type %}, {{ resource.count }} × {{ resource.instance_type }}{% endif %}
 
-- Tags: {% for k, val in resource.tags | dictsort %}`{{ k }}={{ val }}`{% if not loop.last %}, {% endif %}{% endfor %}
+- Tags: {% for k, val in resource.tags | dictsort %}{{ (k ~ "=" ~ val) | code }}{% if not loop.last %}, {% endif %}{% endfor %}
 
 
 **Assumptions and risks** (confidence: {{ v.confidence }})
@@ -31,7 +31,7 @@
 - {{ note }}
 {% endfor %}
 {% for risk in risks %}
-- {{ risk }}
+- {{ risk | text }} (written by a language model)
 {% endfor %}
 
 **Validation.** `tofu fmt -check`, `tofu validate` and `tofu plan -refresh=false` passed on attempt {{ attempts }} (offline, providers from the local mirror, dummy credentials — plans never contact AWS).
@@ -42,7 +42,6 @@
 {% endfor %}
 - Ledger events: quantified #{{ record.ledger_event_id }}, valued #{{ valued_event }}, validated {% for e in event_ids %}#{{ e }}{% if not loop.last %}, {% endif %}{% endfor %} (`runs/{{ run_id }}/ledger.sqlite`)
 
-```diff
-{{ diff }}```
+{{ diff | fence("diff") }}
 
 <sub>Figures come from EmissionGate's deterministic core (docs/METHODOLOGY.md, Cloud Carbon Footprint coefficients at commit f584c54). The "Why" paragraph is prose only{% if narrative_source == "llm" %} (written by a local open-weight model; numbers are never taken from it){% endif %}. Annual, location-based Scope 2 estimates, not meter readings.</sub>

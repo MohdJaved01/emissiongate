@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/MohdJaved01/emissiongate/main/src/emissiongate/data/config.schema.json
+# An organisation's file, checked out by both workflows (docs/CONFIGURATION.md). Every repository gets
+# this, and can only make it stricter, except where `limits` leaves room.
+version: 1
+gate:
+  warn_kg_co2e_yr: 25
+  ack_kg_co2e_yr: 100
+  not_evaluated_conclusion: failure
+  approval:
+    min_reason_chars: 20
+  rules:
+    - name: production
+      environments: [prod, production, prd, live]
+      ack_kg_co2e_yr: 50
+      approval:
+        separation_of_duties: true
+        approvers: {teams: [platform-leads]}
+  break_glass:
+    teams: [on-call]
+limits:
+  ack_kg_co2e_yr: 500 # a repository may go up to this, for what is not production
+required_tags: [CostCentre]

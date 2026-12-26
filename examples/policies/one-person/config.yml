@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/MohdJaved01/emissiongate/main/src/emissiongate/data/config.schema.json
+# A repository with one maintainer. Nobody else is there to accept an increase in production, so the
+# package's rule for it is replaced: production has a lower threshold instead.
+version: 1
+gate:
+  rules:
+    - name: production
+      environments: [prod, production, prd, live]
+      ack_kg_co2e_yr: 50

@@ -15,7 +15,7 @@ class OllamaTransport:
     ) -> None:
         self.url = url.rstrip("/")
         self.num_ctx = num_ctx
-        self._client = client or httpx.Client(timeout=timeout_s)
+        self._client = client or httpx.Client(timeout=timeout_s, trust_env=False)  # no proxy
 
     def chat(
         self,
