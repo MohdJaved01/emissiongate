@@ -132,6 +132,11 @@ def test_the_comment_says_whose_prices_they_are() -> None:
     assert "effective prices in your billing export of 2026-12-24" in own
 
 
+def test_a_table_starts_after_an_empty_line() -> None:
+    lines = _comment(100.0).splitlines()
+    assert lines[lines.index(next(x for x in lines if x.startswith("| Resource"))) - 1] == ""
+
+
 def test_nothing_is_said_of_prices_that_are_not_there() -> None:
     text = _comment(source=None)
     assert "0 USD/yr" in text and "origin)" not in text and "Prices:" not in text
