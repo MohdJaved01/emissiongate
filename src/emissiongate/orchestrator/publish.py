@@ -24,6 +24,7 @@ check, as a crashed single-job gate did (fail closed, invariant 6).
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import math
@@ -38,15 +39,18 @@ from pydantic import ValidationError
 
 from emissiongate.agents import reporter
 from emissiongate.config import Settings
-from emissiongate.contracts import GateEvaluation
-from emissiongate.core import approval, locate
+from emissiongate.contracts import GateEvaluation, RunInputs
+from emissiongate.core import approval, locate, replay
 from emissiongate.core.consumer import ConfigError
 from emissiongate.core.factors import FACTORS_FILE, Factors
+from emissiongate.core.judge import accepted
 from emissiongate.core.ledger import Ledger
 from emissiongate.core.methodology import METHODOLOGY_VERSION
-from emissiongate.core.verdict import accepted_status, conclusion, coverage_gap, verdict
+from emissiongate.core.verdict import conclusion
+from emissiongate.orchestrator import evidence
 from emissiongate.orchestrator.acceptance import accept
 from emissiongate.orchestrator.configuration import trusted_settings
+from emissiongate.orchestrator.evidence import About
 from emissiongate.orchestrator.gate import upsert
 from emissiongate.tools.scm import MARKER, Annotation, ChangedFile, PullRequest, Scm, ScmError
 
@@ -210,6 +214,12 @@ class Publisher:
     def run(self) -> PublishRun:
         with tempfile.TemporaryDirectory(prefix="eg-publish-") as tmp:
             return self._run(Path(tmp))
+
+    def _seal(
+        self, ledger: Ledger, status: str, factors: Factors | None = None, pr: int = 0
+    ) -> None:
+        about = About(status, self.repo, pr or self.pr, self.head_sha)
+        evidence.seal(ledger, "publish", self.s, self.clock(), about, factors)
 
     def _bind(self, ev: GateEvaluation) -> None:
         r = ev.result
@@ -401,7 +411,7 @@ class Publisher:
             )
             title, summary = reporter.check_configuration(str(exc))
             check_url = self._check(ledger, "failure", title, summary, "REFUSED")
-            ledger.close()
+            self._seal(ledger, "refused")
             return PublishRun(None, "failure", None, run_dir, 1, None, check_url, str(exc))
         ledger.append(
             state=STATE,
@@ -430,9 +440,9 @@ class Publisher:
             )
             title, summary = reporter.check_unusable()
             check_url = self._check(ledger, "failure", title, summary, "REFUSED")
-            ledger.close()
+            self._seal(ledger, "refused", factors)
             return PublishRun(None, "failure", None, run_dir, 1, None, check_url, str(exc))
-        evidence = ledger.append(
+        read = ledger.append(
             state=STATE,
             kind="tool_call",
             agent="reporter",
@@ -445,6 +455,27 @@ class Publisher:
             },
         )
         pr = ev.result.pr_number
+        if problem := evidence.keep_evaluation(run_dir, path):
+            ledger.append(
+                state=STATE,
+                kind="fallback",
+                agent="reporter",
+                tool="artefact.keep",
+                detail={"kept": False, "reason": problem},
+            )
+        evidence.write(
+            run_dir / evidence.INPUTS,
+            RunInputs(
+                policy=policy.raw,
+                suppressions=s.suppressions(),
+                policy_source=sources["policy"],
+                suppressions_source=sources["suppressions"],
+                factors_version=factors.version,
+                factors_sha256=factors.sha256,
+                methodology_version=METHODOLOGY_VERSION,
+                data_origin=s.data_origin,
+            ),
+        )
         self._pr_pull = self._pull(ledger, pr)
         if self._pr_pull is None or self._pr_pull.head_sha != self.head_sha:
             # Stale (a newer push has its own run) or unconfirmable: publish nothing, so a required
@@ -454,7 +485,7 @@ class Publisher:
                 kind="transition",
                 detail={"pr": pr, "published": False},
             )
-            ledger.close()
+            self._seal(ledger, "stale", factors, pr)
             return PublishRun(
                 None, "none", None, run_dir, 0, problem="pull request head not confirmed"
             )
@@ -469,17 +500,11 @@ class Publisher:
             )
             title, summary = reporter.check_untrusted_workflow(touched)
             check_url = self._check(ledger, "failure", title, summary, "REFUSED")
-            ledger.close()
+            self._seal(ledger, "refused", factors, pr)
             return PublishRun(None, "failure", None, run_dir, 1, None, check_url, touched)
         gate_cfg = policy.gate
-        whole = ev.result.status != "not_evaluated" and ev.reason is None
-        whole = whole and not any(p.reason for p in ev.result.projects)
-        projections, dirs = list(ev.result.projections), approval.directories(ev.result)
-        gap = coverage_gap(projections, gate_cfg)
-        prior = "pass" if whole and not gap else "not_evaluated"
         try:
-            status, why, totals = verdict(prior, projections, gate_cfg, dirs)
-            conclusion(status, gate_cfg)  # an invalid policy value fails here, not later
+            judged = replay.judged(ev, gate_cfg)
         except ValueError as exc:
             ledger.append(
                 state="REFUSED",
@@ -489,39 +514,20 @@ class Publisher:
             )
             title, summary = reporter.check_unusable()
             check_url = self._check(ledger, "failure", title, summary, "REFUSED")
-            ledger.close()
+            self._seal(ledger, "refused", factors, pr)
             return PublishRun(None, "failure", None, run_dir, 1, None, check_url, str(exc))
-        reason = ev.reason or gap or why
-        notes = list(ev.notes)
-        if reporter.assumptions_differ(ev.result, gate_cfg):
-            notes.append(
-                "assumed figures were made with other loads than the configuration on the default "
-                "branch has now; run the evaluation again to use those"
-            )
-        result = ev.result.model_copy(
-            update={
-                "status": status,
-                "net_kg_co2e_yr": totals.net,
-                "net_kg_co2e_yr_low": totals.low,
-                "net_kg_co2e_yr_high": totals.high,
-                "exceeded": approval.reached(status, projections, gate_cfg, dirs),
-                "data_origin": s.data_origin,  # this job's own setting, never the artefact's
-            }
-        )
-        if status == "ack_required":
-            need = approval.needs(projections, gate_cfg, dirs)
-            given = accept(ledger, self.scm, pr, gate_cfg, need, self.head_sha, totals.net, STATE)
-            if given.by:
-                status = accepted_status(prior)
-            result = result.model_copy(
-                update={
-                    "status": status,
-                    "accepted_by": given.by,
-                    "accepted_reason": given.reason,
-                    "accepted_how": given.how,
-                    "not_accepted": given.not_enough,
-                }
-            )
+        reason = judged.reason
+        notes = replay.notes(ev, reporter.assumptions_differ(ev.result, gate_cfg))
+        # This job's own setting, never the artefact's.
+        origin = {"data_origin": s.data_origin}
+        judged = dataclasses.replace(judged, result=judged.result.model_copy(update=origin))
+        result = judged.result
+        net = result.net_kg_co2e_yr
+        if result.status == "ack_required":
+            need = approval.needs(list(result.projections), gate_cfg, judged.dirs)
+            given = accept(ledger, self.scm, pr, gate_cfg, need, self.head_sha, net, STATE)
+            result = accepted(judged, given.by, given.reason, given.how, given.not_enough)
+        status = result.status
         comment = None
         if ev.comment:
             comment = reporter.gate_comment(
@@ -550,7 +556,7 @@ class Publisher:
             reason,
             factors.source,
             run_id,
-            evidence.seq,
+            read.seq,
             self.report != "check-run",
             notes,
         )
@@ -565,11 +571,11 @@ class Publisher:
             detail={
                 "status": status,
                 "conclusion": outcome,
-                "net_kg_co2e_yr": totals.net,
-                "low": totals.low,
-                "high": totals.high,
+                "net_kg_co2e_yr": net,
+                "low": result.net_kg_co2e_yr_low,
+                "high": result.net_kg_co2e_yr_high,
             },
         )
-        ledger.close()
+        self._seal(ledger, status, factors, pr)
         exit_code = 1 if outcome == "failure" else 0
         return PublishRun(status, outcome, comment, run_dir, exit_code, url, check_url)

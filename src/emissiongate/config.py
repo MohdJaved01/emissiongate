@@ -88,6 +88,7 @@ class Settings:
     org_config: Path | None = None  # a file, or a directory with config.yml (ADR-0033)
     ci: bool = False
     data_origin: DataOrigin | None = None  # None: not declared, and reported as such
+    image: str | None = None  # the container this runs in, by digest, for the evidence
 
     def policy(self) -> dict:
         return load_yaml(self.policy_path)
@@ -168,6 +169,7 @@ def load_settings(
         org_config=(cwd / org_config).resolve() if org_config else None,
         ci=ci,
         data_origin=_data_origin(),
+        image=_env("EG_IMAGE") or None,
     )
 
 

@@ -14,6 +14,8 @@ from emissiongate.core.factors import FACTORS_FILE, Factors
 from emissiongate.core.ledger import Ledger
 from emissiongate.core.methodology import METHODOLOGY_VERSION
 from emissiongate.core.policy import Policy
+from emissiongate.orchestrator import evidence
+from emissiongate.orchestrator.evidence import About
 from emissiongate.tools import aws_carbon
 
 STATE = "RECONCILING"
@@ -75,6 +77,9 @@ def run(
         result = result.model_copy(update={"ledger_event_id": event.seq})
         text = result.model_dump_json(indent=1) + "\n"
         (out / "reconciliation.json").write_text(text, encoding="utf-8", newline="\n")
+        # The directory is the user's choice, so only what this run wrote is listed.
+        names = ("ledger.sqlite", "blobs", "reconciliation.json")
+        evidence.seal(ledger, "reconcile", settings, now, About("done"), factors, names)
         return result
     finally:
         ledger.close()

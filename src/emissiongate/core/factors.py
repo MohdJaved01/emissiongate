@@ -8,6 +8,7 @@ and so does the comment (METHODOLOGY §1).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -110,6 +111,12 @@ class Factors:
     @property
     def version(self) -> str:
         return self.commit
+
+    @property
+    def sha256(self) -> str:
+        """Of what was read: two versions of the engine can have the same CCF commit."""
+        text = json.dumps([self._data, self._other_grid], sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(text.encode()).hexdigest()
 
     def provenance(self, tier: Literal["vendored", "annual"] = "vendored") -> Provenance:
         return Provenance(source=self.source, version=self.commit, tier=tier)

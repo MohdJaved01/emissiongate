@@ -26,8 +26,9 @@ from emissiongate.core.ledger import Ledger, LedgerWriteError
 from emissiongate.core.methodology import METHODOLOGY_VERSION
 from emissiongate.core.policy import Policy
 from emissiongate.core.sci import sci
-from emissiongate.orchestrator import checkpoint
+from emissiongate.orchestrator import checkpoint, evidence
 from emissiongate.orchestrator.budget import Budget, BudgetExceeded
+from emissiongate.orchestrator.evidence import About
 from emissiongate.orchestrator.measure import Measurement, Tracker
 from emissiongate.report.render import change_summary, published_delta, render_html, render_markdown
 from emissiongate.tools import tf
@@ -308,7 +309,7 @@ class Machine:
             encoding="utf-8",
         )
         self._report(ctx, manifest, facts, records, strategy, draft_rows)
-        ledger.close()
+        evidence.seal(ledger, "sweep", s, self.clock(), About(final_state), ctx.factors)
         return SweepResult(manifest, run_dir, drafts, strategy, records)
 
     # ---- helpers ---------------------------------------------------------------------------

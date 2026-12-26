@@ -47,6 +47,20 @@ class Prices(Frozen):
     def gb_month(self, region: str, volume_type: str) -> float | None:
         return self._find(self.storage_usd_per_gb_month, region, volume_type)
 
+    def of(self, types: set[tuple[str, str]], volumes: set[tuple[str, str]]) -> Prices:
+        """Only the prices of these (region, name) pairs, for the record of a run."""
+        tables: list[dict[str, dict[str, float]]] = [{}, {}]
+        for table, names, find in (
+            (tables[0], types, self.hour),
+            (tables[1], volumes, self.gb_month),
+        ):
+            for region, name in sorted(names):
+                if (price := find(region, name)) is not None:
+                    table.setdefault(region, {})[name] = price
+        return self.model_copy(
+            update={"instance_usd_per_hour": tables[0], "storage_usd_per_gb_month": tables[1]}
+        )
+
     @staticmethod
     def _find(table: dict[str, dict[str, float]], region: str, name: str) -> float | None:
         for where in (region, ANY_REGION):

@@ -230,10 +230,8 @@ class Checked:
     problems: tuple[str, ...]
 
 
-def verify(path: Path, head: str | None = None) -> Checked:
-    """Whether a ledger is as it was written. `head`: the hash its last row must have. The file is
-    only read, and what is in it is not trusted. Raises `LedgerReadError` if it is no ledger with a
-    chain."""
+def _stored(path: Path) -> list[tuple]:
+    """Every row as it is stored, with `previous` and `hash` at the end."""
     if not path.is_file():
         raise LedgerReadError(f"there is no ledger at {path}")
     try:
@@ -246,13 +244,27 @@ def verify(path: Path, head: str | None = None) -> Checked:
                 raise LedgerReadError(
                     f"{path.name} has no chain; versions up to 0.5.0 did not write one"
                 )
-            rows = conn.execute(
+            return conn.execute(
                 f"SELECT {COLUMNS}, previous, hash FROM events ORDER BY seq"
             ).fetchall()
         finally:
             conn.close()
     except sqlite3.Error as exc:
         raise LedgerReadError(f"{path.name} cannot be read as a ledger: {exc}") from exc
+
+
+def rows(path: Path) -> list[dict]:
+    """Every event of a finished ledger, for an export. Nothing is written to the file."""
+    names = [*COLUMNS.split(", "), "previous", "hash"]
+    found = [dict(zip(names, row, strict=True)) for row in _stored(path)]
+    return [row | {"detail": json.loads(row["detail"])} for row in found]
+
+
+def verify(path: Path, head: str | None = None) -> Checked:
+    """Whether a ledger is as it was written. `head`: the hash its last row must have. The file is
+    only read, and what is in it is not trusted. Raises `LedgerReadError` if it is no ledger with a
+    chain."""
+    rows = _stored(path)
     if not rows:
         return Checked("", 0, "", ("it has no events",))
     run_id, problems = str(rows[0][1]), []
