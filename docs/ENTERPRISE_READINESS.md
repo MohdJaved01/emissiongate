@@ -368,9 +368,10 @@ sections. *(Met 24 Dec: 64 of 70 resources, 91%, `tests/corpus`; and
 - [x] **Calibration (M10).** Compare predicted with observed after deploy, and report the error by basis
   in the evidence export. *(26 Dec, ADR-0045: `emissiongate calibrate`. Its result is a file with a ledger; the evidence bundle takes
   it in E6.)*
-- [ ] **Reconciliation.** Compare monthly totals with the provider's own carbon reports (AWS Customer
+- [x] **Reconciliation.** Compare monthly totals with the provider's own carbon reports (AWS Customer
   Carbon Footprint Tool, Azure Emissions Impact Dashboard, Google Cloud Carbon Footprint). Explain
-  differences; never force agreement.
+  differences; never force agreement. *(26 Dec, ADR-0046: `emissiongate reconcile` for AWS, whose carbon data export replaced
+  that tool. Azure and Google Cloud come with their factors in E12.)*
 - [x] **Cost.** Replace synthetic prices with the customer's billing (effective cost) or public
   price-list files, and label the source.
   *(23 Dec, ADR-0029: cost is optional in the gate. A missing price used to stop the carbon figure too, so any

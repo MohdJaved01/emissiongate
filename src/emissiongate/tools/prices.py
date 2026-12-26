@@ -13,6 +13,7 @@ from pathlib import Path
 import duckdb
 
 from emissiongate.core.prices import PriceError, Prices
+from emissiongate.tools.exports import connect, fetch
 
 # On demand, Linux, shared tenancy, nothing pre-installed: the price people compare types by. A type
 # with two prices here is left out, because the file does not say which one is meant.
@@ -71,13 +72,6 @@ def _table(rows: list[tuple]) -> tuple[dict[str, dict[str, float]], int]:
     return out, left
 
 
-def _connect() -> duckdb.DuckDBPyConnection:
-    return duckdb.connect(
-        ":memory:",
-        config={"autoinstall_known_extensions": "false", "autoload_known_extensions": "false"},
-    )
-
-
 def from_price_list(paths: list[Path]) -> tuple[Prices, int]:
     """AWS's price list of EC2 for one or more regions, as CSV. (prices, types left out)"""
     compute: dict[str, dict[str, float]] = {}
@@ -91,7 +85,7 @@ def from_price_list(paths: list[Path]) -> tuple[Prices, int]:
             raise PriceError(f"{path.name} is not AWS's price list of AmazonEC2 as CSV, v1.0")
         dates.add(head.get("Publication Date", "")[:10])
         try:
-            with _connect() as con:
+            with connect() as con:
                 for query, into in ((LIST_COMPUTE, compute), (LIST_STORAGE, storage)):
                     found, some = _table(con.execute(query, [str(path)]).fetchall())
                     left += some
@@ -104,27 +98,18 @@ def from_price_list(paths: list[Path]) -> tuple[Prices, int]:
 
 def from_billing(path: Path) -> Prices:
     """A Cost and Usage Report 2.0 export: one file, or a directory of them."""
-    files = [path] if path.is_file() else sorted(p for p in path.rglob("*") if p.is_file())
-    parquet = [str(p) for p in files if p.name.endswith(".parquet")]
-    texts = [str(p) for p in files if p.name.endswith((".csv", ".csv.gz"))]
-    if bool(parquet) == bool(texts):
-        raise PriceError(f"{path.name} must have either Parquet or CSV files of the export")
-    read = "read_parquet(?)" if parquet else "read_csv(?, header=true, all_varchar=true)"
-    try:
-        with _connect() as con:
-            source = [parquet or texts]
-            seen, last = con.execute(
-                "SELECT list(DISTINCT line_item_currency_code), "
-                f"max(line_item_usage_start_date)::VARCHAR FROM {read}",
-                source,
-            ).fetchone() or ([], None)
-            if {c for c in seen or [] if c} != {"USD"}:
-                raise PriceError("the export is not in USD, and no exchange rate is made up")
-            compute, _ = _table(con.execute(BILLED.format(read=read, **COMPUTE), source).fetchall())
-            storage, _ = _table(con.execute(BILLED.format(read=read, **STORAGE), source).fetchall())
-    except duckdb.Error as exc:
-        raise PriceError(f"{path.name}: {str(exc).splitlines()[0][:200]}") from exc
-    return _prices("billing", (last or "")[:10], compute, storage)
+    about, compute, storage = fetch(
+        path,
+        PriceError,
+        "SELECT list(DISTINCT line_item_currency_code), "
+        "max(line_item_usage_start_date)::VARCHAR FROM {read}",
+        BILLED.replace("{name}", COMPUTE["name"]).replace("{usage}", COMPUTE["usage"]),
+        BILLED.replace("{name}", STORAGE["name"]).replace("{usage}", STORAGE["usage"]),
+    )
+    seen, last = about[0]
+    if {c for c in seen or [] if c} != {"USD"}:
+        raise PriceError("the export is not in USD, and no exchange rate is made up")
+    return _prices("billing", (last or "")[:10], _table(compute)[0], _table(storage)[0])
 
 
 def _prices(source: str, as_of: str, compute: dict, storage: dict) -> Prices:

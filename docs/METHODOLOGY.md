@@ -238,7 +238,27 @@ and 4% GPU: `100.371` kg. The error is −85.3%, outside the range.
 
 ## 4. Reconciliation
 
-The run compares the bottom-up monthly total with a CCFT-shaped monthly total and reports the variance
+**With a customer's data.** `emissiongate reconcile` puts our figure for a bill beside AWS's own, by month, region and service
+(ADR-0046). It reads two exports that the customer already has: the Cost and Usage Report 2.0, and AWS's carbon emissions export.
+
+- **Ours:** the instance-hours and volumes on the bill × the factors of §1 and §2. A bill does not say how busy a machine was, so the
+  load is the assumed one with its range (§3b).
+- **AWS's:** location-based Scope 2 (`total_scope_2_lbm_emissions_value`), for EC2 and RDS. It is the figure closest to our scope:
+  electricity in use, with the average of the local grid.
+- Only accounts that are in both files are compared. Hours of types without a coefficient are counted and shown.
+- **Nothing is adjusted to agree.** We report if AWS's figure is inside our range.
+
+Reasons for a difference:
+
+| Reason | Effect |
+|---|---|
+| the real load is not 50% | either way; this is what our range is for |
+| AWS measures its machines and shares their energy among customers; we use public benchmarks of the processor | either way |
+| AWS counts all of the service, also snapshots, IP addresses and load balancers under EC2 | AWS is higher |
+| another grid intensity or year for the region | either way (§3c) |
+| types that CCF does not rate | ours is lower |
+
+**On the demo estate.** The sweep compares the bottom-up monthly total with a CCFT-shaped monthly total and reports the variance
 per region. **In this synthetic project the CCFT totals are generated with a seeded bias** to exercise the
 code path; they are not an independent check. With real data, CCFT Data Exports provide the independent,
 audited total. The report must say this in the reconciliation section.

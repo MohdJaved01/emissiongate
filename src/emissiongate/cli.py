@@ -703,6 +703,54 @@ def calibrate(
     console.print(f"{out / 'calibration.json'}", markup=False)
 
 
+@app.command()
+def reconcile(
+    billing: Path = typer.Option(
+        ..., "--billing", help="A Cost and Usage Report 2.0 export: a file or a directory."
+    ),
+    aws_carbon: Path = typer.Option(
+        ..., "--aws-carbon", help="AWS's carbon emissions export for the same months."
+    ),
+    out: Path = typer.Option(..., "--out", help="Where to write reconciliation.json."),
+) -> None:
+    """Compare our figure for a bill with AWS's own carbon report (docs/METHODOLOGY.md §4)."""
+    from emissiongate.core.policy import Policy
+    from emissiongate.orchestrator import reconcile as reconciliation
+    from emissiongate.tools.aws_carbon import ExportError
+
+    settings = load_settings()
+    policy = Policy.from_docs(settings.policy(), settings.suppressions())
+    try:
+        found = reconciliation.run(settings, policy, billing, aws_carbon, out)
+    except (ExportError, OSError) as exc:
+        console.print(f"Cannot compare: {exc}", markup=False)
+        raise typer.Exit(1) from exc
+    t = Table(title="Location-based, use phase only, kgCO2e in the month")
+    for col in ("month", "region", "service", "ours", "range", "AWS", "hours without a factor"):
+        t.add_column(col)
+    for r in found.rows:
+        hours = r.rated_hours + r.unrated_hours
+        t.add_row(
+            escape(r.month),
+            escape(r.region),
+            r.product,
+            _f(r.kg_co2e),
+            f"{_f(r.kg_co2e_low)} to {_f(r.kg_co2e_high)}"
+            + (" (AWS is outside)" if r.inside is False else ""),
+            "none" if r.aws_kg_co2e is None else _f(r.aws_kg_co2e),
+            f"{r.unrated_hours / hours:.0%}" if hours else "",
+        )
+    console.print(t)
+    console.print(
+        "Ours assumes the load, since a bill does not have it. AWS shares out its measured "
+        "energy in its own way. A difference is expected, and nothing is adjusted.",
+        markup=False,
+    )
+    if found.accounts_left_out:
+        console.print(f"{found.accounts_left_out} accounts are in only one file: left out.")
+    console.print(f"{out / 'reconciliation.json'}", markup=False)
+
+
 @app.command("sync-feedback")
 def sync_feedback() -> None:
     """Read closed PR labels and gate predictions (live mode; designed, not built)."""

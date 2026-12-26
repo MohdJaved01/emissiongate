@@ -426,6 +426,32 @@ class Calibration(Frozen):
     summary: list[CalibrationSummary]
 
 
+class ReconciliationRow(Frozen):
+    """Our figure for what the bill lists, beside AWS's own, for one month (METHODOLOGY §4)."""
+
+    month: str  # "2026-11"
+    region: str
+    product: Literal["AmazonEC2", "AmazonRDS"]
+    kg_co2e: float  # at the assumed load: a bill does not say how busy a machine was
+    kg_co2e_low: float
+    kg_co2e_high: float
+    aws_kg_co2e: float | None  # location-based Scope 2; None: AWS reports nothing for it
+    rated_hours: float
+    unrated_hours: float  # of instance types without a coefficient: not in our figure
+    inside: bool | None = None  # AWS's figure is in our range
+
+
+class Reconciliation(Frozen):
+    created_at: datetime
+    factor_version: str
+    methodology_version: str
+    aws_model_versions: list[str]
+    ledger_run_id: str
+    accounts_compared: int
+    accounts_left_out: int  # in only one of the two files
+    rows: list[ReconciliationRow]
+
+
 # ---------- model bake-off (ADR-0013) ----------
 
 

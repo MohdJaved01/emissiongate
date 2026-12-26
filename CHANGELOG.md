@@ -20,6 +20,8 @@ Evaluate and publish must be the same version.
   can work out your rates.
 - **Was the gate right?** `emissiongate calibrate` compares its predictions with the load measured after deploy
   ([how](docs/GATE.md#7-calibration-loop--predict-on-the-pr-verify-after-deploy)).
+- **Beside AWS's own figures.** `emissiongate reconcile` compares our figure for a bill with AWS's carbon export, by month, region
+  and service ([what is compared](docs/METHODOLOGY.md#4-reconciliation)).
 
 ### Fixed
 
