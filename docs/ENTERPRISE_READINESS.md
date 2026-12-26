@@ -124,7 +124,7 @@ Boxes are ticked only when an item is complete. Partial work is listed here.
 | E2 | everything that can be built (ADR-0026 to ADR-0035), and release 0.2.0, 23 Dec | for the owner: PyPI trusted publisher, Marketplace listing. Not tested on a real system: GitHub Enterprise Server, and the plan recipes other than GitHub Actions |
 | E3 | everything (ADR-0036 to ADR-0040), 24 Dec, released as 0.3.0, 26 Dec | — |
 | E4 | everything that can be built (ADR-0041 to ADR-0046, accepted), 26 Dec, released as 0.4.0; reviewed by the invariant and methodology agents, findings fixed | the methodology review, by a person outside the project; a second grid value for the US (EPA's site could not be reached) |
-| E5 | everything that has something to guard today (ADR-0047 to ADR-0051), 26 Dec | for E11, with live pull requests: `sync-feedback`, the sweep's opt-in, rate limit, quiet hours and kill switch, an enterprise model endpoint |
+| E5 | everything that has something to guard today (ADR-0047 to ADR-0051), 26 Dec, released as 0.5.0 | for E11, with live pull requests: `sync-feedback`, the sweep's opt-in, rate limit, quiet hours and kill switch, an enterprise model endpoint |
 | E7 | read-only default `permissions` in `ci.yml`; `CODEOWNERS`; Dependabot for Python packages (uv), the base image and Actions; every action pinned by full SHA with its version as a comment (19 Nov); `SECURITY.md` | — (private vulnerability reporting enabled in the repository settings, 19 Nov) |
 | E8 | `LICENSE` (Apache-2.0 text), `NOTICE` with the copyright holder, `GOVERNANCE.md` | contribution terms beyond Apache-2.0 §5, privacy statement, procurement pack |
 
