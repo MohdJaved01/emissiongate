@@ -52,6 +52,9 @@ COLUMNS = (
     "seq, run_id, ts, state, agent, kind, tool, model, prompt_tokens, completion_tokens,"
     " duration_ms, attempt, payload_sha256, detail"
 )
+# Of a file that someone else may have made.
+MAX_VALUE = 4 * 1024 * 1024
+MAX_READ = 128 * 1024 * 1024
 Scalar = str | int | float | bool | None
 
 
@@ -237,16 +240,24 @@ def _stored(path: Path) -> list[tuple]:
     try:
         conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
         try:
+            conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_VALUE)
             conn.execute("PRAGMA trusted_schema = OFF")
             kind = conn.execute("SELECT type FROM sqlite_master WHERE name = 'events'").fetchone()
-            names = {r[1] for r in conn.execute("PRAGMA table_info(events)")}
+            columns = list(conn.execute("PRAGMA table_xinfo(events)"))
+            names = {r[1] for r in columns}
+            if any(r[6] for r in columns):  # computed when it is read, to any size
+                raise LedgerReadError(f"{path.name} has a column that this program does not write")
             if kind != ("table",) or not {"previous", "hash"} <= names:
                 raise LedgerReadError(
                     f"{path.name} has no chain; versions up to 0.5.0 did not write one"
                 )
-            return conn.execute(
-                f"SELECT {COLUMNS}, previous, hash FROM events ORDER BY seq"
-            ).fetchall()
+            found, size = [], 0
+            for row in conn.execute(f"SELECT {COLUMNS}, previous, hash FROM events ORDER BY seq"):
+                size += 200 + sum(len(x) for x in row if isinstance(x, str | bytes))
+                if size > MAX_READ:
+                    raise LedgerReadError(f"{path.name} is too large")
+                found.append(row)
+            return found
         finally:
             conn.close()
     except sqlite3.Error as exc:

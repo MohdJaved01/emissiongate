@@ -19,6 +19,7 @@ from typer.testing import CliRunner
 
 from emissiongate.cli import app
 from emissiongate.config import load_settings
+from emissiongate.core import ledger as ledgers
 from emissiongate.core.factors import Factors
 from emissiongate.core.ledger import Ledger
 from emissiongate.orchestrator import evidence, pseudonyms
@@ -304,6 +305,87 @@ def test_an_evaluation_whose_record_was_changed_is_all_that_is_kept(tmp_path, mo
         shutil.rmtree(run)
 
 
+def _inner(before: Path, **changes: object) -> None:
+    """The evaluate side seals whatever it likes."""
+    old = evidence.read(before)
+    new = {"files": evidence.files(before), **changes}
+    evidence.write(before / "evidence.json", old.model_copy(update=new))
+
+
+def _note(run: Path, note: str) -> None:
+    doc = json.loads((run / "evaluation.json").read_text(encoding="utf-8"))
+    (run / "evaluation.json").write_text(json.dumps(doc | {"notes": [note]}), encoding="utf-8")
+    _inner(run)
+
+
+def _with(run: Path, name: str, text: str) -> None:
+    (run / name).write_text(text, encoding="utf-8")
+    _inner(run)
+
+
+def _grow(run: Path) -> None:
+    """A small file whose rows are large when they are read."""
+    (run / "ledger.sqlite").unlink()
+    big = "detail TEXT GENERATED ALWAYS AS (hex(zeroblob(1000))) VIRTUAL"
+    names = [c for c in ledgers.COLUMNS.split(", ") if c != "detail"]
+    conn = sqlite3.connect(run / "ledger.sqlite")
+    conn.execute(f"CREATE TABLE events ({', '.join(names)}, {big}, previous, hash)")
+    conn.execute("INSERT INTO events (seq, run_id) VALUES (1, 'x')")
+    conn.commit()
+    conn.close()
+    with pytest.raises(ledgers.LedgerReadError, match="does not write"):
+        ledgers.verify(run / "ledger.sqlite")
+    _inner(run)
+
+
+HOSTILE = {
+    "another kind": lambda r: _inner(r, kind="sweep"),
+    "a copy": lambda r: _inner(r, pseudonymised_from="0" * 64),
+    "no json": lambda r: _with(r, "prediction.json", "not json"),
+    "no result": lambda r: _with(r, "gate_result.json", "{}"),
+    "a note": lambda r: _note(r, "thanks dave"),
+    "a name like a word": lambda r: _note(r, "x (owner: accepted)"),
+    "a ledger that grows": _grow,
+}
+
+
+@pytest.mark.parametrize("what", HOSTILE)
+def test_the_evaluate_side_never_stops_the_copy_of_what_published(
+    tmp_path, monkeypatch, what: str
+) -> None:
+    setup = Setup(tmp_path, monkeypatch)
+    HOSTILE[what](setup.evaluate().run_dir)
+    with respx.mock:
+        Api()
+        run = setup.publish().run_dir
+    assert evidence.check(run).problems == ()
+    made = pseudonyms.pseudonymise(run, tmp_path / "copy", KEY)
+    assert evidence.check(tmp_path / "copy").problems == ()
+    files = [f for f in (tmp_path / "copy").rglob("*") if f.is_file()]
+    assert not [f for f in files if b"dave" in f.read_bytes()]
+    if what == "a note":
+        assert made.without_evaluation and not (tmp_path / "copy" / "evaluation").exists()
+        assert _cli("gate", "--replay", tmp_path / "copy").exit_code == 2
+
+
+def test_a_large_value_is_not_read_into_memory(tmp_path: Path) -> None:
+    ledger = Ledger(tmp_path / "ledger.sqlite", "r", lambda: datetime.now(UTC))
+    ledger.append(state="S", kind="decision", detail={"x": "y" * (ledgers.MAX_VALUE + 1)})
+    ledger.close()
+    with pytest.raises(ledgers.LedgerReadError, match="cannot be read"):
+        ledgers.verify(tmp_path / "ledger.sqlite")
+
+
+def test_what_nothing_was_measured_of_is_replayed_too(tmp_path, monkeypatch) -> None:
+    """With thresholds of zero, and no figure at all."""
+    config = "version: 1\ngate: {ack_kg_co2e_yr: 0, warn_kg_co2e_yr: 0}\n"
+    setup = Setup(tmp_path, monkeypatch, config)
+    values = {"instance_type": "zz9.large", "region": "eu-west-1"}
+    setup.plan.write_bytes(d.raw(d.plan([d.change("aws_instance.a", "create", None, values)])))
+    one = setup.evaluate()
+    assert one.result.status == "not_evaluated" and _replay(one.run_dir).differences == []
+
+
 def test_what_lies_beside_an_evaluation_is_not_kept(tmp_path, monkeypatch) -> None:
     setup = Setup(tmp_path, monkeypatch)
     before = setup.evaluate().run_dir
@@ -505,6 +587,33 @@ def test_a_team_may_own_a_suppression(tmp_path, monkeypatch) -> None:
         Api()
         run = setup.publish()
     assert '"leads"' in _copied(run.run_dir, tmp_path / "copy")
+
+
+@pytest.mark.parametrize("owner", ["web", "telemetry", "gate", "prod"])
+def test_an_owner_may_be_called_like_a_resource_or_a_folder(tmp_path, monkeypatch, owner) -> None:
+    setup = Setup(tmp_path, monkeypatch, APPROVERS.replace("owner: leads", f"owner: {owner}"))
+    setup.evaluate()
+    with respx.mock:
+        Api()
+        run = setup.publish()
+    _copied(run.run_dir, tmp_path / "copy")
+
+
+def test_two_rules_may_write_a_name_differently(tmp_path, monkeypatch) -> None:
+    config = """version: 1
+gate:
+  approval: {approvers: {users: [Carol]}}
+  rules:
+    - {name: all, paths: ["."], approval: {approvers: {users: [carol]}}}
+"""
+    setup = Setup(tmp_path, monkeypatch, config)
+    setup.evaluate()
+    with respx.mock:
+        Api().accepted_by_alice()
+        run = setup.publish()
+    said = json.loads((run.run_dir / "gate_result.json").read_text(encoding="utf-8"))
+    assert said["not_accepted"] == ["only the user `Carol` can accept it"]
+    _copied(run.run_dir, tmp_path / "copy")
 
 
 def test_the_same_person_has_the_same_pseudonym_with_one_key_only(runs, tmp_path: Path) -> None:

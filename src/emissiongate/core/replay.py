@@ -130,11 +130,13 @@ def publication(
     result: GateResult,
     events: list[dict],
     gate: dict,
+    published: bool,
     removed: bool = False,
 ) -> list[str]:
     """What differs between a result and the one its evaluation and policy give with what people
-    said. `events`: all of the run's ledger. `removed`: it is a copy without names."""
-    found = judged(ev, gate)
+    said. `events`: all of the run's ledger. `published`: by a step of its own, which has only the
+    evaluation to go by. `removed`: it is a copy without names."""
+    found = judged(ev, gate) if published else judge(ev.result, gate, inputs.reason)
     said = _Said()
     if found.result.status == "ack_required":  # else nobody is asked
         need = approval.needs(list(found.result.projections), gate, found.dirs)

@@ -115,7 +115,9 @@ emissiongate evidence pseudonymise runs/<run id> --out copy/<run id>
 Each person becomes something like `person-3f9a…`, the same in every run made with that key. Reasons are removed and the comment is left out. The copy can be verified and replayed like the
 original, and names its hash, but a replay cannot judge the removed reasons again, and says so.
 
-If a known name is still a word in some other field, no copy is made. The names of resources, projects, teams and environments, file paths and the repository's name stay as they are.
+If a known name is still a word in some other field, no copy is made. The names of resources, projects, teams and environments, tag values in the policy,
+file paths, the image's address and the repository's name stay as they are, so do not put a person's name in a path. If only the evaluate run cannot be copied, the copy is made without it,
+`evidence.json` says so in `without_evaluation`, and it cannot be replayed.
 
 **It is pseudonymous, not anonymous.** The pull request's number is still there, and its page on GitHub says who accepted. Someone with the key can test a list of logins. Keep the key where few people can
 read it, and destroy it when nobody should be able to link the runs to people any more.

@@ -150,6 +150,14 @@ def reached(
     return exceeded(projections, gate_cfg, dirs, WARN if status == "pass_with_warning" else ACK)
 
 
+def _once(groups: Sequence[Group]) -> tuple[Group, ...]:
+    """Each group once. GitHub does not tell Sam from sam."""
+    out: dict[tuple, Group] = {}
+    for g in groups:
+        out.setdefault((tuple(u.casefold() for u in g.users), g.teams), g)
+    return tuple(out.values())
+
+
 def needs(projections: Sequence[Projection], gate_cfg: Mapping, dirs: Dirs) -> Needs:
     """What the policy asks of whoever accepts: always, and for each rule with a resource that
     grows."""
@@ -168,7 +176,7 @@ def needs(projections: Sequence[Projection], gate_cfg: Mapping, dirs: Dirs) -> N
     ]
     return Needs(
         separation_of_duties=any(a.get("separation_of_duties") for a in asked),
-        approvers=tuple(dict.fromkeys(groups)),
+        approvers=_once(groups),
         min_reason_chars=max([1, *(int(a.get("min_reason_chars") or 1) for a in asked)]),
         tickets=tuple(dict.fromkeys(a["ticket"] for a in asked if a.get("ticket"))),
     )

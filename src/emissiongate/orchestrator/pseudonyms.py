@@ -33,7 +33,10 @@ HTTP = re.compile(r": (HTTP [0-9]{3})\b")
 # Fields that name something else. A resource, a team or an environment may be called like a person.
 NOT_PEOPLE = {"address", "project", "name", "dir", "path", "paths", "teams", "team"}
 NOT_PEOPLE |= {"environments", "resource_id", "rule", "role", "label", "repo", "ticket"}
-NOT_PEOPLE |= {"base_ref", "region"}
+NOT_PEOPLE |= {"base_ref", "region", "values", "image", "policy_source", "suppressions_source"}
+NOT_PEOPLE |= {"telemetry", "data_origin"}
+NO_EVALUATION = "the evaluation could not be copied without names; the original has it"
+BAD = (ValueError, KeyError, TypeError, AttributeError, OSError, RuntimeError)
 
 
 class _Names:
@@ -49,6 +52,12 @@ class _Names:
         self.seen[name] = f"person-{digest[:16]}"
         return self.seen[name]
 
+    def more(self) -> _Names:
+        """These names, to which others can be added without touching these."""
+        out = _Names(self._key.decode())
+        out.seen = dict(self.seen)
+        return out
+
     def text(self, sentence: str) -> str:
         return USER.sub(lambda m: f"the user `{self.of(m[1])}`", sentence)
 
@@ -63,8 +72,7 @@ def pseudonymise(folder: Path, out: Path, key: str) -> Evidence:
         raise EvidenceError(f"{out} exists already")
     try:
         made = _copy(folder, out, names, found)
-        _none_left(out, names)
-    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+    except BAD as exc:
         shutil.rmtree(out, ignore_errors=True)
         if isinstance(exc, EvidenceError):
             raise
@@ -84,40 +92,69 @@ def _copy(folder: Path, out: Path, names: _Names, found: evidence.Checked) -> Ev
     if of.pseudonymised_from is not None:
         raise EvidenceError("it is such a copy already")
     out.mkdir(parents=True)
-    if found.inner is not None:
-        _copy(folder / evidence.KEPT, out / evidence.KEPT, names, found.inner)
     for f in of.files:
-        path = Path(f.path)
-        if path.parts[0] in ("blobs", evidence.LEDGER, evidence.COMMENT):
+        if Path(f.path).parts[0] in ("blobs", evidence.KEPT, evidence.LEDGER, evidence.COMMENT):
             continue
-        if path.parts[0] == evidence.KEPT and found.inner is not None:
-            continue
-        doc = json.loads((folder / path).read_text(encoding="utf-8"))
-        edit = {
-            evidence.INPUTS: _inputs,
-            evidence.RESULT: _result,
-            evidence.EVALUATION: _evaluation,
-        }.get(path.name)
-        (out / path).parent.mkdir(exist_ok=True)
-        text = json.dumps(edit(doc, names) if edit else doc, indent=1, ensure_ascii=False)
-        (out / path).write_text(text + "\n", encoding="utf-8", newline="\n")
+        _document(folder / f.path, out / f.path, names)
     head = _ledger(folder, out, of.run_id, names)
+    _none_left(out, names)
+    kept = (folder / evidence.KEPT).is_dir()
+    whole = not kept or _kept(folder / evidence.KEPT, out / evidence.KEPT, names, found.inner)
     listed = evidence.files(out)
     made = of.model_copy(
         update={
             "files": [EvidenceFile.model_validate(x.model_dump()) for x in listed],
             "ledger_head": head,
             "pseudonymised_from": found.sha256,
+            "without_evaluation": None if whole else NO_EVALUATION,
         }
     )
     evidence.write(out / evidence.EVIDENCE, made)
     return made
 
 
+def _document(source: Path, target: Path, names: _Names) -> None:
+    doc = json.loads(source.read_text(encoding="utf-8"))
+    edits = {
+        evidence.INPUTS: _inputs,
+        evidence.RESULT: _result,
+        evidence.EVALUATION: _evaluation,
+    }
+    if edit := edits.get(source.name):
+        doc = edit(doc, names)
+    text = json.dumps(doc, indent=1, ensure_ascii=False)
+    target.write_text(text + "\n", encoding="utf-8", newline="\n")
+
+
+def _kept(source: Path, target: Path, names: _Names, found: evidence.Checked | None) -> bool:
+    """The evaluate run beside a publish run. It comes from the pull request's side, so whatever is
+    in it only ever costs its own copy, never that of the run that published."""
+    theirs = names.more()
+    try:
+        if found is not None:
+            _copy(source, target, theirs, found)
+        else:
+            target.mkdir()
+            _document(source / evidence.EVALUATION, target / evidence.EVALUATION, theirs)
+            _none_left(target, theirs)
+    except BAD:
+        shutil.rmtree(target, ignore_errors=True)
+        return False
+    return True
+
+
 def _ledger(folder: Path, out: Path, run_id: str, names: _Names) -> str:
     """The same events with the same times, in a chain of its own."""
     now: list[datetime] = []
     new = Ledger(out / evidence.LEDGER, run_id, lambda: now[-1])
+    try:
+        _events(folder, new, now, names)
+    finally:
+        new.close()  # also where it fails: an open file cannot be removed on Windows
+    return new.head
+
+
+def _events(folder: Path, new: Ledger, now: list[datetime], names: _Names) -> None:
     for row in ledgers.rows(folder / evidence.LEDGER):
         detail: dict[str, Any] = dict(row["detail"])
         for key in PEOPLE:
@@ -153,8 +190,6 @@ def _ledger(folder: Path, out: Path, run_id: str, names: _Names) -> str:
                 )
             },
         )
-    new.close()
-    return new.head
 
 
 def _inputs(doc: dict, names: _Names) -> dict:

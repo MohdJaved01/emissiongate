@@ -485,6 +485,7 @@ class Evidence(Frozen):
     files: list[EvidenceFile]
     # Of a copy without names (`evidence pseudonymise`): the hash of the evidence.json it is of.
     pseudonymised_from: Sha256 | None = None
+    without_evaluation: str | None = None  # why such a copy does not have it
 
 
 class PredictedMachine(Frozen):

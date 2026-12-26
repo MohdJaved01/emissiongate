@@ -30,6 +30,7 @@ from emissiongate.contracts import (
     EvidenceFile,
     EvidenceInput,
     GateEvaluation,
+    GatePrediction,
     GateResult,
     RunInputs,
 )
@@ -158,10 +159,19 @@ def keep_evaluation(run_dir: Path, evaluation: Path) -> str | None:
             target = kept / f.relative_to(source)
             target.parent.mkdir(exist_ok=True)
             target.write_bytes(f.read_bytes())
-        wrong = check(kept).problems
-        if wrong:
-            raise EvidenceError("its record is not as it was written: " + "; ".join(wrong[:3]))
-    except EvidenceError as exc:
+        checked = check(kept)
+        if checked.problems:
+            wrong = "; ".join(checked.problems[:3])
+            raise EvidenceError(f"its record is not as it was written: {wrong}")
+        of = checked.evidence
+        if of.kind != "evaluate" or of.pseudonymised_from is not None:
+            raise EvidenceError("its record is not that of an evaluate run")
+        _events(kept)
+        models = {INPUTS: RunInputs, RESULT: GateResult, "prediction.json": GatePrediction}
+        for name, model in models.items():
+            if name != "prediction.json" or (kept / name).exists():
+                _model(kept / name, model)
+    except (EvidenceError, OSError, RecursionError) as exc:
         # All of it was made here a moment ago.
         shutil.rmtree(kept)
         kept.mkdir()
@@ -301,12 +311,17 @@ def _replay(folder: Path, factors: Factors) -> Replayed:
         raise EvidenceError(f"its policy cannot be read by this version: {exc}") from None
     of = folder if found.kind == "evaluate" else folder / KEPT
     copied = found.pseudonymised_from is not None
+    if found.without_evaluation:
+        raise EvidenceError(found.without_evaluation)
     if not (of / EVALUATION).is_file():
         raise EvidenceError("the evaluation is not beside it")
     ev = _model(of / EVALUATION, GateEvaluation)
     out = Replayed(result.status, result.net_kg_co2e_yr)
     events = _events(folder)
-    out.differences += replay.publication(inputs, ev, result, events, policy.gate, copied)
+    published = found.kind == "publish"
+    out.differences += replay.publication(
+        inputs, ev, result, events, policy.gate, published, copied
+    )
     if copied and (result.accepted_by or result.not_accepted):
         out.notes.append("the reasons are not in this copy, so they were not judged again")
     if found.kind == "publish":

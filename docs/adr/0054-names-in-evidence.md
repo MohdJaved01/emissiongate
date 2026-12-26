@@ -18,6 +18,7 @@ wants, and is where a request for erasure cannot be met.
   is the same pseudonym in every run. Reasons are removed, and so are the platform's error messages, which can quote a login. The comment is left out: it is on the pull request.
 - **The copy is evidence of its own**: it has a new chain, can be verified and replayed, and names the hash of the original it was made from.
 - **It fails closed.** A run that was changed is not copied, a key shorter than 32 characters is refused, and if any known name is left as a word in any other field, nothing is written.
+- **The evaluate run cannot stop the copy.** It comes from the pull request's side. If it cannot be copied without names, the copy is made without it and says so.
 - **The example stores the copy** when the key is set, not the original.
 
 ## Consequences
@@ -25,7 +26,7 @@ wants, and is where a request for erasure cannot be met.
 - **Pseudonymous is not anonymous.** Who has the key can work out a person from a list of logins, and the pull request's number leads to the page on GitHub that shows who
   accepted. Destroying the key ends the first, not the second.
 - The repository's name, the pull request's number and the commit stay, because without them the evidence is about nothing.
-- The names of resources, projects, teams, environments and rules, and file paths, stay as they are, also if one is a person's name: nothing says that it is.
+- The names of resources, projects, teams, environments, rules and tag values, file paths and the image's address stay as they are, also if one is a person's name: nothing says that it is.
 - Because it fails closed, a login that is an ordinary word can stop a copy when a sentence uses that word. The message says where.
 
 ## Alternatives

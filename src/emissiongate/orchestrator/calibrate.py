@@ -41,11 +41,13 @@ def _read(path: Path) -> bytes:
     return path.read_bytes()
 
 
-def _deployed(path: Path, ledger: Ledger) -> dict[str, datetime]:
+Read = list[tuple[str, dict]]  # what was read, for the ledger: the tool and its details
+
+
+def _deployed(path: Path, read: Read) -> dict[str, datetime]:
     """{commit: when it was deployed}, written by the customer's deploy job."""
     data = _read(path)
-    detail = {"sha256": hashlib.sha256(data).hexdigest()}
-    ledger.append(state=STATE, kind="tool_call", tool="deployed.load", detail=detail)  # type: ignore[arg-type]
+    read.append(("deployed.load", {"sha256": hashlib.sha256(data).hexdigest()}))
     try:
         return TypeAdapter(dict[str, AwareDatetime]).validate_json(data)
     except ValidationError as exc:
@@ -54,7 +56,7 @@ def _deployed(path: Path, ledger: Ledger) -> dict[str, datetime]:
         raise CalibrationError(f"{path.name}: needs {form}: {what}") from exc
 
 
-def _predictions(folder: Path, ledger: Ledger) -> list[GatePrediction]:
+def _predictions(folder: Path, read: Read) -> list[GatePrediction]:
     """One for each pull request and commit: the last, because the gate can run again."""
     last: dict[tuple[str, int, str], GatePrediction] = {}
     for path in sorted(folder.rglob("prediction.json")):
@@ -63,12 +65,8 @@ def _predictions(folder: Path, ledger: Ledger) -> list[GatePrediction]:
             found = GatePrediction.model_validate_json(data)
         except ValidationError as exc:
             raise CalibrationError(f"{path.name} is not one of the gate's") from exc
-        ledger.append(
-            state=STATE,
-            kind="tool_call",
-            tool="prediction.load",
-            detail={"sha256": hashlib.sha256(data).hexdigest(), "head_sha": found.head_sha},
-        )
+        detail = {"sha256": hashlib.sha256(data).hexdigest(), "head_sha": found.head_sha}
+        read.append(("prediction.load", detail))
         key = (found.repo, found.pr_number, found.head_sha)
         if key not in last or found.created_at > last[key].created_at:
             last[key] = found
@@ -102,13 +100,17 @@ def run(
     run_id = f"{now.strftime('%Y%m%dT%H%M%SZ')}-calibration"
     if (out / "ledger.sqlite").exists():  # a chain is of one run
         raise CalibrationError(f"{out} has the result of another run; name a new directory")
+    # Before the ledger, so that a file that cannot be read leaves nothing in the directory.
+    factors = Factors.load(settings.factors_dir / FACTORS_FILE)
+    read: Read = []
+    deployed = _deployed(deployed_file, read)
+    found = _predictions(predictions, read)
     ledger = Ledger(out / "ledger.sqlite", run_id, clock)
     try:
-        factors = Factors.load(settings.factors_dir / FACTORS_FILE)
-        deployed = _deployed(deployed_file, ledger)
+        for tool, detail in read:
+            ledger.append(state=STATE, kind="tool_call", tool=tool, detail=detail)
         points = int(policy.thresholds["min_datapoints"])
         rows: list[CalibrationRow] = []
-        found = _predictions(predictions, ledger)
         changes = _changes(found, deployed)
         for prediction in found:
             machines = {(m.project, m.address): m for m in prediction.machines}
