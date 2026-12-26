@@ -116,7 +116,8 @@ flowchart TB
 | Quantifier | kWh, kgCO2e, provenance, CCFT reconciliation | no | reads files; grid API via tools |
 | Strategist | candidates, guardrails, ranking, patch decision | small (classify), large (decide) | none |
 | Validator | render, `tofu fmt/validate/plan`, bounded repair, PR draft/open | large (repair), small (narrative) | subprocess, GitHub |
-| Ledger | append-only audit of everything | — | SQLite write |
+| Ledger | append-only audit of everything, each row with the hash of the one before (ADR-0052) | — | SQLite write |
+| Evidence | the hash of all a run leaves, written last; checked and replayed by command ([EVIDENCE.md](EVIDENCE.md)) | — | writes files |
 
 ## 3. Run-level state machine
 

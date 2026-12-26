@@ -125,6 +125,7 @@ Boxes are ticked only when an item is complete. Partial work is listed here.
 | E3 | everything (ADR-0036 to ADR-0040), 24 Dec, released as 0.3.0, 26 Dec | — |
 | E4 | everything that can be built (ADR-0041 to ADR-0046, accepted), 26 Dec, released as 0.4.0; reviewed by the invariant and methodology agents, findings fixed | the methodology review, by a person outside the project; a second grid value for the US (EPA's site could not be reached) |
 | E5 | everything that has something to guard today (ADR-0047 to ADR-0051), 26 Dec, released as 0.5.0 | for E11, with live pull requests: `sync-feedback`, the sweep's opt-in, rate limit, quiet hours and kill switch, an enterprise model endpoint |
+| E6 | everything in the engine and the Action (ADR-0052 to ADR-0054, accepted), 26 Dec: chained ledger, `evidence.json`, replay, export, copies without names, and an example workflow that signs and stores | signing and storing for real: needs a release with E6, and a bucket with Object Lock in the owner's account |
 | E7 | read-only default `permissions` in `ci.yml`; `CODEOWNERS`; Dependabot for Python packages (uv), the base image and Actions; every action pinned by full SHA with its version as a comment (19 Nov); `SECURITY.md` | — (private vulnerability reporting enabled in the repository settings, 19 Nov) |
 | E8 | `LICENSE` (Apache-2.0 text), `NOTICE` with the copyright holder, `GOVERNANCE.md` | contribution terms beyond Apache-2.0 §5, privacy statement, procurement pack |
 
@@ -428,20 +429,22 @@ separation of duties, new head SHA); break-glass is recorded; the injection suit
 
 - [ ] **Tamper evidence.** Hash-chain the ledger rows: each row stores the previous row's hash. Put the
   root hash in the manifest and sign the manifest (Sigstore, or the customer's KMS). Add
-  `emissiongate ledger verify`.
-- [ ] **Evidence bundle.** One per run, with a versioned schema:
+  `emissiongate ledger verify`. *(26 Dec, ADR-0052: built and tested, but for the signature. The engine does not sign; the example
+  workflow does, with GitHub's attestations, and has not run yet.)*
+- [x] **Evidence bundle.** (ADR-0052: `evidence.json`, and the evaluate run beside it) One per run, with a versioned schema:
   - hashes of the inputs (plan JSON, policy, factors, telemetry summary);
   - the engine version and image digest;
   - the result, the comment and the acknowledgement record.
 - [ ] **Customer-owned retention.** Export to WORM storage (S3 Object Lock, Azure immutable blobs, GCS
   bucket lock) or to a SIEM as JSON Lines. Actions artefacts expire (90 days on public repositories), so
-  they are not the record.
-- [ ] **Replay.** `emissiongate gate --replay <bundle>` reproduces the stored result exactly.
-- [ ] **Personal data.** The ledger holds logins and reason text. Document this, set retention, and
+  they are not the record. *(26 Dec: JSON Lines are built. The [example workflow](../examples/workflows/emissiongate-evidence.yml) for S3 is
+  written and linted, but not tried on a real bucket; Azure and Google Cloud are only pointed to.)*
+- [x] **Replay.** (ADR-0053) `emissiongate gate --replay <bundle>` reproduces the stored result exactly.
+- [x] **Personal data.** (ADR-0054) The ledger holds logins and reason text. Document this, set retention, and
   offer pseudonymisation.
 
 **Done when:** `ledger verify` detects any edit; replay reproduces a stored result; the reference setup
-writes bundles to WORM storage.
+writes bundles to WORM storage. *(26 Dec: the first two. The third needs a real bucket.)*
 
 ## E7 — Supply chain and SDLC security of this repository  `[ ]`
 

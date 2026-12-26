@@ -175,6 +175,14 @@ def _calibrate(tmp: Path, prediction: GatePrediction, monkeypatch, deployed=None
     return ran, json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
+def test_a_file_that_cannot_be_read_leaves_the_directory_free(tmp_path: Path, monkeypatch) -> None:
+    _series(tmp_path / "data" / "metrics")
+    ran, _ = _calibrate(tmp_path, _prediction(), monkeypatch, {SHA: "yesterday"})
+    assert ran.exit_code == 1 and not (tmp_path / "out" / "ledger.sqlite").exists()
+    ran, found = _calibrate(tmp_path, _prediction(), monkeypatch)
+    assert ran.exit_code == 0 and found
+
+
 def test_the_command_compares_and_records(tmp_path: Path, monkeypatch) -> None:
     _series(tmp_path / "data" / "metrics")
     ran, found = _calibrate(tmp_path, _prediction(), monkeypatch)
@@ -183,6 +191,11 @@ def test_the_command_compares_and_records(tmp_path: Path, monkeypatch) -> None:
     assert row["status"] == "ok" and row["observed_kg_co2e_yr"] == pytest.approx(100.371, abs=5e-4)
     assert found["factor_version"] == FACTORS.version and found["ledger_run_id"]
     assert found["ledger_event_id"] and found["tier"] == "annual"
+    # The ledger there is of this run: a second one needs a directory of its own (ADR-0052).
+    before = (tmp_path / "out" / "evidence.json").read_bytes()
+    again, _ = _calibrate(tmp_path, _prediction(), monkeypatch)
+    assert again.exit_code == 1 and "name a new directory" in " ".join(again.output.split())
+    assert (tmp_path / "out" / "evidence.json").read_bytes() == before
     assert (tmp_path / "out" / "ledger.sqlite").exists()
     assert "synthetic" in ran.output and "0 of 1 inside the range" in ran.output
 

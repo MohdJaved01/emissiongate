@@ -6,6 +6,11 @@
 #   publish   on workflow_run: comments and sets the check. Holds the token, never sees that code, and
 #             reaches nothing directly but GitHub's API.
 #
+# A third command is for keeping the record (docs/EVIDENCE.md):
+#
+#   evidence  checks what publish left before you sign and store it, and can take the names out.
+#             No token, no network.
+#
 # Pin it by full commit SHA. That also pins the engine, its factors, OpenTofu and the provider: a release
 # uses the signed image that image.lock names by digest, any other commit builds its own (ADR-0035).
 name: EmissionGate
@@ -17,7 +22,7 @@ branding:
 
 inputs:
   command:
-    description: "`evaluate` (unprivileged) or `publish` (privileged)."
+    description: "`evaluate` (unprivileged), `publish` (privileged) or `evidence` (to keep the record)."
     required: true
   data-origin:
     description: "Whose data the figures describe: `customer` or `synthetic`. The comment states it."
@@ -25,7 +30,8 @@ inputs:
   path:
     description: >-
       evaluate: the pull request's checkout, with full history. publish: a checkout of the default
-      branch, for `.emissiongate/config.yml`. Never the pull request's.
+      branch, for `.emissiongate/config.yml`. Never the pull request's. evidence: the directory that the
+      artefact of publish was downloaded to.
     required: true
   telemetry:
     description: "evaluate: optional directory with metrics/ and prices, outside `path`. Read-only."
@@ -63,6 +69,14 @@ inputs:
       publish: a token that may read team members (a GitHub App's installation token with members: read). Only
       when the policy names teams: `github.token` cannot see them. Refused by evaluate.
     default: ""
+  pseudonym-key:
+    description: >-
+      evidence: a secret of 32 characters or more. With it `evidence-path` has a copy without the names of
+      people and without their reasons (docs/EVIDENCE.md).
+    default: ""
+  retention-days:
+    description: How long GitHub keeps the artefact with the result and the ledger. GitHub's own limits apply.
+    default: "90"
   report:
     description: >-
       publish: what to write on the pull request: `both`, `comment` or `check-run`. Only the check can be
@@ -108,7 +122,7 @@ outputs:
     description: "Resources quantified out of those changed, such as `2/3`."
     value: ${{ steps.run.outputs.coverage }}
   evidence-path:
-    description: Directory with the result and the ledger.
+    description: "Directory with one directory for the run: its result, its ledger and `evidence.json`."
     value: ${{ steps.paths.outputs.evidence }}
 
 runs:
@@ -156,13 +170,14 @@ runs:
         EG_COUNTRY_ISO: ${{ inputs.runner-country }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
         EG_MEMBERS_TOKEN: ${{ inputs.members-token }}
+        EG_PSEUDONYM_KEY: ${{ inputs.pseudonym-key }}
       run: '"$GITHUB_ACTION_PATH/scripts/action.sh" "$COMMAND"'
 
     - name: Keep the result and the ledger
-      if: always() && steps.paths.outputs.evidence != '' && !endsWith(github.api_url, '/api/v3')
+      if: always() && inputs.command != 'evidence' && steps.paths.outputs.evidence != '' && !endsWith(github.api_url, '/api/v3')
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
         name: emissiongate-${{ inputs.command == 'publish' && format('publish-{0}', inputs.run-id) || format('gate-{0}', inputs.pr-number) }}
         path: ${{ steps.paths.outputs.evidence }}
-        retention-days: 90
+        retention-days: ${{ inputs.retention-days }}
         if-no-files-found: ignore

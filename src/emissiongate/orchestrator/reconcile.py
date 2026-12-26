@@ -14,6 +14,8 @@ from emissiongate.core.factors import FACTORS_FILE, Factors
 from emissiongate.core.ledger import Ledger
 from emissiongate.core.methodology import METHODOLOGY_VERSION
 from emissiongate.core.policy import Policy
+from emissiongate.orchestrator import evidence
+from emissiongate.orchestrator.evidence import About
 from emissiongate.tools import aws_carbon
 
 STATE = "RECONCILING"
@@ -43,6 +45,8 @@ def run(
     run_id = f"{now.strftime('%Y%m%dT%H%M%SZ')}-reconciliation"
     factors = Factors.load(settings.factors_dir / FACTORS_FILE)
     usage, aws, models, both, one = aws_carbon.read(bill, carbon)
+    if (out / "ledger.sqlite").exists():  # a chain is of one run
+        raise aws_carbon.ExportError(f"{out} has the result of another run; name a new directory")
     ledger = Ledger(out / "ledger.sqlite", run_id, clock)
     try:
         for tool, path in (("bill.load", bill), ("aws_carbon.load", carbon)):
@@ -75,6 +79,9 @@ def run(
         result = result.model_copy(update={"ledger_event_id": event.seq})
         text = result.model_dump_json(indent=1) + "\n"
         (out / "reconciliation.json").write_text(text, encoding="utf-8", newline="\n")
+        # The directory is the user's choice, so only what this run wrote is listed.
+        names = ("ledger.sqlite", "blobs", "reconciliation.json")
+        evidence.seal(ledger, "reconcile", settings, now, About("done"), factors, names)
         return result
     finally:
         ledger.close()

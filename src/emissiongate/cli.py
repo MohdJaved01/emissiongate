@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -182,6 +183,125 @@ def config_schema() -> None:
     from emissiongate.core.consumer import schema
 
     typer.echo(schema(), nl=False)
+
+
+ledger_app = typer.Typer(help="The record of a run.")
+app.add_typer(ledger_app, name="ledger", no_args_is_help=True)
+evidence_app = typer.Typer(help="Check, export or copy the evidence of a run (docs/EVIDENCE.md).")
+app.add_typer(evidence_app, name="evidence", no_args_is_help=True)
+RUN = typer.Argument(..., help="The directory of the run, with evidence.json.")
+
+
+def _unreadable(exc: Exception) -> typer.Exit:
+    console.print(f"Cannot use it: {exc}", markup=False, soft_wrap=True)
+    return typer.Exit(2)
+
+
+def _problems(found: Iterable[str]) -> None:
+    for x in found:
+        console.print(f"- {x}", markup=False, soft_wrap=True)
+
+
+@ledger_app.command("verify")
+def ledger_verify(
+    path: Path = typer.Argument(..., help="A ledger.sqlite, or the directory of a run."),
+    head: str = typer.Option("", help="The hash the last row must have, if you kept it."),
+) -> None:
+    """Find any edit of a ledger. Exit 1: it was changed. Exit 2: it cannot be read."""
+    from emissiongate.core.ledger import LedgerReadError, verify
+    from emissiongate.orchestrator import evidence
+
+    folder = path if path.is_dir() else path.parent
+    file = path / evidence.LEDGER if path.is_dir() else path
+    try:
+        if not head and (folder / evidence.EVIDENCE).is_file():
+            head = evidence.read(folder).ledger_head
+        found = verify(file, head or None)
+    except (LedgerReadError, evidence.EvidenceError) as exc:
+        raise _unreadable(exc) from None
+    if found.problems:
+        console.print("The ledger is not as it was written:")
+        _problems(found.problems)
+        raise typer.Exit(1)
+    console.print(f"{found.events} events, none changed. Last hash: {found.head}", soft_wrap=True)
+    if not head:
+        console.print("Nothing here says where it should end, so events cut off do not show.")
+
+
+@evidence_app.command("verify")
+def evidence_verify(run: Path = RUN) -> None:
+    """Check every file of a run and its ledger. Exit 1: changed. Exit 2: no usable evidence."""
+    from emissiongate.orchestrator import evidence
+
+    try:
+        found = evidence.check(run)
+    except evidence.EvidenceError as exc:
+        raise _unreadable(exc) from None
+    e = found.evidence
+    if found.problems:
+        console.print(f"{e.run_id[:100]} is not as it was written:", markup=False)
+        _problems(found.problems)
+        raise typer.Exit(1)
+    console.print(
+        f"{e.run_id}: {len(e.files)} files and {e.ledger_events} events, none changed.\n"
+        f"sha256 of evidence.json: {found.sha256}",
+        markup=False,
+        soft_wrap=True,
+    )
+    console.print("Who wrote it is not checked here: that is what a signature is for.")
+
+
+@evidence_app.command("export")
+def evidence_export(
+    runs: list[Path] = typer.Argument(..., help="Directories of runs, with evidence.json."),
+    out: Path | None = typer.Option(None, "--out", help="A file. [default: standard output]"),
+) -> None:
+    """The runs and their events as JSON Lines, for a log system."""
+    from emissiongate.orchestrator import evidence
+
+    try:
+        text = "".join(f"{x}\n" for run in runs for x in evidence.lines(run))
+    except evidence.EvidenceError as exc:
+        raise _unreadable(exc) from None
+    if out:
+        out.write_text(text, encoding="utf-8", newline="\n")
+    else:
+        typer.echo(text, nl=False)
+
+
+@evidence_app.command("pseudonymise")
+def evidence_pseudonymise(
+    run: Path = RUN,
+    out: Path = typer.Option(..., "--out", help="A new directory for the copy."),
+) -> None:
+    """Copy a gate run without names or reasons. The key is in EG_PSEUDONYM_KEY."""
+    from emissiongate.orchestrator import evidence, pseudonyms
+
+    try:
+        pseudonyms.pseudonymise(run, out, os.environ.get("EG_PSEUDONYM_KEY", ""))
+    except evidence.EvidenceError as exc:
+        raise _unreadable(exc) from None
+    console.print(f"Written to {out}", markup=False, soft_wrap=True)
+
+
+def _replay(run: Path) -> None:
+    from emissiongate.core.factors import Factors
+    from emissiongate.orchestrator import evidence
+
+    try:
+        checked = evidence.check(run)
+        found = evidence.replay_run(run, Factors.load())
+    except evidence.EvidenceError as exc:
+        raise _unreadable(exc) from None
+    wrong = [*checked.problems, *(f"replayed differently: {x}" for x in found.differences)]
+    if wrong:
+        console.print("The stored result was not reproduced:")
+        _problems(wrong)
+        raise typer.Exit(1)
+    console.print(
+        f"Reproduced exactly: {found.status}, {found.net_kg_co2e_yr:+.1f} kgCO2e/yr", markup=False
+    )
+    _problems(found.notes)
 
 
 @app.command()
@@ -514,8 +634,20 @@ def gate(
     strict: bool = typer.Option(
         False, "--strict", help="With --local: exit 1 when the pull request's check would fail."
     ),
+    replay: Path | None = typer.Option(
+        None,
+        "--replay",
+        help="Make the result of this run again, from its evidence, and compare. Alone.",
+    ),
 ) -> None:
     """Check a pull request's carbon delta before merge (GATE.md). Informs; humans decide."""
+    if replay:
+        others = (estate_dir, plan_json, base_plan, head_plan, base, head, pr, repo)
+        if any((*others, post, ci, config_from_base, local, strict)):
+            console.print("--replay goes alone")
+            raise typer.Exit(2)
+        _replay(replay)
+        return
     if strict and not local:
         console.print("--strict needs --local")
         raise typer.Exit(2)

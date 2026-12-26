@@ -26,23 +26,28 @@ from emissiongate.agents.diff_collector import PlanView, Unit
 from emissiongate.config import Settings, UntrustedInput, check_trusted
 from emissiongate.contracts import (
     DataOrigin,
+    Fact,
     GateEvaluation,
     GatePrediction,
     GateResult,
     GateSuggestion,
+    Load,
+    NodeGroup,
     PlanSource,
     PredictedMachine,
     Projection,
     ProjectResult,
     Resource,
     ResourceChange,
+    RunInputs,
+    SavingFact,
+    Side,
     SourceBlock,
     in_project,
 )
 from emissiongate.core import (
     approval,
-    energy,
-    fleet,
+    figures,
     hclparse,
     locate,
     patches,
@@ -50,12 +55,12 @@ from emissiongate.core import (
     projects,
     safety,
     targets,
-    uncertainty,
 )
 from emissiongate.core import prices as price_file
 from emissiongate.core import projection as pj
 from emissiongate.core.consumer import ConfigError
-from emissiongate.core.factors import FACTORS_FILE, FactorNotFound, Factors
+from emissiongate.core.factors import FACTORS_FILE, Factors
+from emissiongate.core.judge import accepted, judge
 from emissiongate.core.ledger import Ledger
 from emissiongate.core.methodology import METHODOLOGY_VERSION
 from emissiongate.core.policy import Policy
@@ -63,10 +68,12 @@ from emissiongate.core.prices import Prices
 from emissiongate.core.projects import Project
 from emissiongate.core.regions import REGION_TIME_ZONES
 from emissiongate.core.utilisation import summarise
-from emissiongate.core.verdict import accepted_status, conclusion, coverage_gap, verdict
+from emissiongate.core.verdict import conclusion
+from emissiongate.orchestrator import evidence
 from emissiongate.orchestrator.acceptance import accept
 from emissiongate.orchestrator.budget import Budget, BudgetExceeded
 from emissiongate.orchestrator.configuration import trusted_settings, unread
+from emissiongate.orchestrator.evidence import About
 from emissiongate.orchestrator.local import Local
 from emissiongate.orchestrator.measure import Tracker
 from emissiongate.tools import gitrefs, metrics, tf
@@ -184,6 +191,10 @@ class _Ctx:
     left_out: bool = False  # whether a note says that something was not evaluated
     unseen: str | None = None  # changed code of no project, where that is more than a note
     sources: dict[str, list[SourceBlock]] = field(default_factory=dict)
+    suppressions: dict = field(default_factory=dict)
+    config_sources: dict[str, str] = field(default_factory=dict)
+    facts: list[Fact] = field(default_factory=list)  # what the figures were made from
+    savings: list[SavingFact] = field(default_factory=list)
     # Telemetry and suggestions find a resource by its name. In several projects the same name can
     # be two resources, and one file can be the code of several.
     alone: bool = True
@@ -193,31 +204,39 @@ class _Ctx:
         self.notes.append(f"{project.name}: {text}" if project.name else text)
 
 
-def _state(u: Unit | None) -> pj.UnitState | None:
-    if u is None or not u.instance_type or not u.region:
+def _side(u: Unit | None) -> Side | None:
+    """What a figure needs to know of a resource: never its tags, or anything else of the plan."""
+    if u is None:
         return None
-    return pj.UnitState(u.instance_type, u.count, u.region, u.hours_per_year, u.copies)
-
-
-def _fleet(u: Unit | None) -> fleet.Fleet | None:
-    if u is None or not u.region:
-        return None
-    one = (fleet.Nodes(((u.instance_type, u.count),), u.role),) if u.instance_type else ()
-    return fleet.Fleet(u.nodes or one, u.region, u.hours_per_year)
-
-
-def _not_quantified(address: str, reason: str) -> Projection:
-    return Projection(
-        address=address,
-        basis="assumed",
-        kg_co2e_yr_before=0.0,
-        kg_co2e_yr_after=0.0,
-        kwh_yr_delta=0.0,
-        usd_yr_delta=None,
-        provenance=[],
-        quantified=False,
-        reason=reason,
+    nodes = u.nodes
+    return Side(
+        region=u.region or "",
+        instance_type=u.instance_type,
+        count=u.count,
+        copies=u.copies,
+        hours_per_year=u.hours_per_year,
+        nodes=[NodeGroup(role=g.role, options=list(g.options)) for g in nodes],
+        storage_gb=u.storage_gb,
+        storage_type=u.storage_type,
     )
+
+
+def _of(state: pj.UnitState) -> Side:
+    return Side(
+        region=state.region,
+        instance_type=state.instance_type,
+        count=state.count,
+        copies=state.copies,
+        hours_per_year=state.hours_per_year,
+    )
+
+
+def _as_group(side: Side | None, role: str) -> Side | None:
+    """A resource that runs one type, beside its other side that runs a mix."""
+    if side is None or side.nodes or not side.instance_type:
+        return side
+    one = NodeGroup(role=role, options=[(side.instance_type, side.count)])
+    return side.model_copy(update={"nodes": [one]})
 
 
 def _short(side: str, error: str) -> str:
@@ -297,7 +316,7 @@ def _telemetry_id(unit: Unit) -> str | None:
 
 def _machine(unit: Unit) -> PredictedMachine | None:
     """What was predicted, for `emissiongate calibrate`: only what telemetry can be found for."""
-    state, rid = _state(unit), _telemetry_id(unit)
+    state, rid = figures.state(_side(unit)), _telemetry_id(unit)
     if state is None or rid is None:
         return None
     return PredictedMachine(
@@ -340,12 +359,14 @@ def _observed(c: _Ctx, data_dir: Path, unit: Unit, types: set[str | None]) -> pj
             tel, problem = None, f"{rid}.json {why}"
     except metrics.MetricsError as exc:
         problem = str(exc)
+    file = data_dir / "metrics" / f"{rid}.json"
     c.ledger.append(
         state=STATE,
         kind="tool_call",
         agent="diff_collector",
         tool="metrics.load",
         detail={
+            "sha256": hashlib.sha256(file.read_bytes()).hexdigest() if file.is_file() else None,
             "resource_id": rid,
             "found": tel is not None or problem is not None,
             "problem": problem,
@@ -370,40 +391,6 @@ def _observed(c: _Ctx, data_dir: Path, unit: Unit, types: set[str | None]) -> pj
     if not util.sufficient or util.cpu_avg is None:
         return None
     return pj.Observed(util.cpu_avg, util.gpu_avg, util.cpu_p95)
-
-
-def _storage_projection(c: _Ctx, addr: str, b: Unit | None, h: Unit | None) -> Projection:
-    def side(u: Unit | None) -> tuple[float, float, float | None, tuple]:
-        if u is None:
-            return 0.0, 0.0, 0.0, ()
-        if u.storage_gb is None or u.storage_type is None or not u.region:
-            raise ValueError("volume size, type or region unknown")
-        gb = u.storage_gb * u.count
-        s = energy.storage(c.factors, gb / 1000.0, u.storage_type)
-        i = c.factors.region_g_per_kwh(u.region)
-        price = c.prices.gb_month(u.region, u.storage_type) if c.prices else None
-        usd = None if price is None else gb * price * 12  # unknown cost, known carbon
-        return s.kwh, energy.kg_co2e(s.kwh, i.value), usd, (*s.provenance, i.provenance)
-
-    try:
-        bk, bg, bu, bp = side(b)
-        hk, hg, hu, hp = side(h)
-    except (FactorNotFound, ValueError) as exc:
-        return _not_quantified(addr, str(exc))
-    before, after = (u.region if u else None for u in (b, h))
-    f_lo, f_hi = uncertainty.around(hg - bg, uncertainty.of_kwh(c.factors, bk, before, hk, after))
-    other = uncertainty.sources(c.factors, before, after)
-    return Projection(
-        address=addr,
-        basis="observed",
-        kg_co2e_yr_factors_low=f_lo,
-        kg_co2e_yr_factors_high=f_hi,
-        kg_co2e_yr_before=bg,
-        kg_co2e_yr_after=hg,
-        kwh_yr_delta=hk - bk,
-        usd_yr_delta=None if hu is None or bu is None else hu - bu,
-        provenance=list(dict.fromkeys((*(hp or bp), *other))),
-    )
 
 
 def _prices(data_dir: Path, ledger: Ledger) -> tuple[Prices | None, str | None]:
@@ -547,8 +534,14 @@ class Gate:
                 payload={"problem": str(exc)},
                 detail={"configuration_refused": True},
             )
-            ledger.close()
+            self._seal(ledger, "refused")
             raise
+
+    def _seal(
+        self, ledger: Ledger, status: str, factors: Factors | None = None, head_sha: str = ""
+    ) -> None:
+        about = About(status, self.repo or "local", self.pr, head_sha)
+        evidence.seal(ledger, "evaluate", self.s, self.clock(), about, factors)
 
     def run(self) -> GateRun:
         with tempfile.TemporaryDirectory(prefix="eg-gate-") as tmp:
@@ -577,7 +570,7 @@ class Gate:
                 payload={"untrusted_inputs": untrusted},
                 detail={"untrusted_inputs": len(untrusted), "ci": True},
             )
-            ledger.close()
+            self._seal(ledger, "refused")
             raise UntrustedInput("; ".join(untrusted))
         return run_dir, ledger
 
@@ -598,6 +591,8 @@ class Gate:
             prices=prices,
             origin=s.data_origin,
             now=started,
+            suppressions=s.suppressions(),
+            config_sources=config_sources,
         )
         if price_problem:
             c.notes.append(price_problem)
@@ -1057,7 +1052,7 @@ class Gate:
             blocks = [b for b in map(written.block, dict.fromkeys(parts)) if b is not None]
             if blocks:
                 c.sources[in_project(project.name, ch.address)] = blocks
-        projections: list[Projection] = []
+        facts: list[Fact] = []
         observed: dict[str, pj.Observed | None] = {}
         machines: list[PredictedMachine] = []
         for ch in relevant:
@@ -1066,48 +1061,38 @@ class Gate:
             assert unit is not None
             gaps = {*(b.missing if b else ()), *(h.missing if h else ())}
             gaps |= {"region"} if any(u is not None and not u.region for u in (b, h)) else set()
-            if gaps:
-                reason = "unknown: " + ", ".join(sorted(gaps))
-                projections.append(_not_quantified(ch.address, reason))
-                continue
-            if unit.tf_type in diff_collector.STORAGE_TYPES:
-                projections.append(_storage_projection(c, ch.address, b, h))
-                continue
-            if any(
-                u is not None and u.nodes for u in (b, h)
-            ):  # telemetry is of one kind of machine
-                projections.append(
-                    fleet.project(
-                        ch.address, _fleet(b), _fleet(h), c.factors, c.policy.gate, c.prices
-                    )
-                )
-                continue
-            sized = any(u is not None and u.several_sizes for u in (b, h))
-            measured = b is not None and not sized and c.alone
-            if h is not None and not sized and c.alone and (m := _machine(h)):
-                machines.append(m)
-            types = {u.instance_type for u in (b, h) if u is not None}
-            obs = _observed(c, s.data_dir, unit, types) if measured else None
-            observed[ch.address] = obs
-            projections.append(
-                pj.project(
-                    ch.address,
-                    _state(b),
-                    _state(h),
-                    obs,
-                    c.factors,
-                    c.policy.gate,
-                    c.prices,
+            before, after, load = _side(b), _side(h), None
+            stored = unit.tf_type in diff_collector.STORAGE_TYPES
+            if gaps or stored:
+                pass
+            elif any(u is not None and u.nodes for u in (b, h)):
+                # Telemetry is of one kind of machine.
+                before = _as_group(before, b.role if b else "")
+                after = _as_group(after, h.role if h else "")
+            else:
+                sized = any(u is not None and u.several_sizes for u in (b, h))
+                measured = b is not None and not sized and c.alone
+                if h is not None and not sized and c.alone and (m := _machine(h)):
+                    machines.append(m)
+                types = {u.instance_type for u in (b, h) if u is not None}
+                obs = _observed(c, s.data_dir, unit, types) if measured else None
+                observed[ch.address] = obs
+                if obs is not None:
+                    load = Load(cpu=obs.u_cpu, gpu=obs.u_gpu, cpu_p95=obs.p95_cpu)
+            facts.append(
+                Fact(
+                    address=ch.address,
+                    project=project.name,
+                    kind="storage" if stored else "compute",
+                    missing=sorted(gaps),
+                    before=before,
+                    after=after,
+                    observed=load,
+                    **diff_collector.environments(b, h),  # type: ignore[arg-type]
                 )
             )
-        projections = [
-            p.model_copy(
-                update=diff_collector.environments(
-                    found.before.get(p.address), found.after.get(p.address)
-                )
-            )
-            for p in projections
-        ]
+        projections = [figures.figure(f, c.factors, c.policy.gate, c.prices) for f in facts]
+        c.facts += facts
         suggestions: list[GateSuggestion] = []
         if suggest is not None:
             try:
@@ -1296,22 +1281,18 @@ class Gate:
                         },
                     )
                     continue
-                kg = pj.energy_kg(factors, state, u, u_gpu).kg
-                delta = kg - p.kg_co2e_yr_after
-                low = high = None
-                basis = p.basis
-                if p.basis == "assumed":
-                    # The band of the head's type on both sides: the work is the same.
-                    lo_u, _, hi_u = pj.assumed_loads(factors, unit.instance_type, gate_cfg)
-                    low = pj.energy_kg(factors, state, lo_u, lo_u).kg - (
-                        p.kg_co2e_yr_after_low or 0.0
-                    )
-                    high = pj.energy_kg(factors, state, hi_u, hi_u).kg - (
-                        p.kg_co2e_yr_after_high or 0.0
-                    )
-                f_low, f_high = pj.factor_range(
-                    factors, (head_state, u_cpu, u_gpu), (state, u, u_gpu)
+                fact = SavingFact(
+                    ledger_event_id=0,  # until it is in the ledger
+                    address=p.address,
+                    project=project.name,
+                    before=_of(head_state),
+                    after=_of(state),
+                    cpu_before=u_cpu,
+                    cpu_after=u,
+                    gpu=u_gpu,
                 )
+                delta, low, high, f_low, f_high = figures.saving(fact, p, factors, gate_cfg)
+                basis = p.basis
                 event = c.ledger.append(
                     state=STATE,
                     kind="decision",
@@ -1336,6 +1317,7 @@ class Gate:
                         **({"project": project.name} if project.name else {}),
                     },
                 )
+                c.savings.append(fact.model_copy(update={"ledger_event_id": event.seq}))
                 out.append(
                     GateSuggestion(
                         address=p.address,
@@ -1381,6 +1363,26 @@ class Gate:
         )
 
     # ---- result ----------------------------------------------------------------------------
+
+    def _keep_inputs(
+        self, c: _Ctx, run_dir: Path, shown: set[int | None], reason: str | None
+    ) -> None:
+        """What the result is made from, for the evidence and a replay (ADR-0053)."""
+        inputs = RunInputs(
+            policy=c.policy.raw,
+            suppressions=c.suppressions,
+            policy_source=c.config_sources["policy"],
+            suppressions_source=c.config_sources["suppressions"],
+            factors_version=c.factors.version,
+            factors_sha256=c.factors.sha256,
+            methodology_version=METHODOLOGY_VERSION,
+            data_origin=self.s.data_origin,
+            prices=figures.prices_of(c.prices, c.facts),
+            facts=c.facts,
+            savings=[x for x in c.savings if x.ledger_event_id in shown],
+            reason=reason,
+        )
+        evidence.write(run_dir / evidence.INPUTS, inputs)
 
     def _record(self, c: _Ctx, projections: list[Projection]) -> int:
         """One event holds every projection, so a published figure names it (invariant 4)."""
@@ -1449,8 +1451,7 @@ class Gate:
                 reason = f"{len(failed)} of {len(outcomes)} projects could not be evaluated"
         no_comment = not reason and not told and all(o.nothing for o in outcomes)
         event_id = self._record(c, projections) if any(o.projections for o in outcomes) else None
-        reason = reason or coverage_gap(projections, gate_cfg)
-        prior = "not_evaluated" if reason else "pass"
+        self._keep_inputs(c, run_dir, {g.ledger_event_id for g in suggestions}, reason)
         source: PlanSource = self.plans.source if self.plans else "sandbox"
         evaluated = GateResult(
             pr_number=self.pr,
@@ -1483,19 +1484,9 @@ class Gate:
             assumed_band=tuple(float(x) for x in gate_cfg["assumed_utilisation_band"]),
             assumed_gpu=float(gate_cfg["assumed_gpu_utilisation"]),
         )
-        dirs = approval.directories(evaluated)
-        status, why, totals = verdict(prior, projections, gate_cfg, dirs)
-        reason = reason or why
-        net, low, high = totals.net, totals.low, totals.high
-        evaluated = evaluated.model_copy(
-            update={
-                "status": status,
-                "net_kg_co2e_yr": net,
-                "net_kg_co2e_yr_low": low,
-                "net_kg_co2e_yr_high": high,
-                "exceeded": approval.reached(status, projections, gate_cfg, dirs),
-            }
-        )
+        judged = judge(evaluated, gate_cfg, reason)
+        evaluated, reason, status = judged.result, judged.reason, judged.result.status
+        net = evaluated.net_kg_co2e_yr
         measurement = tracker.stop()
         runtime_s = time.monotonic() - t0
         energy_wh = measurement.energy_kwh * 1000 if measurement else None
@@ -1517,19 +1508,10 @@ class Gate:
         )
         result = evaluated
         if status == "ack_required" and self.scm is not None and self.pr:
-            need = approval.needs(projections, gate_cfg, dirs)
+            need = approval.needs(projections, gate_cfg, judged.dirs)
             given = accept(c.ledger, self.scm, self.pr, gate_cfg, need, head_sha, net, STATE)
-            if given.by:
-                status = accepted_status(prior)
-            result = evaluated.model_copy(
-                update={
-                    "status": status,
-                    "accepted_by": given.by,
-                    "accepted_reason": given.reason,
-                    "accepted_how": given.how,
-                    "not_accepted": given.not_enough,
-                }
-            )
+            result = accepted(judged, given.by, given.reason, given.how, given.not_enough)
+            status = result.status
         comment = None
         if not no_comment:
             comment = reporter.gate_comment(
@@ -1568,9 +1550,14 @@ class Gate:
         c.ledger.append(
             state=status.upper(),
             kind="transition",
-            detail={"status": status, "net_kg_co2e_yr": net, "low": low, "high": high},
+            detail={
+                "status": status,
+                "net_kg_co2e_yr": net,
+                "low": result.net_kg_co2e_yr_low,
+                "high": result.net_kg_co2e_yr_high,
+            },
         )
-        c.ledger.close()
+        self._seal(c.ledger, status, c.factors, head_sha)
         failing = conclusion(status, gate_cfg) == "failure"
         exit_code = 1 if failing and self.scm is not None else 0
         return GateRun(result, comment, run_dir, exit_code, url, c.notes, failing)

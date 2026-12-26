@@ -140,7 +140,8 @@ emissiongate gate --estate-dir . --base <main commit> --head <PR commit> \
 15. **Set the check.** The job's pass or fail is the check on the PR. Whether a red check blocks merging
     is the team's own branch-protection setting. The gate never pushes to the branch, approves or merges.
 16. **Keep the evidence.** The run's ledger and prediction are uploaded as an Actions artefact named
-    `emissiongate-gate-<PR number>`, kept for 90 days. Then the runner is deleted.
+    `emissiongate-gate-<PR number>`, kept for 90 days. Then the runner is deleted. How to check that record,
+    and how to keep it longer: [EVIDENCE.md](EVIDENCE.md).
 
 ## How the check is decided
 

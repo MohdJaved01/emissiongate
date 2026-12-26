@@ -150,6 +150,14 @@ def reached(
     return exceeded(projections, gate_cfg, dirs, WARN if status == "pass_with_warning" else ACK)
 
 
+def _once(groups: Sequence[Group]) -> tuple[Group, ...]:
+    """Each group once. GitHub does not tell Sam from sam."""
+    out: dict[tuple, Group] = {}
+    for g in groups:
+        out.setdefault((tuple(u.casefold() for u in g.users), g.teams), g)
+    return tuple(out.values())
+
+
 def needs(projections: Sequence[Projection], gate_cfg: Mapping, dirs: Dirs) -> Needs:
     """What the policy asks of whoever accepts: always, and for each rule with a resource that
     grows."""
@@ -168,7 +176,7 @@ def needs(projections: Sequence[Projection], gate_cfg: Mapping, dirs: Dirs) -> N
     ]
     return Needs(
         separation_of_duties=any(a.get("separation_of_duties") for a in asked),
-        approvers=tuple(dict.fromkeys(groups)),
+        approvers=_once(groups),
         min_reason_chars=max([1, *(int(a.get("min_reason_chars") or 1) for a in asked)]),
         tickets=tuple(dict.fromkeys(a["ticket"] for a in asked if a.get("ticket"))),
     )
@@ -202,14 +210,19 @@ def problems(need: Needs, claim: Claim) -> list[str]:
     for group in need.approvers:
         if not group.has(claim.by, claim.teams):
             out.append(f"only {group} can accept it")
-    if not _long_enough(claim.reason, need.min_reason_chars):
+    return out + reason_problems(need, claim.reason)
+
+
+def reason_problems(need: Needs, reason: str) -> list[str]:
+    """Those of `problems` that are about the reason alone."""
+    out = []
+    if not _long_enough(reason, need.min_reason_chars):
         out.append(_length(need.min_reason_chars))
-    out += [
+    return out + [
         f"the reason must name a ticket like `{t}`"
         for t in need.tickets
-        if not _has_ticket(claim.reason, t)
+        if not _has_ticket(reason, t)
     ]
-    return out
 
 
 def describe(need: Needs) -> list[str]:
@@ -219,6 +232,19 @@ def describe(need: Needs) -> list[str]:
     if need.min_reason_chars > 1:
         out.append(_length(need.min_reason_chars))
     return out + [f"the reason must name a ticket like `{t}`" for t in need.tickets]
+
+
+NO_ANSWER = "the platform did not answer who accepted, or whether they may"
+_GLASS = "break-glass is for the people the policy names, with a full reason"
+
+
+def refusals(gate_cfg: Mapping, need: Needs, claim: Claim, is_glass: bool) -> list[str]:
+    """Why this does not let the increase through, by the ordinary label or by break-glass; none
+    if it does. The gate and a replay both ask here."""
+    if not is_glass:
+        return problems(need, claim)
+    through = let_through(BreakGlass.of(gate_cfg), claim, need.min_reason_chars)
+    return [] if through else [_GLASS]
 
 
 def let_through(bg: BreakGlass, claim: Claim, min_reason_chars: int) -> bool:

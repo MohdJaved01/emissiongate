@@ -15,9 +15,10 @@ import build
 import pytest
 
 from emissiongate.agents import diff_collector
-from emissiongate.core import energy, fleet, planjson, runs
+from emissiongate.contracts import Fact
+from emissiongate.core import energy, figures, planjson, runs
 from emissiongate.core.factors import Factors
-from emissiongate.orchestrator.gate import _fleet
+from emissiongate.orchestrator.gate import _side
 
 PLANS = Path(__file__).resolve().parent / "plans"
 GATE = {"assumed_utilisation_band": [0.10, 0.90], "assumed_gpu_utilisation": 0.50}
@@ -56,7 +57,8 @@ def problem(u: diff_collector.Unit, factors: Factors) -> str | None:
         energy.storage(factors, u.storage_gb / 1000, u.storage_type)
         factors.region_g_per_kwh(u.region)
         return None
-    p = fleet.project(u.address, None, _fleet(u), factors, GATE)
+    fact = Fact(address=u.address, kind="compute", after=_side(u))
+    p = figures.figure(fact, factors, GATE, None)
     return None if p.quantified else p.reason
 
 

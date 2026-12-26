@@ -4,6 +4,27 @@ What changes for people who use EmissionGate. Versions follow [semantic versioni
 before 1.0 a minor version may break things, and says so here. A release cannot be made without a section
 in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
+## [Unreleased]
+
+What a run leaves behind can be checked, made again, signed and kept ([EVIDENCE.md](docs/EVIDENCE.md)). Evaluate and publish must be the same version.
+
+### Added
+
+- **`evidence.json`** in every run: the hash of everything it left, of the plans it read, and the image that ran. `emissiongate evidence verify` finds any difference.
+- **A chained ledger.** `emissiongate ledger verify` finds a changed, removed or inserted event.
+- **`emissiongate gate --replay DIR`** makes a stored result again, to the last digit, from the new `inputs.json`. That file has the facts behind the figures and the prices that were
+  used, never the plan.
+- **`emissiongate evidence export`** gives JSON Lines for a log system, with every acceptance and every use of break-glass.
+- **`emissiongate evidence pseudonymise`** makes a copy without names and reasons, for storage that nobody can delete from.
+- In the Action: `command: evidence`, `pseudonym-key` and `retention-days`. An example workflow signs the evidence and stores it in S3 with Object Lock. **It has not been tried on a real
+  bucket yet.**
+
+### Changed
+
+- The artefact of publish now has a copy of the evaluation in `evaluation/`.
+- `calibrate` and `reconcile` need a new directory for `--out`. They used to add to the ledger that was there.
+- `emissiongate ledger verify` cannot check ledgers of 0.5.0 and before: they have no chain.
+
 ## [0.5.0]
 
 A policy can say who accepts an increase, and an organisation's policy holds in every repository. Evaluate and publish must be the same

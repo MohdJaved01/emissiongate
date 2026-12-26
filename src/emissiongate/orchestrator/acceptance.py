@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal
 
-from emissiongate.core.approval import BreakGlass, Claim, Needs, let_through, problems
+from emissiongate.core.approval import NO_ANSWER, BreakGlass, Claim, Needs, refusals
 from emissiongate.core.ledger import Ledger
 from emissiongate.tools.scm import Scm, ScmError
 
@@ -94,28 +94,26 @@ def accept(
                 tool=f"{scm.kind}.acceptance",
                 detail={"label": label, "reason": str(exc)[:300]},
             )
-            not_enough.append("the platform did not answer who accepted, or whether they may")
+            not_enough.append(NO_ANSWER)
             continue
         if claim is None:
             continue
-        if is_glass:
-            wrong = (
-                []
-                if let_through(glass, claim, need.min_reason_chars)
-                else ["break-glass is for the people the policy names, with a full reason"]
-            )
-        else:
-            wrong = problems(need, claim)
+        wrong = refusals(gate_cfg, need, claim, is_glass)
         ledger.append(
             state=state if wrong else "ACCEPTED",
             kind="human_gate",
             detail={
                 "gate": "break-glass" if is_glass else "carbon acknowledgement",
                 "accepted_by" if not wrong else "not_accepted_from": claim.by,
-                "reason": claim.reason[:500],
+                "reason": claim.reason,
+                # What the rules were asked with, so that a replay can ask them again (ADR-0053).
+                "by_author": claim.by.casefold() == claim.author.casefold()
+                if claim.author
+                else None,
+                "teams": " ".join(sorted(claim.teams)),
                 "head_sha": head_sha,
                 "net_kg_co2e_yr": net,
-                "problems": "; ".join(wrong)[:500],
+                "problems": "; ".join(wrong),
             },
         )
         if not wrong:

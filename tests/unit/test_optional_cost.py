@@ -9,7 +9,8 @@ import yaml
 
 from emissiongate.agents import reporter
 from emissiongate.config import PACKAGE_DATA, load_settings
-from emissiongate.contracts import GateResult, Projection, ResourceChange
+from emissiongate.contracts import Fact, GateResult, Projection, ResourceChange
+from emissiongate.core import figures
 from emissiongate.core import projection as pj
 from emissiongate.core.factors import Factors
 from emissiongate.core.prices import Prices, synthetic
@@ -152,7 +153,6 @@ def test_the_comment_says_when_the_grid_was_not_varied() -> None:
 
 
 def test_storage_carbon_does_not_need_a_price() -> None:
-    from types import SimpleNamespace
 
     from emissiongate.agents.diff_collector import Unit
     from emissiongate.orchestrator import gate
@@ -171,7 +171,7 @@ def test_storage_carbon_does_not_need_a_price() -> None:
     unit = Unit(**{k: v for k, v in known.items() if k in fields})
     table = synthetic({}, {"gp3": 0.08})
     priced, unpriced = (
-        gate._storage_projection(SimpleNamespace(factors=FACTORS, prices=p), "v", None, unit)  # type: ignore[arg-type]
+        figures.figure(Fact(address="v", kind="storage", after=gate._side(unit)), FACTORS, GATE, p)
         for p in (table, None)
     )
     assert priced.quantified and unpriced.quantified
