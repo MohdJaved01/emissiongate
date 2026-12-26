@@ -53,12 +53,12 @@ cosign verify ghcr.io/mohdjaved01/emissiongate@sha256:DIGEST \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 # the wheel and the sdist, after downloading them from the release
-gh attestation verify emissiongate-0.2.0-py3-none-any.whl --repo MohdJaved01/emissiongate \
+gh attestation verify emissiongate-0.3.0-py3-none-any.whl --repo MohdJaved01/emissiongate \
   --signer-workflow MohdJaved01/emissiongate/.github/workflows/release.yml
 sha256sum --check --ignore-missing SHA256SUMS
 
 # the release itself: its tag, its commit and every file in it (GitHub's own signature)
-gh release verify v0.2.0 --repo MohdJaved01/emissiongate
+gh release verify v0.3.0 --repo MohdJaved01/emissiongate
 ```
 
 The files `image-amd64.cdx.json` and `image-arm64.cdx.json` in a release list what is in the image (CycloneDX). They are

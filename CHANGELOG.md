@@ -57,6 +57,13 @@ The gate reads infrastructure code as people write it. Evaluate and publish must
 - A group's launch template is found when a module names it through a local, an output or a `dynamic` block.
 - A group whose launch template has a protected tag gets no suggestion. This includes tags for instances and a provider's `default_tags`.
 
+### Known problem
+
+- The gate stops with an error, and the check fails, when a pull request adds or enlarges an Auto Scaling group that may get a
+  schedule suggestion (`Environment` is `dev`, `test` or `staging`) in a region outside this list: `us-east-1`, `us-east-2`,
+  `us-west-1`, `us-west-2`, `ca-central-1`, `eu-west-1`, `eu-west-2`, `eu-west-3`, `eu-central-1`, `eu-north-1`, `ap-south-1`,
+  `ap-southeast-1`, `ap-northeast-1`. 0.2.0 has the same problem. It will be fixed in the next version.
+
 ## [0.2.0]
 
 The first release: the pull-request gate as something you can install. It is not yet for production use; see
