@@ -4,7 +4,7 @@ What changes for people who use EmissionGate. Versions follow [semantic versioni
 before 1.0 a minor version may break things, and says so here. A release cannot be made without a section
 in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
-## [Unreleased]
+## [0.5.0]
 
 A policy can say who accepts an increase, and an organisation's policy holds in every repository. Evaluate and publish must be the same
 version.
@@ -30,6 +30,10 @@ version.
 - A suppression needs an `owner`, a `reason` and a last day, `until`. The comment says when one has ended.
 - `policy.yaml` and `suppressions.yaml` are read strictly. A copy of the whole `policy.yaml` must lose `gate.watch_paths`, which did nothing.
 - The sweep's prompts no longer contain free text from tags, names or errors.
+
+### Fixed
+
+- A GitHub token stored with a line break could end up in the run's ledger, as part of an error message. Such a token is now refused.
 
 ## [0.4.0]
 
