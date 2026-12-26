@@ -102,6 +102,18 @@ def test_an_organisation_can_leave_room() -> None:
         merged(org, "gate: {ack_kg_co2e_yr: 501}")
     with pytest.raises(ConfigError, match=r"limits\.ack_kg_co2e_yr is below"):
         merged(ORG + "\nlimits: {ack_kg_co2e_yr: 49}", "")
+    with pytest.raises(ConfigError, match="below the 100 in force"):  # the package's
+        merged("limits: {ack_kg_co2e_yr: 50}", "")
+
+
+@pytest.mark.parametrize("path", ["envs/prod/**", "envs/*", "envs/prod?", "envs/[ab]"])
+def test_a_rule_that_could_never_match_is_refused(path: str) -> None:
+    with pytest.raises(ConfigError, match="not a pattern"):
+        config(f"gate: {{rules: [{{name: x, paths: ['{path}'], ack_kg_co2e_yr: 0}}]}}")
+    with pytest.raises(ConfigError, match="it is empty"):
+        config("gate: {rules: [{name: x, environments: [' '], ack_kg_co2e_yr: 0}]}")
+    said = config("gate: {rules: [{name: x, environments: ['prod '], ack_kg_co2e_yr: 0}]}")
+    assert said.gate.rules[0].environments == ["prod"]  # as the tag is read
 
 
 def test_separation_of_duties_stays_once_it_is_asked() -> None:

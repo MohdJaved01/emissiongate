@@ -26,7 +26,7 @@ An acceptance that is not enough is recorded with the reason, and the comment an
 has accepted.
 
 **Teams need a token of their own.** `github.token` cannot read team members. The publish step takes `members-token`, used for that one question.
-Without it GitHub answers "not found", which counts as "not a member".
+Without it GitHub refuses the question, and nobody counts as a member.
 
 ## Not chosen
 

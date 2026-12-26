@@ -1087,6 +1087,38 @@ GLASS = "gate: {break_glass: {users: [alice]}}"
 
 
 @respx.mock
+def test_break_glass_on_what_has_no_figure_says_so(tmp_path: Path) -> None:
+    api = Api(author="alice")
+    api.accepted_by_alice("eg/break-glass", "Incident: capacity for the failover")
+    doc = _evaluation(environment="prod")
+    one = doc["result"]["projections"][0]
+    gap = one | {"address": "aws_instance.x", "quantified": False, "reason": "no factor"}
+    doc["result"]["projections"].append(gap)
+    repo = _config(tmp_path, "gate: {min_coverage: 0.8, break_glass: {users: [alice]}}")
+    run = _publish(tmp_path, _artefact(tmp_path, doc), config_repo=repo)
+    assert (run.status, run.conclusion) == ("not_evaluated", "failure")
+    assert "at merge time: ⚪ not evaluated" in api.comments[0]
+    assert "is let through by break-glass, by @alice" in api.comments[0]
+
+
+@pytest.mark.parametrize("bad", ["secret-value\n", "secret-value\r\n", "secret value", "sécret"])
+def test_a_token_is_never_quoted_by_an_error(bad: str) -> None:
+    for tokens in ({"token": bad}, {"token": "x", "members_token": bad}):
+        with pytest.raises(ScmError) as exc:
+            GitHub(repo=REPO, **tokens)
+        assert "cret" not in str(exc.value) and "TOKEN" in str(exc.value)
+
+
+@respx.mock
+def test_an_error_of_the_http_library_gives_only_its_type(monkeypatch) -> None:
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    respx.get(TEAM).mock(side_effect=httpx.LocalProtocolError("Illegal header b'Bearer secret'"))
+    with pytest.raises(ScmError, match=r"LocalProtocolError$") as exc:
+        GitHub("x", REPO, members_token="y").member("leads", "alice")
+    assert "secret" not in str(exc.value)
+
+
+@respx.mock
 def test_break_glass_is_recorded_and_shown(tmp_path: Path) -> None:
     """The author of a change in production, alone in an incident."""
     api = Api(author="alice")

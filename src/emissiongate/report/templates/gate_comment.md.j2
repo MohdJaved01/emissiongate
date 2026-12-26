@@ -31,7 +31,7 @@
 {% endif %}
 
 {% if r.status == "not_evaluated" %}
-This pull request was **not evaluated**: {{ reason | text(400) }}.{% if unevaluated_conclusion == "neutral" %} The check passes as neutral; other CI owns syntax errors.{% else %} The check fails until it can be evaluated (`gate.not_evaluated_conclusion`).{% endif %}{% if r.accepted_by %} The increase of the projects that were evaluated is accepted by @{{ r.accepted_by | checked_login }}: “{{ r.accepted_reason | text(500) }}”.{% endif %}
+This pull request was **not evaluated**: {{ reason | text(400) }}.{% if unevaluated_conclusion == "neutral" %} The check passes as neutral; other CI owns syntax errors.{% else %} The check fails until it can be evaluated (`gate.not_evaluated_conclusion`).{% endif %}{% if r.accepted_by %} The increase of the projects that were evaluated is {% if r.accepted_how == "break_glass" %}let through by break-glass, by{% else %}accepted by{% endif %} @{{ r.accepted_by | checked_login }}: “{{ r.accepted_reason | text(500) }}”.{% endif %}
 
 {% endif %}
 {% if r.status != "not_evaluated" or r.projects or quantified %}

@@ -25,6 +25,7 @@ version.
 - **In production the author can no longer accept their own increase**, and neither where a resource has no readable `Environment` tag. If you work alone,
   [replace the rule](examples/policies/one-person/config.yml).
 - **A repository can no longer raise what its organisation set.** Add `limits` to the organisation's file to leave room.
+  Changed code that its list of projects leaves out is then "not evaluated".
 - A reason needs at least 10 characters.
 - A suppression needs an `owner`, a `reason` and a last day, `until`. The comment says when one has ended.
 - `policy.yaml` and `suppressions.yaml` are read strictly. A copy of the whole `policy.yaml` must lose `gate.watch_paths`, which did nothing.

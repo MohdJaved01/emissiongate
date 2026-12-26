@@ -182,6 +182,7 @@ class _Ctx:
     origin: DataOrigin | None = None  # what the workflow declares
     links: dict[str, str | None] = field(default_factory=dict)  # entries that were not exported
     left_out: bool = False  # whether a note says that something was not evaluated
+    unseen: str | None = None  # changed code of no project, where that is more than a note
     sources: dict[str, list[SourceBlock]] = field(default_factory=dict)
     # Telemetry and suggestions find a resource by its name. In several projects the same name can
     # be two resources, and one file can be the code of several.
@@ -264,6 +265,16 @@ def _left_out(selection: projects.Selection) -> list[str]:
         some = ", ".join(selection.absent[:3]) + (", ..." if n > 3 else "")
         out.append(f"{n} listed project{'s have' if n > 1 else ' has'} no configuration ({some})")
     return out
+
+
+def _unseen(s: Settings, selection: projects.Selection) -> str | None:
+    """Why changes that belong to no project leave the pull request not evaluated, or None: a
+    repository's list of projects may leave code out. Not below an organisation's file, whose rules
+    the list would switch off (ADR-0047)."""
+    if s.projects and not (selection.orphans and s.org_config is not None):
+        return None
+    what = "; ".join(_left_out(selection))
+    return f"{what}; list the projects in .emissiongate/config.yml" if what else None
 
 
 def _ledger_history(c: _Ctx, ws: tf.Workspace, start: int, agent: str, **detail: object) -> int:
@@ -676,13 +687,10 @@ class Gate:
         if len(selection.projects) > MAX_PLANS:
             return finish([], reason=f"it changes more than {MAX_PLANS} projects")
         outcomes = [self._planned(c, s, cfg, p, texts, trees) for p in selection.projects]
-        what = _left_out(selection)
-        if what and s.projects:  # the repository says what its projects are
-            c.notes += what
-        reason = "; ".join(what) if not s.projects else ""  # changes nobody looked at
-        if reason:
-            reason += "; list the projects in .emissiongate/config.yml"
-        return finish(outcomes, reason=reason or None, told=bool(selection.orphans))
+        reason = _unseen(s, selection)
+        if not reason:
+            c.notes += _left_out(selection)
+        return finish(outcomes, reason=reason, told=bool(selection.orphans))
 
     def _planned(
         self,
@@ -904,7 +912,7 @@ class Gate:
             given = {n for n, _ in sets}
             missing = [p for p in need if p.stem not in given]
             outcomes += [Outcome(p, reason="there is no plan for it") for p in missing]
-        return finish(outcomes, told=c.left_out)
+        return finish(outcomes, reason=c.unseen, told=c.left_out)
 
     def _is_of(self, c: _Ctx, found: diff_collector.Comparison, folder: str) -> bool:
         return any(locate.declares(f, found.config, folder) for f in (c.head_files, c.base_files))
@@ -924,8 +932,9 @@ class Gate:
             c.left_out = True
             return ()
         found = projects.select(s.projects, c.base_files, c.head_files, names, c.links)
-        what = _left_out(found)
-        c.notes += what
+        c.unseen = _unseen(s, found)
+        if not c.unseen:
+            c.notes += _left_out(found)
         c.left_out = bool(found.orphans)
         return found.projects
 

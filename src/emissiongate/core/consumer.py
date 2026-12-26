@@ -272,11 +272,13 @@ def merge(
     if own is not None and own.limits is not None:
         raise ConfigError("`limits` belongs in an organisation's configuration")
     if org is not None:
-        for key in ("warn_kg_co2e_yr", "ack_kg_co2e_yr"):
-            limit, value = getattr(org.limits, key, None), getattr(org.gate, key)
-            if None not in (limit, value) and limit < value:
-                raise ConfigError(f"limits.{key} is below the organisation's own gate.{key}")
         _apply(policy, org)
+        for key in ("warn_kg_co2e_yr", "ack_kg_co2e_yr"):
+            limit, value = getattr(org.limits, key, None), policy["gate"][key]
+            if limit is not None and limit < value:
+                raise ConfigError(
+                    f"limits.{key} is below the {value:g} in force; set gate.{key} as well"
+                )
     if own is not None:
         if org is not None and (wrong := _beyond(policy, org, own)):
             raise ConfigError("; ".join(wrong[:20]))

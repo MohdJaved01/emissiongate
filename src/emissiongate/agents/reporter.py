@@ -28,7 +28,8 @@ GLASS = ("🚨", "increase let through by break-glass")
 
 
 def _status(result: GateResult) -> tuple[str, str]:
-    return GLASS if result.accepted_how == "break_glass" else STATUS[result.status]
+    glass = result.status == "accepted" and result.accepted_how == "break_glass"
+    return GLASS if glass else STATUS[result.status]
 
 
 def _asked(result: GateResult, gate_cfg: dict) -> list[str]:

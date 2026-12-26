@@ -12,9 +12,9 @@ to ask about it.
 
 ## Decision
 
-- **`gate.min_coverage`** is the share of the changed resources with an energy use of their own that must have a figure. Below it the pull request is
-  "not evaluated" and says so; the figures there are, are still shown. Resources whose energy follows their use, which a plan does not say, are not
-  counted. The package asks for nothing (0), because what an organisation can reach depends on what it runs.
+- **`gate.min_coverage`** is the share of the changed resources of a kind the gate can measure that must have a figure. Below it the pull request is
+  "not evaluated" and says so; the figures there are, are still shown. Every other type is not counted: those whose
+  energy follows their use, and those the gate cannot read yet, such as `aws_emr_cluster`. The comment lists them as not assessed. The package asks for nothing (0), because what an organisation can reach depends on what it runs.
 - An increase that is above a threshold still needs an acceptance, and an acceptance does not make up for missing coverage.
 - **The plan's `on_error` key is not added.** `gate.not_evaluated_conclusion` is that key, and its default stays `failure`: ADR-0022 decided this after the
   plan was written.

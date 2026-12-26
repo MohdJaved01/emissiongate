@@ -75,6 +75,23 @@ Label = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,49}$")]
 Ticket = Annotated[str, Field(pattern=r"^[A-Za-z0-9_/-]*#[A-Za-z0-9_/-]*$", max_length=50)]
 
 
+def _trimmed(value: str) -> str:
+    """As the tag it is compared with, or a rule would never match."""
+    if not value.strip():
+        raise ValueError("it is empty")
+    return value.strip()
+
+
+def _directory(path: str) -> str:
+    if set(path) & set("*?["):
+        raise ValueError("it must be a directory, which covers all below it, not a pattern")
+    return path
+
+
+Environment = Annotated[Name, AfterValidator(_trimmed)]
+Directory = Annotated[Path, AfterValidator(_directory)]
+
+
 class Approvers(Strict):
     """One of these must be the person who accepts."""
 
@@ -107,10 +124,10 @@ class Rule(Strict):
     """Stricter for some environments, some directories, or both. Rules only add up."""
 
     name: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,49}$")]
-    environments: Annotated[list[Name], Field(min_length=1)] | None = Field(
+    environments: Annotated[list[Environment], Field(min_length=1)] | None = Field(
         None, description="Values of the `Environment` tag, in any case."
     )
-    paths: Annotated[list[Path], Field(min_length=1)] | None = Field(
+    paths: Annotated[list[Directory], Field(min_length=1)] | None = Field(
         None, description="Directories of projects, with all below them; `.` is everything."
     )
     warn_kg_co2e_yr: KgPerYear | None = None
@@ -153,7 +170,7 @@ class Gate(Strict):
     )
     min_coverage: Share | None = Field(
         None,
-        description="Share of the changed resources with an energy use of their own that must have "
+        description="Share of the changed resources of a kind the gate can measure that must have "
         "a figure. Below it the change counts as not evaluated.",
     )
     assumed_utilisation_band: Annotated[list[Share], Field(min_length=2, max_length=2)] | None = (

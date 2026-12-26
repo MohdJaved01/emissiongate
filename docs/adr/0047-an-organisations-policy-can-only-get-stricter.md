@@ -16,6 +16,8 @@ before it was in force.
 - **What an organisation's file sets is the limit.** A repository's file can lower a threshold, ask for more coverage, assume a higher
   GPU load and add rules. It cannot do the opposite. `limits` in the organisation's file leaves room where the organisation wants it.
 - **Going past a limit is an error, not a quiet correction**, as for every other mistake in a configuration (ADR-0033).
+- **A repository's list of projects hides nothing from its organisation.** Changed code that no listed project uses is a note (ADR-0039). With an
+  organisation's file in force it makes the pull request "not evaluated".
 - **Rules for a part of a pull request.** `gate.rules` names environments (the `Environment` tag), directories of projects, or both. A rule can
   have its own thresholds and ask more of whoever accepts (ADR-0048). The net change of what a rule covers is compared with the rule's
   threshold, besides the comparison of the whole. So rules only add up, and no order between them has to be explained.
@@ -34,6 +36,7 @@ before it was in force.
 
 ## Consequences
 
+- A threshold that the organisation's file does not set stays the repository's own choice.
 - An organisation that relied on repositories raising its thresholds must add `limits`.
 - A copy of the whole `policy.yaml` of an earlier version is refused if it has `gate.watch_paths`, which never did anything.
 - A pull request without `Environment` tags is treated as production where a rule says so. That is one more reason to tag.

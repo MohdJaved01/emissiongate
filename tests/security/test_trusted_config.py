@@ -334,6 +334,26 @@ def test_an_unusable_configuration_stops_the_gate(tmp_path: Path, files, org, wh
     assert last.kind == "error" and last.detail["configuration_refused"] is True
 
 
+@pytest.mark.parametrize(("org", "status"), [(None, "pass"), ("version: 1\n", "not_evaluated")])
+def test_a_list_of_projects_hides_nothing_from_the_organisation(
+    tmp_path: Path, org: str | None, status: str
+) -> None:
+    """The list says what to plan. It would also say which rules of the organisation apply."""
+    repo = _config_repo(tmp_path, {"config.yml": "version: 1\nprojects: [{dir: envs/dev}]\n"})
+    for name in ("dev", "prod"):
+        (repo / "envs" / name).mkdir(parents=True)
+        (repo / "envs" / name / "main.tf").write_text("locals {}\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "projects")
+    _git(repo, "checkout", "-q", "-b", "pr")
+    _git(repo, "branch", "-f", "main")
+    (repo / "envs" / "prod" / "main.tf").write_text("locals { x = 1 }\n", encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "a change nobody listed")
+    run = _configured_gate(tmp_path, repo, org).run()
+    assert run.result.status == status
+    assert "no project uses 1 of the changed files" in run.comment
+
+
 @pytest.mark.parametrize("path", [".emissiongate/config.yml", ".emissiongate"])
 @pytest.mark.parametrize("mode", ["120000", "160000"])
 def test_a_configuration_that_is_not_a_plain_file_is_refused(

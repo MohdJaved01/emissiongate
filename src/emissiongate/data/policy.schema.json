@@ -173,7 +173,7 @@
           "maximum": 1,
           "minimum": 0,
           "type": "number",
-          "description": "Share of the changed resources with an energy use of their own that must have a figure. Below it the change counts as not evaluated.",
+          "description": "Share of the changed resources of a kind the gate can measure that must have a figure. Below it the change counts as not evaluated.",
           "title": "Min Coverage"
         },
         "assumed_utilisation_band": {

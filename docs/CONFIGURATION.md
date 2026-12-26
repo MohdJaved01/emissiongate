@@ -31,7 +31,7 @@ suppressions:
 | `gate.ack_kg_co2e_yr` | net change per year that needs a human's acknowledgement | 100 |
 | `gate.ack_label` | the label that, with a review, acknowledges | `eg/carbon-accepted` |
 | `gate.not_evaluated_conclusion` | `failure` or `neutral`. GitHub counts `neutral` as passing | `failure` |
-| `gate.min_coverage` | share of the changed resources with an energy use of their own that must have a figure, 0 to 1. Below it: not evaluated | 0 |
+| `gate.min_coverage` | share of the changed resources of a kind the gate can measure that must have a figure, 0 to 1. Below it: not evaluated. Types it cannot read are listed as "not assessed" and not counted | 0 |
 | `gate.approval` | what every acceptance must meet, see [below](#who-may-accept) | a reason of 10 characters |
 | `gate.rules` | stricter for some environments or directories, see [below](#rules-for-a-part) | production: not the author |
 | `gate.break_glass` | who may let an increase through in an incident, see [below](#break-glass) | nobody |
@@ -196,8 +196,9 @@ workflows, pinned like any other dependency:
           # the other inputs stay as they are
 ```
 
-The order is: the package's defaults, then the organisation's file, then the repository's. **A repository can only make it
-stricter**; a file that does not is refused, and the message says which key. To leave room, add limits to the organisation's file:
+The order is: the package's defaults, then the organisation's file, then the repository's. **A repository can only make
+stricter what its organisation's file sets**; a file that loosens it is refused, and the message says which key. What the organisation leaves
+out, a repository may choose, so set `gate.ack_kg_co2e_yr` there. To leave room, add limits to the organisation's file:
 
 ```yaml
 limits:

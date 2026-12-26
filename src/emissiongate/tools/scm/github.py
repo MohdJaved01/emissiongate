@@ -34,6 +34,7 @@ API_URL = re.compile(
 ACTIONS_LOGIN = "github-actions[bot]"
 ACK_PERMISSIONS = frozenset({"admin", "maintain", "write"})
 ACK_REVIEW_STATES = frozenset({"APPROVED", "COMMENTED"})
+TOKEN = re.compile(r"[!-~]+")  # what a header may hold; an error about it would quote the token
 MAX_PAGES = 1000  # stops a server that never ends a list; no real one is this long
 MAX_FILES = 3000  # GitHub lists no more files of a pull request than this, and does not say so
 
@@ -45,6 +46,9 @@ class GitHub:
         """`members_token` only reads team members, which the Actions token may not."""
         if not token:
             raise ScmError("GITHUB_TOKEN is not set in this process's environment")
+        for name, value in (("GITHUB_TOKEN", token), ("EG_MEMBERS_TOKEN", members_token)):
+            if value and not TOKEN.fullmatch(value):
+                raise ScmError(f"{name} has a space or a line break in it; store it again without")
         if not API_URL.fullmatch(api_url):  # the token goes there
             raise ScmError("the GitHub API address must be https, without a user or a query")
         self.repo = repo
@@ -62,7 +66,7 @@ class GitHub:
         )
 
     def _request(self, method: str, path: str, **kwargs: object) -> httpx.Response:
-        last: Exception | None = None
+        last: ScmError | None = None
         for attempt in range(3):  # 1 try + 2 retries (GATE §5)
             try:
                 resp = self._client.request(method, path, **kwargs)  # type: ignore[arg-type]
@@ -74,9 +78,12 @@ class GitHub:
                         resp.status_code,
                     )
                 return resp
-            except (httpx.HTTPError, ScmError) as exc:
+            except httpx.HTTPError as exc:  # its text can quote a header, and so a token
+                last = ScmError(f"{method} {path}: {type(exc).__name__}")
+                time.sleep(1.5 * (attempt + 1))
+            except ScmError as exc:
                 last = exc
-                if isinstance(exc, ScmError) and (exc.status or 0) < 500:
+                if (exc.status or 0) < 500:
                     break
                 time.sleep(1.5 * (attempt + 1))
         raise ScmError(str(last), getattr(last, "status", None))

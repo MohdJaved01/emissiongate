@@ -82,7 +82,8 @@ project whose code, modules or variable files the pull request changes, and post
 - **If one project cannot be evaluated, the check is "not evaluated"** and the other sections are still shown. If their
   increase needs an acknowledgement, the check says that instead. An acknowledgement alone does not make the check pass while a
   project is unread.
-- **Changed code that no project uses** makes the result "not evaluated", unless the projects are listed; then it is a note.
+- **Changed code that no project uses** makes the result "not evaluated", unless the projects are listed; then it is a note. Below an
+  organisation's file it is "not evaluated" also with a list (ADR-0047).
 - **Not available with several projects:** observed loads from telemetry. A directory that several projects use gets no
   suggestions.
 - Each project takes two plans. A file outside a project that its code reads by a computed name is not noticed.
