@@ -18,7 +18,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from emissiongate.agents import diff_collector, reporter
@@ -173,6 +173,7 @@ class _Ctx:
     policy: Policy
     factors: Factors
     prices: Prices | None
+    now: datetime
     notes: list[str] = field(default_factory=list)
     head_files: dict[str, str | None] = field(default_factory=dict)  # the code, by path
     base_files: dict[str, str | None] = field(default_factory=dict)
@@ -290,13 +291,28 @@ def _machine(unit: Unit) -> PredictedMachine | None:
         address=unit.address,
         instance_type=state.instance_type,
         count=state.count,
+        copies=state.copies,
         region=state.region,
         hours_per_year=state.hours_per_year,
         telemetry=rid,
     )
 
 
-def _observed(c: _Ctx, data_dir: Path, unit: Unit) -> pj.Observed | None:
+def _unfit(c: _Ctx, tel: dict, types: set[str | None]) -> str | None:
+    """Why a series that is well formed does not say how busy this resource is now."""
+    gpus = (t for t in types if t and c.factors.has_instance(t))
+    if tel["cpu"] is None:
+        return None
+    if tel["gpu"] is None and any(c.factors.instance(t).value.gpu_count for t in gpus):
+        return "has no gpu series, and the type has a GPU"
+    end = tel["start"] + timedelta(hours=len(tel["cpu"]))
+    days = int(c.policy.thresholds["lookback_days"])
+    if not tel["synthetic"] and end < c.now - timedelta(days=days):  # the demo's clock is made up
+        return f"ends on {end:%Y-%m-%d}, more than {days} days ago"
+    return None
+
+
+def _observed(c: _Ctx, data_dir: Path, unit: Unit, types: set[str | None]) -> pj.Observed | None:
     """Telemetry is found by name, so only for a resource whose name says which one it is."""
     name, rid = unit.name, _telemetry_id(unit)
     if rid is None:
@@ -307,6 +323,8 @@ def _observed(c: _Ctx, data_dir: Path, unit: Unit) -> pj.Observed | None:
         if tel and c.origin and tel["synthetic"] is not (c.origin == "synthetic"):
             is_what = "synthetic" if tel["synthetic"] else "not synthetic"
             tel, problem = None, f"{rid}.json says it is {is_what}, the workflow says {c.origin}"
+        elif tel and (why := _unfit(c, tel, types)):
+            tel, problem = None, f"{rid}.json {why}"
     except metrics.MetricsError as exc:
         problem = str(exc)
     c.ledger.append(
@@ -609,6 +627,7 @@ class Gate:
             factors=Factors.load(s.factors_dir / FACTORS_FILE),
             prices=prices,
             origin=s.data_origin,
+            now=started,
         )
         if price_problem:
             c.notes.append(price_problem)
@@ -1098,7 +1117,8 @@ class Gate:
             measured = b is not None and not sized and c.alone
             if h is not None and not sized and c.alone and (m := _machine(h)):
                 machines.append(m)
-            obs = _observed(c, s.data_dir, unit) if measured else None
+            types = {u.instance_type for u in (b, h) if u is not None}
+            obs = _observed(c, s.data_dir, unit, types) if measured else None
             observed[ch.address] = obs
             projections.append(
                 pj.project(
@@ -1318,6 +1338,9 @@ class Gate:
                         "address": p.address,
                         "suggestion": template,
                         "kg_co2e_yr_delta_vs_head": delta,
+                        "factor_version": factors.version,
+                        "methodology_version": METHODOLOGY_VERSION,
+                        "tier": "annual",
                         **({"project": project.name} if project.name else {}),
                     },
                 )

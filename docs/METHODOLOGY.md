@@ -8,7 +8,7 @@ measures its own footprint.
 Every coefficient here comes from
 `src/emissiongate/data/factors/ccf_aws_f584c54_all.json`, which `scripts/extract_factors.py` extracts from
 Cloud Carbon Footprint (Apache-2.0) at commit `f584c549ee358d5980d36513267d007ecd3ee716` (ADR-0036). Do not
-type coefficients into code — load them.
+type coefficients into code — load them. The second grid values of §3c are Ember's, from `ember_grid.json` beside it.
 
 ## 0. Scope
 
@@ -51,7 +51,8 @@ network_kwh  = gb_transferred × 0.001 × pue
 
 When an instance maps to several processors (e.g. Cascade Lake + Skylake), average their min and max
 watts, as CCF does. For a processor that CCF names but does not rate (`m6i`, `i3`, `a1` among others), CCF
-uses its average over all processors, 0.74 and 3.5 W per vCPU; so does this engine, and the comment says it.
+uses a constant that it calls its average, 0.74 and 3.5 W per vCPU; so does this engine, and the comment says it. (The 20 processors
+in our file have a mean of 1.01 and 3.81 W. We use the constant that CCF publishes.)
 
 A node of a managed service is counted as the EC2 type in its name: `db.r5.large`, `cache.r5.large`,
 `ml.r5.large`, `r5.large.search`, `kafka.m5.large` and `express.m7g.large` have the vCPU, memory and
@@ -159,7 +160,7 @@ group's when no action changes them. A `start_time` in the future is ignored: th
 of the schedule. While a schedule applies, the group's size is the scheduled one; otherwise it is
 `desired_capacity`, kept within `min_size` and `max_size` as AWS does (ADR-0031). Totals use the annual tier,
 like the sweep. Assumed figures are always published as central value plus range, never as a bare number.
-After merge, the sweep compares the prediction with observed values (GATE §7).
+After deploy, `emissiongate calibrate` compares the prediction with the measured load (§3d).
 
 Cost is shown beside the carbon and decides nothing. When a price is missing, the resource's cost is
 **unknown**: never zero, and never a reason to withhold its carbon figure (ADR-0029). A sum over resources
@@ -181,7 +182,8 @@ Every comment and check states the data origin that the workflow declares with `
 ## 3c. How sure a figure is
 
 CCF gives no error for its coefficients, so this document has none to give, and does not make one up. What can be said is
-how far the published values are apart. Every change has this range beside its figure:
+how far the published values are apart. A comment shows this range for the net change, and for each change with a measured
+load where the range is wider than 0.05 kg:
 
 ```
 range = min … max of kg(after) − kg(before)
@@ -194,6 +196,7 @@ range = min … max of kg(after) − kg(before)
 - **Grid.** CCF's value and Ember's latest for the country. Both sides of a change always have the same source. US regions have only
   CCF's: it uses parts of the country, Ember all of it.
 - **One unknown is one unknown.** If a type stays the same, or changes to one with the same list of processors, the processor is the same on both sides.
+  A mix of types is treated so only if all its types stay the same. Two families whose processor CCF calls "Unknown" do not have the same one.
 - The range of a pull request is the sum of the lowest and the sum of the highest, so it is on the safe side.
 
 The load is not in this range. If nobody measured it, the figure is `assumed` and has a range for that too (§3b). A range
@@ -218,15 +221,22 @@ are never used in place of CCF's. The regions where they differ by more than a q
 | eu-west-2 | United Kingdom | 305 | 218.001 (2025) | 0.71 |
 | me-central-1 | United Arab Emirates | 365.2 | 469.657 (2025) | 1.29 |
 
-`eu-central-2` is Zurich, and CCF gives it Germany's value. That looks like a mistake there. It is one of the questions for the review.
+Two of CCF's values look like mistakes there: Zurich (`eu-central-2`) has Germany's, and London (`eu-west-2`) has Ireland's.
+Calgary (`ca-west-1`) has the average of Canada in both sources, so its range does not show that Alberta's grid is another one.
+These are questions for the review.
 
 ## 3d. Was the prediction right?
 
-`emissiongate calibrate` compares what the gate predicted for a resource with what was measured after deploy (ADR-0045).
+`emissiongate calibrate` compares what the gate predicted for a resource with an estimate at the load measured after deploy
+(ADR-0045).
 
-- **Measured** is the same formula and the same factors, at the mean load of the hours after the deploy, weighted by the number of
-  instances in each hour, and with the mean number of instances that ran. It is scaled to a year.
-- **Error** = (measured − predicted) ÷ predicted. So it is an error of the load and of the number of instances. It says nothing about
+- **At the measured load** is the same formula and the same factors, at the mean load of the hours after the deploy, weighted by the
+  number of instances in each hour, and with the mean number of instances that ran. It is scaled to a year. It is still an
+  estimate: only the load was measured.
+- The hours end at the next deploy of the same resource, if there is a prediction for it. A change that the gate has not seen is not known.
+- A series counts a Multi-AZ database once. Its standby is added.
+- A resource that never ran is 0 kg and −100%. For a type with a GPU, a series without the GPU's load is not used.
+- **Error** = (at the measured load − predicted) ÷ predicted. So it is an error of the load and of the number of instances. It says nothing about
   the factors: they are the same on both sides. For those, see §4.
 - At least 500 hours are needed (`thresholds.min_datapoints`). A year is estimated from those weeks, so a season is not in it.
 - A prediction made with other factors or another version of these rules is listed and not compared.
@@ -254,14 +264,15 @@ Reasons for a difference:
 |---|---|
 | the real load is not 50% | either way; this is what our range is for |
 | AWS measures its machines and shares their energy among customers; we use public benchmarks of the processor | either way |
-| AWS counts all of the service, also snapshots, IP addresses and load balancers under EC2 | AWS is higher |
+| AWS counts all of the service, also what we have no figure for: snapshots, and the storage of databases | AWS is higher |
+| the PUE of the data centre: we use 1.135 for all of them | either way |
 | another grid intensity or year for the region | either way (§3c) |
-| types that CCF does not rate | ours is lower |
+| types without a coefficient, and clusters whose number of instances is not on the bill | ours is lower |
 
 **On the demo estate.** The sweep compares the bottom-up monthly total with a CCFT-shaped monthly total and reports the variance
 per region. **In this synthetic project the CCFT totals are generated with a seeded bias** to exercise the
-code path; they are not an independent check. With real data, CCFT Data Exports provide the independent,
-audited total. The report must say this in the reconciliation section.
+code path; they are not an independent check. AWS's carbon emissions export is a separate estimate by the
+provider (above). The report must say this in the reconciliation section.
 
 ## 5. The agent's own footprint (SCI)
 
@@ -287,6 +298,7 @@ energy not measured" and SCI is incomplete.
 ## 6. Golden values (tests must match to 3 decimal places)
 
 Computed from `src/emissiongate/data/factors/ccf_aws_f584c54_all.json` with the formulas above.
+G16 and G17 also use `ember_grid.json`.
 
 Savings and deltas are differences of the published before/after values, each rounded to 3
 decimals. The unrounded difference can differ by up to 0.001 (G2 36.4384, G3 96.6246, G6 +59.1945 and
@@ -385,5 +397,5 @@ factors have their own version.
 
 | Version | Date | What changed |
 |---|---|---|
-| 1.1 | 26 Dec 2026 | scope written down (§0); a range from the other published values (§3c, ADR-0042). No figure changed |
+| 1.1 | 26 Dec 2026 | scope written down (§0); a range from the other published values (§3c, ADR-0042); prices from the customer's files (§3b); comparison after deploy (§3d) and with AWS's report (§4). A series must have the load of a GPU, and only its last 35 days count. No figure of §6 changed |
 | 1.0 | 24 Dec 2026 | as released with EmissionGate 0.3.0, which did not name it |

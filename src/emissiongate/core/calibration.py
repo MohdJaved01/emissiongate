@@ -38,16 +38,21 @@ def measure(
     cpu: Sequence[float | None],
     gpu: Sequence[float | None] | None,
     since: datetime,
+    until: datetime | None = None,
 ) -> Measured | None:
-    """The load after `since`, each hour weighted by its instances. None: nothing ran."""
-    first = next((i for i in range(len(running)) if start + timedelta(hours=i) >= since), None)
-    if first is None:
-        return None
-    hours = range(first, len(running))
+    """The load between the two times, each hour weighted by its instances. None: not known."""
+
+    def inside(i: int) -> bool:
+        at = start + timedelta(hours=i)
+        return at >= since and (until is None or at + timedelta(hours=1) <= until)
+
+    hours = [i for i in range(len(running)) if inside(i)]
     known = [(i, running[i], cpu[i]) for i in hours if running[i] == 0 or cpu[i] is not None]
     weight = sum(n for _, n, _ in known)
-    if not weight:
+    if not known:
         return None
+    if not weight:  # it never ran: that is a result
+        return Measured(len(known), 0.0, None if gpu is None else 0.0, 0.0)
     u_gpu = None
     if gpu is not None:
         u_gpu = sum((gpu[i] or 0.0) * n for i, n, _ in known if n) / weight
@@ -55,7 +60,7 @@ def measure(
         datapoints=len(known),
         u_cpu=sum((u or 0.0) * n for _, n, u in known if n) / weight,
         u_gpu=u_gpu,
-        instances=weight / len(known),
+        instances=sum(running[i] for i in hours) / len(hours),
     )
 
 
@@ -67,9 +72,8 @@ def compare(
     factors: Factors,
     synthetic: bool,
 ) -> CalibrationRow:
-    state = pj.UnitState(
-        machine.instance_type, 1, machine.region, measured.instances * pj.HOURS_PER_YEAR
-    )
+    instances = measured.instances * machine.copies  # the series does not count a standby
+    state = pj.UnitState(machine.instance_type, 1, machine.region, instances * pj.HOURS_PER_YEAR)
     observed = pj.energy_kg(factors, state, measured.u_cpu, measured.u_gpu).kg
     predicted = projection.kg_co2e_yr_after
     low, high = projection.kg_co2e_yr_after_low, projection.kg_co2e_yr_after_high
@@ -84,8 +88,8 @@ def compare(
         predicted_low=low,
         predicted_high=high,
         observed_kg_co2e_yr=observed,
-        observed_u_cpu=measured.u_cpu,
-        observed_instances=measured.instances,
+        observed_u_cpu=measured.u_cpu if instances else None,
+        observed_instances=instances,
         datapoints=measured.datapoints,
         within_band=low <= observed <= high if low is not None and high is not None else None,
         error_pct=(observed - predicted) / predicted * 100 if predicted else None,

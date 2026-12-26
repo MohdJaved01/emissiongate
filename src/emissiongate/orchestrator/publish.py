@@ -541,6 +541,7 @@ class Publisher:
             run_id,
             evidence.seq,
             self.report != "check-run",
+            notes,
         )
         added = {f.path: locate.added_lines(f.patch) for f in self._files.get(pr, [])}
         annotations = reporter.annotations(

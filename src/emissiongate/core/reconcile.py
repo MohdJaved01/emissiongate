@@ -6,6 +6,7 @@ we have only the hours and an assumed load. So the question is whether AWS's fig
 
 from __future__ import annotations
 
+from calendar import monthrange
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
@@ -14,7 +15,7 @@ from emissiongate.core import energy
 from emissiongate.core import projection as pj
 from emissiongate.core.factors import FactorNotFound, Factors
 
-HOURS_PER_MONTH = pj.HOURS_PER_YEAR / 12
+NO_GRID = "no grid intensity for the region"
 Key = tuple[str, str, str]  # month, region, product
 
 
@@ -33,11 +34,18 @@ class _Sum:
     kwh: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.0])  # central, low, high
     rated: float = 0.0
     unrated: float = 0.0
+    unrated_gb: float = 0.0
+
+
+def hours_in(month: str) -> int:
+    """Of "2026-02". A GB-month is a GB for the whole of its calendar month."""
+    year, number = month.split("-")
+    return monthrange(int(year), int(number))[1] * 24
 
 
 def _kwh(factors: Factors, use: Usage, gate: dict) -> tuple[float, float, float]:
     if use.kind == "volume":
-        kwh = energy.storage(factors, use.amount / 1000.0, use.name, HOURS_PER_MONTH).kwh
+        kwh = energy.storage(factors, use.amount / 1000.0, use.name, hours_in(use.month)).kwh
         return kwh, kwh, kwh
     low, cpu, high = pj.assumed_loads(factors, use.name, gate)
     has_gpu = bool(factors.instance(use.name).value.gpu_count)
@@ -53,11 +61,15 @@ def _kwh(factors: Factors, use: Usage, gate: dict) -> tuple[float, float, float]
 
 def rows(
     factors: Factors, usage: Iterable[Usage], aws_kg: dict[Key, float], gate: dict
-) -> list[ReconciliationRow]:
-    """One for each month, region and service on the bill for which we have a grid intensity."""
+) -> tuple[list[ReconciliationRow], list[str]]:
+    """One for each month, region and service that both sides can have, and what was left out."""
     sums: dict[Key, _Sum] = {}
+    left_out: set[str] = set()
     for use in usage:
-        if not factors.has_region(use.region) or use.amount <= 0:
+        if use.amount <= 0:
+            continue
+        if not factors.has_region(use.region):
+            left_out.add(f"{use.month} {use.region} {use.product}: {NO_GRID}")
             continue
         total = sums.setdefault((use.month, use.region, use.product), _Sum())
         hours = use.amount if use.kind == "instance" else 0.0
@@ -65,6 +77,7 @@ def rows(
             kwh = _kwh(factors, use, gate)
         except FactorNotFound:
             total.unrated += hours
+            total.unrated_gb += use.amount - hours
             continue
         total.rated += hours
         total.kwh = [a + b for a, b in zip(total.kwh, kwh, strict=True)]
@@ -85,7 +98,12 @@ def rows(
                 aws_kg_co2e=aws,
                 rated_hours=sums[key].rated,
                 unrated_hours=sums[key].unrated,
+                unrated_gb_months=sums[key].unrated_gb,
                 inside=None if aws is None else low <= aws <= high,
             )
         )
-    return out
+    for key in aws_kg.keys() - sums.keys():
+        what = " ".join(key)
+        if not any(x.startswith(f"{what}:") for x in left_out):
+            left_out.add(f"{what}: AWS has a figure, the bill has no instance or volume")
+    return out, sorted(left_out)

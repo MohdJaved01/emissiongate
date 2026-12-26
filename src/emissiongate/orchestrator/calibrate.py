@@ -39,10 +39,13 @@ def _read(path: Path) -> bytes:
     return path.read_bytes()
 
 
-def _deployed(path: Path) -> dict[str, datetime]:
+def _deployed(path: Path, ledger: Ledger) -> dict[str, datetime]:
     """{commit: when it was deployed}, written by the customer's deploy job."""
+    data = _read(path)
+    detail = {"sha256": hashlib.sha256(data).hexdigest()}
+    ledger.append(state=STATE, kind="tool_call", tool="deployed.load", detail=detail)  # type: ignore[arg-type]
     try:
-        return TypeAdapter(dict[str, AwareDatetime]).validate_json(_read(path))
+        return TypeAdapter(dict[str, AwareDatetime]).validate_json(data)
     except ValidationError as exc:
         what = exc.errors()[0]["msg"]
         form = '{"commit": "time with a zone"}'
@@ -72,6 +75,19 @@ def _predictions(folder: Path, ledger: Ledger) -> list[GatePrediction]:
     return [last[k] for k in sorted(last)]
 
 
+def _changes(
+    predictions: list[GatePrediction], deployed: dict[str, datetime]
+) -> dict[tuple[str, str, str], list[datetime]]:
+    """When each resource was changed: what was predicted for it before that is over."""
+    out: dict[tuple[str, str, str], list[datetime]] = {}
+    for prediction in predictions:
+        for p in prediction.projections:
+            times = out.setdefault((prediction.repo, p.project, p.address), [])
+            if prediction.head_sha in deployed:
+                times.append(deployed[prediction.head_sha])
+    return out
+
+
 def run(
     settings: Settings,
     policy: Policy,
@@ -85,22 +101,27 @@ def run(
     ledger = Ledger(out / "ledger.sqlite", run_id, clock)
     try:
         factors = Factors.load(settings.factors_dir / FACTORS_FILE)
-        deployed = _deployed(deployed_file)
+        deployed = _deployed(deployed_file, ledger)
+        points = int(policy.thresholds["min_datapoints"])
         rows: list[CalibrationRow] = []
-        for prediction in _predictions(predictions, ledger):
-            projections = {(p.project, p.address): p for p in prediction.projections}
-            for machine in prediction.machines:
-                projection = projections.get((machine.project, machine.address))
-                if projection is None or not projection.quantified:
-                    continue
+        found = _predictions(predictions, ledger)
+        changes = _changes(found, deployed)
+        for prediction in found:
+            machines = {(m.project, m.address): m for m in prediction.machines}
+            for p in prediction.projections:
+                if not p.quantified or p.kg_co2e_yr_after == 0:
+                    continue  # nothing was predicted, or nothing is left to measure
+                since = deployed.get(prediction.head_sha)
+                later = [
+                    t
+                    for t in changes[prediction.repo, p.project, p.address]
+                    if since is not None and t > since
+                ]
+                window = (since, min(later, default=None))
+                machine = machines.get((p.project, p.address))
                 rows.append(
                     _row(
-                        settings.data_dir,
-                        int(policy.thresholds["min_datapoints"]),
-                        factors,
-                        deployed.get(prediction.head_sha),
-                        (prediction, machine, projection),
-                        ledger,
+                        settings.data_dir, points, factors, window, (prediction, machine, p), ledger
                     )
                 )
         result = Calibration(
@@ -111,17 +132,20 @@ def run(
             rows=rows,
             summary=calibration.summarise(rows),
         )
-        text = result.model_dump_json(indent=1) + "\n"
-        ledger.append(
+        event = ledger.append(
             state=STATE,
             kind="decision",
             payload=result.model_dump(mode="json"),
             detail={
-                "sha256": hashlib.sha256(text.encode()).hexdigest(),
+                "factor_version": factors.version,
+                "methodology_version": METHODOLOGY_VERSION,
+                "tier": result.tier,
                 "compared": sum(s.compared for s in result.summary),
                 "not_compared": sum(s.not_compared for s in result.summary),
             },
         )
+        result = result.model_copy(update={"ledger_event_id": event.seq})
+        text = result.model_dump_json(indent=1) + "\n"
         (out / "calibration.json").write_text(text, encoding="utf-8", newline="\n")
         return result
     finally:
@@ -132,18 +156,19 @@ def _row(
     data_dir: Path,
     min_datapoints: int,
     factors: Factors,
-    since: datetime | None,
-    what: tuple[GatePrediction, PredictedMachine, Projection],
+    window: tuple[datetime | None, datetime | None],
+    what: tuple[GatePrediction, PredictedMachine | None, Projection],
     ledger: Ledger,
 ) -> CalibrationRow:
     prediction, machine, projection = what
+    since, until = window
 
     def without(status: CalibrationStatus, synthetic: bool = False, n: int = 0) -> CalibrationRow:
         return CalibrationRow(
             pr_number=prediction.pr_number,
             head_sha=prediction.head_sha,
-            address=machine.address,
-            project=machine.project,
+            address=projection.address,
+            project=projection.project,
             basis=projection.basis,
             status=status,
             datapoints=n,
@@ -155,21 +180,38 @@ def _row(
         METHODOLOGY_VERSION,
     ):
         return without("other_version")
+    if machine is None:
+        return without("not_comparable")
     if since is None:
         return without("not_deployed")
-    series = metrics.load(data_dir / "metrics", machine.telemetry, synthetic_only=False)
+    series, problem = None, None
+    try:
+        series = metrics.load(data_dir / "metrics", machine.telemetry, synthetic_only=False)
+        gpus = factors.instance(machine.instance_type).value.gpu_count
+        if series and series["running"] is not None and gpus and series["gpu"] is None:
+            problem = "no gpu series, and the type has a GPU"
+    except metrics.MetricsError as exc:
+        problem = str(exc)
     ledger.append(
         state=STATE,
         kind="tool_call",
         tool="metrics.load",
-        detail={"resource_id": machine.telemetry, "found": series is not None},
+        detail={
+            "resource_id": machine.telemetry,
+            "found": series is not None or problem is not None,
+            "problem": problem,
+        },
     )
+    if problem:
+        return without("unusable_telemetry", bool(series and series["synthetic"]))
     if series is None or series["running"] is None:
         return without("no_telemetry")
     measured = calibration.measure(
-        series["start"], series["running"], series["cpu"], series["gpu"], since
+        series["start"], series["running"], series["cpu"], series["gpu"], since, until
     )
     if measured is None or measured.datapoints < min_datapoints:
         points = measured.datapoints if measured else 0
         return without("insufficient_data", series["synthetic"], points)
-    return calibration.compare(*what, measured, factors, series["synthetic"])
+    return calibration.compare(
+        prediction, machine, projection, measured, factors, series["synthetic"]
+    )

@@ -54,12 +54,14 @@ def _options(factors: Factors, load: Load) -> list[float]:
 def _paired(factors: Factors, before: list[Load], after: list[Load]) -> bool:
     """Whether both sides run the same processors, so that which one it is, is one unknown."""
 
-    def kinds(loads: list[Load]) -> list[tuple[str, ...]]:
-        return [factors.instance(x.instance_type).value.processors for x in loads]
+    def kind(load: Load) -> tuple[tuple[str, ...], str]:
+        spec = factors.instance(load.instance_type).value
+        # "Unknown" names no processor: two families that both have it are not the same one.
+        return spec.processors, "" if spec.rated else spec.family
 
     if sorted(x.instance_type for x in before) == sorted(x.instance_type for x in after):
         return True
-    return len(before) == len(after) == 1 and kinds(before) == kinds(after)
+    return len(before) == len(after) == 1 and kind(before[0]) == kind(after[0])
 
 
 def _grids(

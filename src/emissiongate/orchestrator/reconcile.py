@@ -48,22 +48,31 @@ def run(
         for tool, path in (("bill.load", bill), ("aws_carbon.load", carbon)):
             detail = {"sha256": _sha256(path)}
             ledger.append(state=STATE, kind="tool_call", tool=tool, detail=detail)  # type: ignore[arg-type]
+        rows, left_out = core.rows(factors, usage, aws, policy.gate)
         result = Reconciliation(
             created_at=now,
             factor_version=factors.version,
             methodology_version=METHODOLOGY_VERSION,
+            data_origin=settings.data_origin,
             aws_model_versions=models,
             ledger_run_id=run_id,
             accounts_compared=both,
             accounts_left_out=one,
-            rows=core.rows(factors, usage, aws, policy.gate),
+            left_out=left_out,
+            rows=rows,
         )
-        ledger.append(
+        event = ledger.append(
             state=STATE,
             kind="decision",
             payload=result.model_dump(mode="json"),
-            detail={"rows": len(result.rows)},
+            detail={
+                "rows": len(result.rows),
+                "factor_version": factors.version,
+                "methodology_version": METHODOLOGY_VERSION,
+                "tier": result.tier,
+            },
         )
+        result = result.model_copy(update={"ledger_event_id": event.seq})
         text = result.model_dump_json(indent=1) + "\n"
         (out / "reconciliation.json").write_text(text, encoding="utf-8", newline="\n")
         return result

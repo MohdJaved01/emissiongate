@@ -70,6 +70,7 @@ def test_a_price_list_gives_the_on_demand_price_of_linux(tmp_path: Path) -> None
         _offer("0.10", usageType="EU-EBS:VolumeUsage.gp3", **volume) | {"Volume API Name": "gp3"},
         _offer("0.20", usageType="EU-EBS:VolumeUsage.MULTI_AZ_1.gp3", **volume)
         | {"Volume API Name": "gp3"},
+        _offer("0.12", usageType="EU-EBS:VolumeUsage.io2", **volume) | {"Volume API Name": "io2"},
     ]
     found, left = tool.from_price_list([_price_list(tmp_path / "ec2.csv", rows)])
     assert found.source == "aws-price-list" and found.as_of == "2026-12-24" and left == 1
@@ -91,7 +92,7 @@ BILL = [
     "line_item_unblended_cost", "reservation_effective_cost",
     "savings_plan_savings_plan_effective_cost", "line_item_currency_code",
     "line_item_usage_start_date", "product_region_code", "product_instance_type",
-    "line_item_usage_account_id",
+    "line_item_usage_account_id", "line_item_product_code", "line_item_operation",
 ]  # fmt: skip
 
 
@@ -99,12 +100,16 @@ def _bill(path: Path, rows: list[tuple], currency: str = "USD") -> Path:
     with path.open("w", encoding="utf-8", newline="") as fh:
         out = csv.writer(fh)
         out.writerow(BILL)
-        for kind, usage, amount, cost, reserved, plan, instance in rows:
-            day = "2026-11-30 23:00:00"
-            region = "eu-west-1"
-            out.writerow(
-                [kind, usage, amount, cost, reserved, plan, currency, day, region, instance, "acct"]
+        for kind, usage, amount, cost, reserved, plan, instance, *more in rows:
+            product, operation = more or (
+                ("AmazonRDS", "CreateDBInstance:0002")
+                if instance.startswith("db.")
+                else ("AmazonEC2", "RunInstances")
             )
+            day = "2026-11-30 23:00:00"
+            row = [kind, usage, amount, cost, reserved, plan, currency, day, "eu-west-1"]
+            row.extend((instance, "acct", product, operation))
+            out.writerow(row)
     return path
 
 
@@ -131,6 +136,20 @@ def test_a_billing_export_gives_the_effective_cost(tmp_path: Path) -> None:
     assert found.storage_usd_per_gb_month == {"eu-west-1": {"gp3": pytest.approx(0.08)}}
     assert (found.source, found.as_of) == ("billing", "2026-11-30")
     assert "acct" not in found.model_dump_json()
+
+
+def test_other_products_with_the_same_names_are_not_mixed_in(tmp_path: Path) -> None:
+    """Windows and EMR's surcharge have the usage type of Linux; Neptune has RDS's type names."""
+    box, db = "EU-BoxUsage:m5.large", "EU-InstanceUsage:db.r5.large"
+    rows = [
+        ("Usage", box, 10, 1, "", "", "m5.large"),
+        ("Usage", box, 10, 1.9, "", "", "m5.large", "AmazonEC2", "RunInstances:0002"),
+        ("Usage", box, 10, 0.2, "", "", "m5.large", "ElasticMapReduce", "RunInstances"),
+        ("Usage", db, 10, 2, "", "", "db.r5.large"),
+        ("Usage", db, 10, 3, "", "", "db.r5.large", "AmazonNeptune", "CreateDBInstance"),
+    ]
+    found = tool.from_billing(_bill(tmp_path / "cur.csv", rows))
+    assert found.instance_usd_per_hour == {"eu-west-1": {"m5.large": pytest.approx(0.1)}}
 
 
 def test_a_directory_of_parquet_files_is_read_too(tmp_path: Path) -> None:

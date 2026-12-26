@@ -24,6 +24,8 @@ reads the demo's made-up totals.
 - `emissiongate reconcile` reads the two exports as files, writes `reconciliation.json` and a ledger, and prints a table.
 - Our side assumes the load, with the published range, because a bill does not have it. The result says if AWS's figure is inside.
 - Accounts in only one file are left out and counted. The output has no account number.
+- Usage without a coefficient or a grid intensity, and figures that only AWS has, are listed. A Multi-AZ cluster is one of these: the bill
+  does not say how many instances it has.
 - A month with figures from two versions of AWS's model is refused: they cannot be added.
 - Azure and Google Cloud come with their factors (E12).
 

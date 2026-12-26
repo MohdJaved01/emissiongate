@@ -199,7 +199,7 @@ def _load(
         )
     if p.basis == "observed_projected":
         return "observed, projected (total work held constant)"
-    return f"observed ({lookback_days}-day telemetry)"
+    return f"observed (telemetry of up to {lookback_days} days)"
 
 
 def _usage_based(address: str) -> bool:
@@ -244,6 +244,16 @@ def _other_source(result: GateResult) -> str:
     return f"Ember {', '.join(checked('number', y) for y in years)}" if years else ""
 
 
+def _one_grid(result: GateResult) -> int:
+    """Figures with a range from their processors only: there is no second value for the grid."""
+    return sum(
+        p.quantified
+        and (p.kg_co2e_yr_factors_high or 0.0) - (p.kg_co2e_yr_factors_low or 0.0) > 1e-9
+        and not any(v.source.startswith("ember@") for v in p.provenance)
+        for p in result.projections
+    )
+
+
 def _single(result: GateResult) -> int:
     """How many figures have no other published value: their range has no width."""
     return sum(
@@ -254,6 +264,7 @@ def _single(result: GateResult) -> int:
     )
 
 
+MAX_CHECK_NOTES = 10
 PRICES = {
     "aws-price-list": "AWS list prices{as_of}: on demand, Linux",
     "billing": "effective prices in your billing export{as_of}",
@@ -264,7 +275,7 @@ PRICES = {
 def _priced(result: GateResult) -> str:
     """Fixed wording for where the prices are from; the date has a checked form."""
     if result.price_source is None:
-        return "prices of unknown origin"
+        return ""
     as_of = f" of {result.price_as_of}" if result.price_as_of else ""
     return PRICES[result.price_source].format(as_of=as_of)
 
@@ -336,6 +347,7 @@ def gate_comment(
         factor_range=factor_range(result.projections),
         single=_single(result),
         other_source=_other_source(result),
+        one_grid=_one_grid(result),
         methodology=METHODOLOGY_VERSION,
         priced=_priced(result),
         scope=SCOPE,
@@ -360,6 +372,7 @@ def check_output(
     publish_run_id: str,
     evidence_event_id: int,
     commented: bool = True,
+    notes: Sequence[str] = (),
 ) -> tuple[str, str]:
     """(title, summary) for the check run: fixed wording, core numbers, escaped text, provenance."""
     _, label = STATUS[result.status]
@@ -400,6 +413,11 @@ def check_output(
         f"{code(result.ledger_run_id)}{projections}."
     )
     lines.append(f"Data origin: {result.data_origin or 'not declared'}.")
+    if notes:
+        shown = [f"- {text(n, 300)}" for n in notes[:MAX_CHECK_NOTES]]
+        if len(notes) > MAX_CHECK_NOTES:
+            shown.append(f"- and {len(notes) - MAX_CHECK_NOTES} more, in the evidence artefact")
+        lines.append("\n".join(["Notes:", "", *shown]))
     lines.append(
         "The pull request comment has the breakdown and suggestions."
         if commented

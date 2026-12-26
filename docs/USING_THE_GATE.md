@@ -228,6 +228,7 @@ Without the Action, copy the workflows:
 3. Replace the synthetic-telemetry step with real utilisation, written **outside the checkout** to
    `$EG_DATA_DIR/metrics/<resource-name>.json` (the Terraform name with `-` for `_`) in the format
    `emissiongate estate --telemetry-only` produces, but with `"synthetic": false`. Loads are from 0 to 1, one value an hour.
+   The last 35 days count. A type with a GPU needs the `gpu` series.
    Without it, every changed resource is shown as an
    assumed range. Prices are optional too ([below](#prices)). Set `EG_DATA_ORIGIN: customer` in both workflows, so
    the comment does not call your figures synthetic.

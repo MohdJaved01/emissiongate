@@ -31,9 +31,10 @@ Please answer each with *acceptable*, *acceptable if…* or *not acceptable*, an
 
 **Grid factors**
 
-4. Cloud Carbon Footprint gives Zurich (`eu-central-2`) Germany's value, 368 g/kWh. Ember has 39 for Switzerland. We publish 368 and show the other in
-   the range. Should we correct it?
-5. CCF's values are old in places. Ember's are from 2025, but count the whole life cycle of each source and a whole country.
+4. Some values look wrong. Cloud Carbon Footprint gives Zurich (`eu-central-2`) Germany's value, 368 g/kWh, and London (`eu-west-2`)
+   Ireland's, 305. Ember has 39 for Switzerland and 218 for the United Kingdom. We publish CCF's and show the other in the range. Calgary
+   (`ca-west-1`) has Canada's average in both sources. Should we correct any of them?
+5. CCF's values are old in places. Ember's are from 2025 (2024 for Hong Kong and Bahrain), but count the whole life cycle of each source and a whole country.
    Should we change to Ember, stay with CCF, or use something else? The table is in §3c.
 6. Is it right to show the distance between the two as the uncertainty of the grid factor? They differ in method, and not only in quality.
 
@@ -41,8 +42,8 @@ Please answer each with *acceptable*, *acceptable if…* or *not acceptable*, an
 
 7. A new resource is assumed to run at 50% CPU, which is CCF's average, with a range from 10% to 90%. Is there a better published value?
 8. Power is a straight line between idle and full load. Is that good enough for a *change* between two machines?
-9. For a processor that CCF does not rate we use its average over all rated ones. Newer processors are usually more efficient. Should
-   we refuse to give a figure instead?
+9. For a processor that CCF does not rate we use the constant that CCF calls its average: 2.12 W per vCPU at half load. The 20 rated ones in our
+   file have a mean of 2.41 W, and the highest is a new one, AMD EPYC of the 5th generation. Should we refuse to give a figure instead?
 10. One PUE, 1.135, is used for every AWS region. AWS's fact sheets have others for 2025: [1.09 in
     Stockholm](https://sustainability.aboutamazon.com/aws-sustainability-fact-sheets/aws-fact-sheet-sweden.pdf), [1.19 in
     Canada](https://sustainability.aboutamazon.com/aws-sustainability-fact-sheets/aws-fact-sheet-canada.pdf) and [1.25 in

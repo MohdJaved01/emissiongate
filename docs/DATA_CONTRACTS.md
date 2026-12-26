@@ -357,7 +357,8 @@ class PredictedMachine(Frozen):
     address: str
     project: str = ""
     instance_type: str
-    count: int
+    count: int  # with its standby
+    copies: int = 1  # a series counts the database once, whatever stands by
     region: str
     hours_per_year: float  # per instance
     telemetry: str  # the name of its series
@@ -381,6 +382,8 @@ CalibrationStatus = Literal[
     "ok",
     "not_deployed",  # nobody said when this commit was deployed
     "no_telemetry",
+    "unusable_telemetry",  # it does not fit, or has no load of the GPU
+    "not_comparable",  # a volume, several types, or a resource whose telemetry has no sure name
     "insufficient_data",
     "other_version",  # predicted with other factors or rules: the difference would be of those
     "prediction_expired",
@@ -400,7 +403,7 @@ class CalibrationRow(Frozen):
     predicted_high: float | None = None
     observed_kg_co2e_yr: float | None = None  # at the measured load and number of instances
     observed_u_cpu: float | None = None
-    observed_instances: float | None = None  # mean over the hours
+    observed_instances: float | None = None  # mean over the hours, with its standby
     datapoints: int = 0
     within_band: bool | None = None  # assumed basis only
     error_pct: float | None = None  # (observed - predicted) / predicted × 100
@@ -421,7 +424,9 @@ class Calibration(Frozen):
     created_at: datetime
     factor_version: str
     methodology_version: str
+    tier: Literal["annual"] = "annual"  # of the grid intensity
     ledger_run_id: str
+    ledger_event_id: int | None = None
     rows: list[CalibrationRow]
     summary: list[CalibrationSummary]
 
@@ -438,6 +443,7 @@ class ReconciliationRow(Frozen):
     aws_kg_co2e: float | None  # location-based Scope 2; None: AWS reports nothing for it
     rated_hours: float
     unrated_hours: float  # of instance types without a coefficient: not in our figure
+    unrated_gb_months: float = 0.0  # of volume types without one
     inside: bool | None = None  # AWS's figure is in our range
 
 
@@ -445,10 +451,15 @@ class Reconciliation(Frozen):
     created_at: datetime
     factor_version: str
     methodology_version: str
+    tier: Literal["annual"] = "annual"  # of our grid intensity
+    basis: Literal["assumed"] = "assumed"  # our load
+    data_origin: DataOrigin | None = None  # EG_DATA_ORIGIN; None: not declared (invariant 12)
     aws_model_versions: list[str]
     ledger_run_id: str
+    ledger_event_id: int | None = None
     accounts_compared: int
     accounts_left_out: int  # in only one of the two files
+    left_out: list[str]  # months, regions and services on one side only, with the reason
     rows: list[ReconciliationRow]
 
 

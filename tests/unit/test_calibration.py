@@ -77,12 +77,50 @@ def test_hours_before_the_deploy_do_not_count() -> None:
     assert m.u_cpu == pytest.approx((0.2 + 3 * 0.4) / 4)
     assert m.instances == pytest.approx(4 / 3)
     assert cal.measure(START, running, cpu, None, START + timedelta(days=9)) is None
-    assert cal.measure(START, [0, 0], [None, None], None, START) is None
+    assert cal.measure(START, [1, 1], [None, None], None, START) is None
 
 
-def test_an_hour_without_a_value_is_left_out_whole() -> None:
-    m = cal.measure(START, [2, 2], [0.5, None], None, START)
-    assert m == cal.Measured(1, 0.5, None, 2.0)
+def test_an_hour_without_a_cpu_value_still_has_its_instances() -> None:
+    """Half of the hours one ran. A gap in the CPU values must not make that a third."""
+    m = cal.measure(START, [1, 1, 0, 0], [0.5, None, None, None], None, START)
+    assert m == cal.Measured(3, 0.5, None, 0.5)
+
+
+def test_a_machine_that_never_ran_is_a_result() -> None:
+    """Left out, it would make the 50% default look better than it is."""
+    m = cal.measure(START, [0, 0], [None, None], None, START)
+    assert m == cal.Measured(2, 0.0, None, 0.0)
+    p = _prediction()
+    row = cal.compare(p, p.machines[0], p.projections[0], m, FACTORS, synthetic=True)
+    assert (row.observed_kg_co2e_yr, row.error_pct, row.observed_u_cpu) == (0, -100, None)
+
+
+def test_a_standby_is_added_to_the_series() -> None:
+    """db.r5.large, Multi-AZ, at exactly the assumed load: 47.707 kg on both sides."""
+    address = "aws_db_instance.main"
+    state = pj.UnitState("db.r5.large", 2, "eu-west-1", 8760.0, copies=2)
+    machine = PredictedMachine(
+        address=address,
+        instance_type="db.r5.large",
+        count=2,
+        copies=2,
+        region="eu-west-1",
+        hours_per_year=8760.0,
+        telemetry="main",
+    )
+    p = _prediction(
+        projections=[pj.project(address, None, state, None, FACTORS, GATE)], machines=[machine]
+    )
+    measured = cal.Measured(600, 0.5, None, 1.0)
+    row = cal.compare(p, machine, p.projections[0], measured, FACTORS, synthetic=True)
+    assert row.observed_kg_co2e_yr == pytest.approx(47.707, abs=5e-4)
+    assert row.error_pct == pytest.approx(0) and row.observed_instances == 2
+
+
+def test_hours_after_the_next_change_do_not_count() -> None:
+    until = START + timedelta(hours=2)
+    m = cal.measure(START, [4, 4, 1, 1], [0.5, 0.5, 0.1, 0.1], None, START, until)
+    assert m == cal.Measured(2, 0.5, None, 4.0)
 
 
 def test_the_summary_is_by_basis_and_counts_what_is_missing() -> None:
@@ -144,6 +182,7 @@ def test_the_command_compares_and_records(tmp_path: Path, monkeypatch) -> None:
     (row,) = found["rows"]
     assert row["status"] == "ok" and row["observed_kg_co2e_yr"] == pytest.approx(100.371, abs=5e-4)
     assert found["factor_version"] == FACTORS.version and found["ledger_run_id"]
+    assert found["ledger_event_id"] and found["tier"] == "annual"
     assert (tmp_path / "out" / "ledger.sqlite").exists()
     assert "synthetic" in ran.output and "0 of 1 inside the range" in ran.output
 
@@ -172,6 +211,37 @@ def test_what_cannot_be_compared_is_listed_with_its_reason(
     assert found["rows"][0]["observed_kg_co2e_yr"] is None
 
 
+def test_a_later_deploy_of_the_same_resource_ends_the_window(tmp_path: Path, monkeypatch) -> None:
+    later = "c" * 40
+    folder = tmp_path / "predictions" / "pr-8"
+    folder.mkdir(parents=True)
+    second = _prediction(pr_number=8, head_sha=later)
+    (folder / "prediction.json").write_text(second.model_dump_json(), encoding="utf-8")
+    _series(tmp_path / "data" / "metrics", hours=700)
+    deployed = {SHA: START.isoformat(), later: (START + timedelta(hours=100)).isoformat()}
+    ran, found = _calibrate(tmp_path, _prediction(), monkeypatch, deployed)
+    assert ran.exit_code == 0, ran.output
+    by_pr = {r["pr_number"]: (r["status"], r["datapoints"]) for r in found["rows"]}
+    assert by_pr == {7: ("insufficient_data", 100), 8: ("ok", 600)}
+
+
+@pytest.mark.parametrize("changes", [{"gpu": None}, {"cpu": [1.5] * 600}], ids=["no gpu", "bad"])
+def test_one_unusable_series_is_listed_and_stops_nothing(
+    tmp_path: Path, monkeypatch, changes: dict
+) -> None:
+    """Without a GPU series, the CPU load would have been taken for the GPU's."""
+    _series(tmp_path / "data" / "metrics", **changes)
+    ran, found = _calibrate(tmp_path, _prediction(), monkeypatch)
+    assert ran.exit_code == 0, ran.output
+    assert [r["status"] for r in found["rows"]] == ["unusable_telemetry"]
+
+
+def test_a_resource_without_a_machine_is_listed(tmp_path: Path, monkeypatch) -> None:
+    _, found = _calibrate(tmp_path, _prediction(machines=[]), monkeypatch)
+    assert [r["status"] for r in found["rows"]] == ["not_comparable"]
+    assert found["summary"][0]["not_compared"] == 1
+
+
 def test_a_time_without_a_zone_is_refused(tmp_path: Path, monkeypatch) -> None:
     ran, found = _calibrate(tmp_path, _prediction(), monkeypatch, {SHA: "2026-11-01T10:00:00"})
     assert ran.exit_code == 1 and found is None
@@ -183,6 +253,7 @@ def test_a_time_without_a_zone_is_refused(tmp_path: Path, monkeypatch) -> None:
         {"synthetic": "yes"},
         {"synthetic": None},
         {"start": "2026-11-01T00:00:00"},
+        {"start": "9999-12-31T00:00:00Z"},
         {"cpu": [0.1]},
         {"cpu": [1.5] * 600},
         {"cpu": None},

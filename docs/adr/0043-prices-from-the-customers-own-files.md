@@ -24,10 +24,10 @@ prices as files, and a customer's Cost and Usage Report has what they really pay
 - `emissiongate prices --price-list FILE` reads AWS's public CSV of AmazonEC2. It takes on-demand Linux with shared tenancy
   and nothing pre-installed.
 - `emissiongate prices --billing PATH` reads a Cost and Usage Report 2.0. The price is AWS's effective cost divided by the hours,
-  so reservations and savings plans are shared out. Spot and Multi-AZ lines are not used.
+  so reservations and savings plans are shared out. For EC2 it takes plain Linux only. Spot and Multi-AZ lines are not used.
 - The result, `prices.json`, has prices by region and type, the source and the date. It has no account, resource or tag.
-- **A price that is not certain is left out**, so the cost is unknown: another region, a currency other than USD, or a type with
-  two prices in the list.
+- **A price that is not certain is left out**, so the cost is unknown: another region, a currency other than USD, a type with
+  two prices in the list or on the bills of two services, or a volume that also costs by its speed (io1, io2).
 - **A file that cannot be used does not fail the gate.** The cost is unknown and a note says why. The synthetic prices never
   take its place.
 - The comment names the source in fixed words, with the date.

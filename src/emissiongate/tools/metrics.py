@@ -45,6 +45,8 @@ class Series(BaseModel):
 
     @model_validator(mode="after")
     def _one_value_an_hour(self) -> Series:
+        if not 2000 <= self.start.year <= 2100:
+            raise ValueError("start is not a time of a measurement")
         if (self.running is None) != (self.cpu is None):
             raise ValueError("running and cpu belong together")
         if self.running is None or self.cpu is None:

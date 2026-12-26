@@ -15,6 +15,7 @@ from emissiongate.config import PACKAGE_DATA
 from emissiongate.core import reconcile as core
 from emissiongate.core.factors import Factors
 from emissiongate.core.reconcile import Usage
+from emissiongate.tools import aws_carbon
 
 GATE = yaml.safe_load((PACKAGE_DATA / "policy.yaml").read_text(encoding="utf-8"))["gate"]
 FACTORS = Factors.load()
@@ -27,7 +28,7 @@ def _use(name: str, amount: float, kind: str = "instance", region: str = "us-eas
 
 def test_the_range_is_the_golden_one() -> None:
     """G5: 17,520 hours of g5.2xlarge at 50% are 683.517 kg, from 263.097 to 1103.937."""
-    (row,) = core.rows(FACTORS, [_use("g5.2xlarge", 17520)], {KEY: 700.0}, GATE)
+    ((row,), _) = core.rows(FACTORS, [_use("g5.2xlarge", 17520)], {KEY: 700.0}, GATE)
     assert row.kg_co2e == pytest.approx(683.517, abs=5e-4)
     assert row.kg_co2e_low == pytest.approx(263.097, abs=5e-4)
     assert row.kg_co2e_high == pytest.approx(1103.937, abs=5e-4)
@@ -35,19 +36,30 @@ def test_the_range_is_the_golden_one() -> None:
 
 
 def test_a_volume_counts_for_its_month() -> None:
-    """1000 GB of SSD for a month: 1 TB x 1.2 W x 2 copies x 1.135 x 730 h = 1.98852 kWh."""
-    (row,) = core.rows(FACTORS, [_use("gp3", 1000, "volume")], {}, GATE)
+    """1000 GB of SSD in November: 1 TB x 1.2 W x 2 copies x 1.135 x 720 h = 1.96128 kWh."""
+    ((row,), _) = core.rows(FACTORS, [_use("gp3", 1000, "volume")], {}, GATE)
     g = FACTORS.region_g_per_kwh("us-east-1").value
-    assert row.kg_co2e == pytest.approx(1.2 * 2 * 1.135 * 730 / 1000 * g / 1000)
+    assert row.kg_co2e == pytest.approx(1.96128 * g / 1000)
+    assert [core.hours_in(m) for m in ("2026-02", "2028-02", "2026-12")] == [672, 696, 744]
     assert row.kg_co2e_low == row.kg_co2e_high == row.kg_co2e
     assert row.aws_kg_co2e is None and row.inside is None
 
 
 def test_what_has_no_coefficient_is_counted_not_guessed() -> None:
     usage = [_use("m5.large", 100), _use("x99.mega", 300), _use("m5.large", 5, region="mars-1")]
-    (row,) = core.rows(FACTORS, usage, {KEY: 0.0}, GATE)
-    assert (row.rated_hours, row.unrated_hours) == (100, 300)
-    assert row.inside is False  # AWS says nothing at all; ours is above it, and stays so
+    usage.append(_use("standard", 40, "volume"))
+    ((row,), left_out) = core.rows(FACTORS, usage, {KEY: 0.0}, GATE)
+    assert (row.rated_hours, row.unrated_hours, row.unrated_gb_months) == (100, 300, 40)
+    assert row.inside is False  # AWS has 0; ours is above it, and stays so
+    assert left_out == ["2026-11 mars-1 AmazonEC2: no grid intensity for the region"]
+
+
+def test_what_only_aws_has_is_said() -> None:
+    aws = {("2026-11", "GLOBAL", "AmazonEC2"): 5.0}
+    rows, left_out = core.rows(FACTORS, [], aws, GATE)
+    assert rows == [] and left_out == [
+        "2026-11 GLOBAL AmazonEC2: AWS has a figure, the bill has no instance or volume"
+    ]
 
 
 BILL = [
@@ -120,13 +132,50 @@ def test_the_command_compares_the_accounts_in_both(tmp_path: Path) -> None:
     assert rds["aws_kg_co2e"] is None
     assert (found["accounts_compared"], found["accounts_left_out"]) == (1, 2)
     assert found["aws_model_versions"] == ["v3.0.1"]
+    assert (found["basis"], found["tier"], found["data_origin"]) == ("assumed", "annual", None)
+    assert found["ledger_event_id"] and "Data origin: not declared" in ran.output
     everything = json.dumps(found) + ran.output
     assert "acct-" not in everything and "nothing is adjusted" in " ".join(ran.output.split())
     blobs = "".join(p.read_text(encoding="utf-8") for p in (tmp_path / "out").rglob("*.json"))
     assert "acct-" not in blobs
 
 
-@pytest.mark.parametrize("case", ["unit", "versions", "accounts", "wrong file"])
+def test_what_each_usage_type_counts_as(tmp_path: Path) -> None:
+    def line(product: str, usage: str, type_: str, amount: float) -> tuple:
+        day = "2026-11-03 00:00:00"
+        return ("Usage", product, "acct-a", usage, amount, day, "us-east-1", type_)
+
+    rows = [
+        line("AmazonEC2", "USE1-HostBoxUsage:m5.large", "m5.large", 1),
+        line("AmazonEC2", "DedicatedUsage:m5.large", "m5.large", 2),
+        line("AmazonEC2", "HostUsage:m5", "", 9),  # the host itself: its instances are counted
+        line("AmazonEC2", "EBSOptimized:m4.large", "m4.large", 9),  # a fee
+        line("AmazonEC2", "CPUCredits:t3", "t3.large", 9),
+        line("AmazonEC2", "EBS:VolumeUsage", "", 3),
+        line("AmazonEC2", "USE1-EBS:VolumeUsage.piops", "", 4),
+        line("AmazonEC2", "EBS:VolumeUsage.gp3", "", 5),
+        line("AmazonEC2", "EBS:VolumeP-IOPS.piops", "", 9),
+        line("AmazonEC2", "EBS:SnapshotUsage", "", 9),
+        line("AmazonRDS", "InstanceUsageIOOptimized:db.r6g.large", "db.r6g.large", 6),
+        line("AmazonRDS", "EU-Multi-AZClusterUsage:db.r6gd.large", "db.r6gd.large", 7),
+        line("AmazonRDS", "EU-Multi-AZUsage:db.r5.large", "db.r5.large", 8),
+    ]
+    usage, *_ = aws_carbon.read(
+        _write(tmp_path / "cur.csv", BILL, rows), _carbon(tmp_path / "c.csv")
+    )
+    assert sorted((u.kind, u.name, u.amount) for u in usage) == [
+        ("instance", "cluster of db.r6gd.large", 7),
+        ("instance", "db.r5.large", 16),
+        ("instance", "db.r6g.large", 6),
+        ("instance", "m5.large", 3),
+        ("volume", "gp3", 5),
+        ("volume", "io1", 4),
+        ("volume", "standard", 3),
+    ]
+    assert not FACTORS.has_instance("cluster of db.r6gd.large")
+
+
+@pytest.mark.parametrize("case", ["unit", "versions", "versions by account", "accounts", "file"])
 def test_exports_that_cannot_be_compared_are_refused(tmp_path: Path, case: str) -> None:
     bill, co2 = _bill(tmp_path / "cur.csv"), tmp_path / "co2.csv"
     if case == "unit":
@@ -134,6 +183,9 @@ def test_exports_that_cannot_be_compared_are_refused(tmp_path: Path, case: str) 
     elif case == "versions":
         month = "2026-11-01 00:00:00"
         _carbon(co2, ("acct-a", month, "us-east-1", "AmazonEC2", "v2", 0.1, "MTCO2e"))
+    elif case == "versions by account":  # each account alone is consistent
+        month = "2026-11-01 00:00:00"
+        _carbon(co2, ("acct-b", month, "us-east-1", "AmazonEC2", "v2", 0.1, "MTCO2e"))
     elif case == "accounts":
         month = "2026-11-01 00:00:00"
         _write(co2, CARBON, [("z", month, "us-east-1", "AmazonEC2", "v3", 1, "MTCO2e")])

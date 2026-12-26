@@ -127,3 +127,21 @@ def test_a_volume_has_the_range_of_the_grid(factors: Factors) -> None:
 def test_apple_silicon_is_no_bound_for_a_processor_nobody_rated(factors: Factors) -> None:
     """CCF's watts for it are a whole machine's (ADR-0036)."""
     assert max(hi for _, hi in factors.cpu_options("m6i.large").value) == 8.96
+
+
+def test_two_unknown_processors_are_not_one() -> None:
+    """CCF says "Unknown" for i3 and for m6i. A change of size within a family stays one unknown."""
+    factors = Factors.load()
+
+    def width(before: str, after: str) -> tuple[float, float, float]:
+        sides = [[uncertainty.Load(t, 1, 8760.0, 0.5, None)] for t in (before, after)]
+        ranges = uncertainty.of_load(factors, [tuple(sides)], "us-east-1", "us-east-1")
+        states = [pj.UnitState(t, 1, "us-east-1", 8760.0) for t in (before, after)]
+        kg = [pj.energy_kg(factors, s, 0.5).kg for s in states]
+        return kg[1] - kg[0], *uncertainty.around(kg[1] - kg[0], ranges)
+
+    change, low, high = width("i3.xlarge", "m6i.xlarge")
+    assert change == pytest.approx(-19.923, abs=5e-4)
+    assert low < -90 and high > 50  # it was "no other value"
+    change, low, high = width("m6i.large", "m6i.xlarge")
+    assert 0 < low < change < high  # the same processor on both sides, whichever it is

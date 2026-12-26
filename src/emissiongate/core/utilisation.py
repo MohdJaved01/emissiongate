@@ -53,6 +53,11 @@ def summarise(
             sufficient=True,
             reason="storage: compute utilisation not applicable",
         )
+    cut = max(len(running) - window_days * 24, 0)  # the latest hours only
+    start += timedelta(hours=cut)
+    running, cpu = running[cut:], cpu[cut:]
+    gpu = None if gpu is None else gpu[cut:]
+    requests = None if requests is None else requests[cut:]
     n = len(running)
     if n < min_datapoints:
         return Utilisation(

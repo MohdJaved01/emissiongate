@@ -158,7 +158,7 @@ def test_the_version_and_the_changelog_agree_here() -> None:
     version = re.search(r'^version = "(.+)"$', _text("pyproject.toml"), re.M).group(1)  # type: ignore[union-attr]
     assert f'__version__ = "{version}"' in _text("src/emissiongate/__init__.py")
     sections = re.findall(r"^## \[(.+?)\]", _text("CHANGELOG.md"), re.M)
-    assert [s for s in sections if s != "Unreleased"][0] == version
+    assert next(s for s in sections if s != "Unreleased") == version
     assert "Unreleased" not in sections[1:]  # changes since then, which release_check.sh refuses
 
 

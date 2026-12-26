@@ -235,9 +235,11 @@ emissiongate calibrate --predictions predictions/ --deployed deployed.json --out
 
 - `predictions/` has the unpacked artefacts. Every `prediction.json` in it is read. If the gate ran again for a commit, the last one counts.
 - `deployed.json` says when each commit was deployed, for example `{"<head commit>": "2026-12-01T10:00:00Z"}`. Your deploy job writes it.
-  Hours before that are not used. A commit that is not in it is listed as `not_deployed`.
+  Hours before that are not used, nor hours after the next deploy of the same resource. A commit that is not in it is listed as
+  `not_deployed`.
 - The telemetry is the gate's: `$EG_DATA_DIR/metrics/<resource-name>.json`. It needs 500 hours after the deploy
   (`policy.yaml → thresholds.min_datapoints`), about three weeks.
+  `running` is the number of instances. Count a Multi-AZ database once. A type with a GPU needs the `gpu` series.
 
 The result is `calibration.json`, with a ledger. It has a row for each resource, and the median error by basis. What the numbers mean:
 [METHODOLOGY.md §3d](METHODOLOGY.md#3d-was-the-prediction-right).

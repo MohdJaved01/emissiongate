@@ -63,7 +63,7 @@ def _comment(
     *usd: float | None,
     extra: list | None = None,
     origin: str | None = None,
-    source: str = "synthetic",
+    source: str | None = "synthetic",
 ) -> str:
     rows = [
         _project(PRICES).model_copy(update={"address": f"aws_x.r{i}", "usd_yr_delta": u})
@@ -96,7 +96,7 @@ def _comment(
         ledger_run_id="r",
         data_origin=origin,  # type: ignore[arg-type]
         price_source=source,  # type: ignore[arg-type]
-        price_as_of="2026-12-24" if source != "synthetic" else "",
+        price_as_of="2026-12-24" if source in ("aws-price-list", "billing") else "",
     )
     return reporter.gate_comment(result, GATE, FACTORS, 35, 1.0, None, None, None, [])
 
@@ -130,6 +130,20 @@ def test_the_comment_says_whose_prices_they_are() -> None:
     assert "synthetic prices" not in listed
     own = _comment(100.0, source="billing")
     assert "effective prices in your billing export of 2026-12-24" in own
+
+
+def test_nothing_is_said_of_prices_that_are_not_there() -> None:
+    text = _comment(source=None)
+    assert "0 USD/yr" in text and "origin)" not in text and "Prices:" not in text
+
+
+def test_the_comment_says_when_the_grid_was_not_varied() -> None:
+    """G18: r5.large in us-east-1 has a second processor, and no second value for the grid."""
+    after = pj.UnitState("r5.large", 1, "us-east-1", 8760.0)
+    here = pj.project("aws_instance.r", None, after, None, FACTORS, GATE)
+    text = _comment(extra=[here])
+    assert "With the other published values (the processors a type may run on)" in text
+    assert "For the grid there is no second value for 1 of 1 change." in text
 
 
 def test_storage_carbon_does_not_need_a_price() -> None:

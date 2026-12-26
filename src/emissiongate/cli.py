@@ -655,7 +655,7 @@ def calibrate(
     ),
     out: Path = typer.Option(..., "--out", help="Where to write calibration.json and its ledger."),
 ) -> None:
-    """Compare what the gate predicted with the load measured after deploy (docs/GATE.md §7)."""
+    """Compare the gate's predictions with the load measured after deploy (docs/GATE.md §7)."""
     from emissiongate.core.policy import Policy
     from emissiongate.orchestrator import calibrate as calibration
     from emissiongate.tools.metrics import MetricsError
@@ -667,9 +667,10 @@ def calibrate(
     except (calibration.CalibrationError, MetricsError, OSError) as exc:
         console.print(f"Cannot compare: {exc}", markup=False)
         raise typer.Exit(1) from exc
-    title = "Predicted and measured, kgCO2e/yr"
+    title = "Predicted, and estimated again at the measured load, kgCO2e/yr"
     t = Table(title=title + (" (synthetic)" if any(r.synthetic for r in found.rows) else ""))
-    for col in ("PR", "resource", "basis", "predicted", "range", "measured", "error", "CPU"):
+    columns = ("PR", "resource", "basis", "predicted", "range", "at measured load", "error", "CPU")
+    for col in columns:
         t.add_column(col)
     for r in found.rows:
         name = f"{r.project}: {r.address}" if r.project else r.address
@@ -726,7 +727,7 @@ def reconcile(
         console.print(f"Cannot compare: {exc}", markup=False)
         raise typer.Exit(1) from exc
     t = Table(title="Location-based, use phase only, kgCO2e in the month")
-    for col in ("month", "region", "service", "ours", "range", "AWS", "hours without a factor"):
+    for col in ("month", "region", "service", "ours", "range", "AWS", "without a factor"):
         t.add_column(col)
     for r in found.rows:
         hours = r.rated_hours + r.unrated_hours
@@ -738,7 +739,8 @@ def reconcile(
             f"{_f(r.kg_co2e_low)} to {_f(r.kg_co2e_high)}"
             + (" (AWS is outside)" if r.inside is False else ""),
             "none" if r.aws_kg_co2e is None else _f(r.aws_kg_co2e),
-            f"{r.unrated_hours / hours:.0%}" if hours else "",
+            (f"{r.unrated_hours / hours:.0%}" if hours else "")
+            + (f", {r.unrated_gb_months:,.0f} GB-months" if r.unrated_gb_months else ""),
         )
     console.print(t)
     console.print(
@@ -748,6 +750,11 @@ def reconcile(
     )
     if found.accounts_left_out:
         console.print(f"{found.accounts_left_out} accounts are in only one file: left out.")
+    for line in found.left_out[:20]:
+        console.print(f"Left out: {line}", markup=False)
+    if len(found.left_out) > 20:
+        console.print(f"and {len(found.left_out) - 20} more, in the file")
+    console.print(f"Data origin: {found.data_origin or 'not declared'}.")
     console.print(f"{out / 'reconciliation.json'}", markup=False)
 
 

@@ -26,16 +26,19 @@ WHERE "TermType" = 'OnDemand' AND "Product Family" LIKE 'Compute Instance%'
   AND "Unit" = 'Hrs' AND "Currency" = 'USD' AND "PricePerUnit"::DOUBLE > 0
 GROUP BY ALL ORDER BY ALL
 """
+# Volumes whose price is their size. io1 and io2 also cost by their speed, so they have none here.
 LIST_STORAGE = """
 SELECT "Region Code", "Volume API Name", min("PricePerUnit"::DOUBLE), count(DISTINCT "PricePerUnit")
 FROM read_csv(?, skip=5, header=true, all_varchar=true)
 WHERE "TermType" = 'OnDemand' AND "Product Family" = 'Storage'
-  AND regexp_matches("usageType", 'EBS:VolumeUsage(\\.[a-z0-9]+)?$')
+  AND regexp_matches("usageType", 'EBS:VolumeUsage\\.(gp2|gp3|st1|sc1)$')
   AND "Unit" IN ('GB-Mo', 'GB-month') AND "Currency" = 'USD' AND "PricePerUnit"::DOUBLE > 0
 GROUP BY ALL ORDER BY ALL
 """
 # What an hour cost on average, commitments shared out: AWS's own effective cost. Not spot, and not
-# Multi-AZ databases, whose one hour is of two instances.
+# Multi-AZ databases, whose one hour is of two instances. `RunInstances` is plain Linux: Windows
+# and others have a number after it. Neptune and DocumentDB use the names of RDS types, so a type
+# that is on the bill of two services has no one price.
 BILLED = """
 WITH line AS (
   SELECT product_region_code AS region, product_instance_type AS type,
@@ -43,18 +46,27 @@ WITH line AS (
     CASE line_item_line_item_type
       WHEN 'DiscountedUsage' THEN reservation_effective_cost::DOUBLE
       WHEN 'SavingsPlanCoveredUsage' THEN savings_plan_savings_plan_effective_cost::DOUBLE
-      ELSE line_item_unblended_cost::DOUBLE END AS cost
+      ELSE line_item_unblended_cost::DOUBLE END AS cost,
+    line_item_product_code AS product
   FROM {read}
   WHERE line_item_line_item_type IN ('Usage', 'DiscountedUsage', 'SavingsPlanCoveredUsage')
+    AND {which}
 )
-SELECT region, {name}, sum(cost) / sum(amount), 1 FROM line
+SELECT region, {name}, sum(cost) / sum(amount), count(DISTINCT product) FROM line
 WHERE regexp_matches(usage, '{usage}') AND region <> '' AND {name} <> ''
 GROUP BY ALL HAVING sum(amount) > 0 AND sum(cost) > 0 ORDER BY ALL
 """
-COMPUTE = dict(name="type", usage="(^|-)(BoxUsage|InstanceUsage|NodeUsage):")
+COMPUTE = dict(
+    name="type",
+    usage="(^|-)(BoxUsage|InstanceUsage|NodeUsage):",
+    which="(line_item_product_code = 'AmazonEC2' AND line_item_operation = 'RunInstances' OR "
+    "line_item_product_code IN "
+    "('AmazonRDS', 'AmazonDocDB', 'AmazonNeptune', 'AmazonElastiCache'))",
+)
 STORAGE = dict(
     name="regexp_extract(usage, 'EBS:VolumeUsage\\.([a-z0-9]+)$', 1)",
     usage="EBS:VolumeUsage\\.(gp2|gp3|st1|sc1)$",
+    which="line_item_product_code = 'AmazonEC2'",
 )
 
 
@@ -96,6 +108,10 @@ def from_price_list(paths: list[Path]) -> tuple[Prices, int]:
     return _prices("aws-price-list", min(dates, default=""), compute, storage), left
 
 
+def _billed(name: str, usage: str, which: str) -> str:
+    return BILLED.replace("{name}", name).replace("{usage}", usage).replace("{which}", which)
+
+
 def from_billing(path: Path) -> Prices:
     """A Cost and Usage Report 2.0 export: one file, or a directory of them."""
     about, compute, storage = fetch(
@@ -103,8 +119,7 @@ def from_billing(path: Path) -> Prices:
         PriceError,
         "SELECT list(DISTINCT line_item_currency_code), "
         "max(line_item_usage_start_date)::VARCHAR FROM {read}",
-        BILLED.replace("{name}", COMPUTE["name"]).replace("{usage}", COMPUTE["usage"]),
-        BILLED.replace("{name}", STORAGE["name"]).replace("{usage}", STORAGE["usage"]),
+        *(_billed(**kind) for kind in (COMPUTE, STORAGE)),
     )
     seen, last = about[0]
     if {c for c in seen or [] if c} != {"USD"}:
