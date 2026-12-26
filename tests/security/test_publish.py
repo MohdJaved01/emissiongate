@@ -841,6 +841,18 @@ def test_the_check_says_where_the_breakdown_is(tmp_path: Path) -> None:
     assert "comment" not in alone and "evidence artefact" in alone
 
 
+@respx.mock
+def test_the_check_has_the_notes_and_they_are_inert(tmp_path: Path) -> None:
+    """With `report: check-run` there is no comment that could say why a load is assumed."""
+    api = Api()
+    notes = ["measured load not used: <img src=x> @org", *(f"note {i}" for i in range(12))]
+    evaluation = _evaluation() | {"notes": notes}
+    _publish(tmp_path, _artefact(tmp_path, evaluation), report="check-run")
+    (summary,) = (c["output"]["summary"] for c in api.checks)
+    assert "measured load not used" in summary and "and 3 more" in summary
+    assert "<img" not in summary and "@org" not in summary
+
+
 @pytest.mark.parametrize(
     "url",
     [
