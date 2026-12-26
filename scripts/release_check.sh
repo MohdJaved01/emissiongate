@@ -11,6 +11,7 @@ grep -qx "version = \"$version\"" pyproject.toml || fail "pyproject.toml is not 
 grep -qx "__version__ = \"$version\"" src/emissiongate/__init__.py || fail "__init__.py is not at $version"
 notes="$(awk -v v="## [$version]" 'index($0, v) == 1 {on = 1; next} /^## / {on = 0} on' CHANGELOG.md)"
 [ -n "${notes//[[:space:]]/}" ] || fail "CHANGELOG.md has no section for $version"
+! grep -q '^## \[Unreleased\]' CHANGELOG.md || fail "CHANGELOG.md has changes that are in no version yet"
 [ -z "${2:-}" ] || printf '%s\n' "$notes" > "$2"
 [ "$(sed -n 's/^inputs //p' image.lock)" = "$(scripts/image_inputs.sh)" ] \
   || fail "image.lock is not for this commit's files: run the image workflow on main first"

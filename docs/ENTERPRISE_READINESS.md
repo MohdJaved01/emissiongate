@@ -123,6 +123,7 @@ Boxes are ticked only when an item is complete. Partial work is listed here.
 | E1 | trusted configuration (`--ci`, `--config-from-base`); tree export from git objects; acknowledgement bound to the head SHA with a permission check; escaped output; coverage in every comment; `tests/security/` | threat model written, not yet independently reviewed; security regression suite complete 23 Dec (each built control cites its tests, enforced by `test_threat_model.py`); parser-based screen built 22 Dec (`core/hclparse.py`, a fail-closed reader with no new dependency, and an allowlist in `core/safety.py`; `*.tf.json`/`*.tofu` now screened instead of refused, `templatefile()` templates and auto-loaded `*.tfvars` screened, checked against real `tofu` in `test_hcl_differential.py`), ADR-0023 accepted 22 Dec; the differential test passes against `tofu` in Linux CI; reference workflow: actions pinned by SHA, and since 19 Nov a two-step gate (evaluate with no token; `workflow_run` publish that validates `evaluation.json`, re-derives the status in `core/verdict.py`, and sets the `EmissionGate / carbon` check), which also covers fork PRs and refuses results it cannot trust: PRs that change `.github/`, other open PRs on the same commit, non-default bases, non-finite figures (`test_publish.py`, `test_workflows.py`); "not evaluated" now fails by default (`gate.not_evaluated_conclusion`, ADR-0022); still open in the reference workflow: engine pinned to a release and publish-job egress (evaluate has none, ADR-0025); `zizmor` 1.33.1 and `actionlint` 1.7.12, pinned by hash, run in CI on every workflow since 22 Dec with no findings (one reviewed suppression: `workflow_run` in publish, by design), and the publish job no longer writes `$GITHUB_ENV`; team-membership checks not started; sandboxed planning partly built 22 Dec (ADR-0024: allowlisted environment, empty home and CLI config, read-only inputs, generated offline provider override, so a PR's provider block written for real AWS now plans; network and user isolation in `scripts/sandbox.sh` per ADR-0025, accepted: the evaluate step and this repository's tests run with no network as an unprivileged user; publish-job egress still open) |
 | E2 | everything that can be built (ADR-0026 to ADR-0035), and release 0.2.0, 23 Dec | for the owner: PyPI trusted publisher, Marketplace listing. Not tested on a real system: GitHub Enterprise Server, and the plan recipes other than GitHub Actions |
 | E3 | everything (ADR-0036 to ADR-0040), 24 Dec | — |
+| E4 | everything that can be built (ADR-0041 to ADR-0046, proposed), 26 Dec | the methodology review, by a person outside the project; a second grid value for the US (EPA's site could not be reached) |
 | E7 | read-only default `permissions` in `ci.yml`; `CODEOWNERS`; Dependabot for Python packages (uv), the base image and Actions; every action pinned by full SHA with its version as a comment (19 Nov); `SECURITY.md` | — (private vulnerability reporting enabled in the repository settings, 19 Nov) |
 | E8 | `LICENSE` (Apache-2.0 text), `NOTICE` with the copyright holder, `GOVERNANCE.md` | contribution terms beyond Apache-2.0 §5, privacy statement, procurement pack |
 
@@ -352,18 +353,19 @@ sections. *(Met 24 Dec: 64 of 70 resources, 91%, `tests/corpus`; and
     estate only.
   *(24 Dec, brought forward because the E3 target needs it: `scripts/extract_factors.py`, 1,172 EC2 types and 304
   RDS classes, ADR-0036.)*
-- [ ] **Update process.** A scheduled job opens a PR when upstream changes. Each upstream version gets a
+- [x] **Update process.** A scheduled job opens a PR when upstream changes. Each upstream version gets a
   new file, an ADR, a golden re-run and a methodology-auditor review. Every figure keeps its version
-  (already built).
-- [ ] **Grid intensity.** Review how current the annual regional factors are. Evaluate sources with
+  (already built). *(26 Dec, ADR-0044: a monthly job keeps one issue up to date instead of opening a PR; it cannot write code.)*
+- [x] **Grid intensity.** Review how current the annual regional factors are. Evaluate sources with
   provenance and licence checks: Ember annual data, provider-published figures, or a customer's own
-  Electricity Maps or WattTime licence. Tiers stay labelled.
-- [ ] **Scope statement.** Write down what is in scope:
+  Electricity Maps or WattTime licence. Tiers stay labelled. *(26 Dec, ADR-0044: reviewed. CCF stays the factor and Ember is the second
+  value beside it. A customer's own factor is not built: invariant 5 would have to change.)*
+- [x] **Scope statement.** *(26 Dec, ADR-0041: METHODOLOGY §0.)* Write down what is in scope:
   - Location-based operational emissions of cloud usage (the customer's Scope 3, category 1).
   - Market-based figures only if the customer supplies contractual instruments.
   - Embodied emissions optional and labelled (CCF publishes embodied coefficients).
   - Networking: state whether it is in or out.
-- [ ] **Uncertainty.** Keep ranges for assumed load. Add documented uncertainty for observed figures
+- [x] **Uncertainty.** *(26 Dec, ADR-0042.)* Keep ranges for assumed load. Add documented uncertainty for observed figures
   (coefficient minimum and maximum). Never show a point estimate as exact.
 - [x] **Calibration (M10).** Compare predicted with observed after deploy, and report the error by basis
   in the evidence export. *(26 Dec, ADR-0045: `emissiongate calibrate`. Its result is a file with a ledger; the evidence bundle takes
@@ -378,11 +380,12 @@ sections. *(Met 24 Dec: 64 of 70 resources, 91%, `tests/corpus`; and
   repository without the demo's `prices_synthetic.json` was "not evaluated". Now the carbon is published
   and the cost is stated as unknown.)* *(26 Dec, ADR-0043: `emissiongate prices` for the gate; the sweep gets them in E11.)*
 - [ ] **Review.** A carbon-accounting practitioner reviews the methodology. Its version appears in every
-  comment and evidence bundle.
+  comment and evidence bundle. *(26 Dec: the version is in every comment, and [a pack for the reviewer](review/methodology-review-pack.md)
+  is ready. Waiting for a person to do it.)*
 
 **Done when:** the factors cover the E0 target share of instance types in the corpus (*proposed* 95%); the
 methodology review is published; every comment shows the methodology version, factor version, tier,
-data origin and uncertainty.
+data origin and uncertainty. *(26 Dec: all but the review. Coverage is 34 of 34 types, `tests/corpus`.)*
 
 ## E5 — Policy-as-code and human-approval guardrails  `[ ]`
 

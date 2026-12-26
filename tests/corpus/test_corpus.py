@@ -22,6 +22,7 @@ from emissiongate.orchestrator.gate import _fleet
 PLANS = Path(__file__).resolve().parent / "plans"
 GATE = {"assumed_utilisation_band": [0.10, 0.90], "assumed_gpu_utilisation": 0.50}
 TARGET = 0.90  # ADR-0021: of EC2, Auto Scaling groups, RDS and EBS
+TYPE_TARGET = 0.95
 TARGET_TYPES = {
     "aws_instance",
     "aws_spot_instance_request",
@@ -84,6 +85,21 @@ def test_the_target_types_are_quantified(coverage: tuple[Counter, dict]) -> None
     seen = counts[True, True] + counts[True, False]
     assert seen >= 60
     assert counts[True, True] / seen >= TARGET, gaps
+
+
+def test_the_factors_cover_the_instance_types() -> None:
+    """ADR-0021's second target, for E4: of the types the plans name, those we have a factor for."""
+    factors = Factors.load()
+    named: set[str] = set()
+    for entry in manifest():
+        if entry["tofu"] == build.NEWEST and "file" in entry:
+            for u in units(entry["file"]).values():
+                named |= {t for g in u.nodes for t, _ in g.options}
+                if u.instance_type and u.tf_type not in diff_collector.STORAGE_TYPES:
+                    named.add(u.instance_type)
+    missing = sorted(t for t in named if not factors.has_instance(t))
+    assert len(named) >= 30
+    assert 1 - len(missing) / len(named) >= TYPE_TARGET, missing
 
 
 def test_every_gap_is_one_we_know(coverage: tuple[Counter, dict]) -> None:
