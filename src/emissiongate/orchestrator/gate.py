@@ -54,7 +54,7 @@ from emissiongate.core.factors import FACTORS_FILE, FactorNotFound, Factors
 from emissiongate.core.ledger import Ledger
 from emissiongate.core.policy import Policy
 from emissiongate.core.projects import Project
-from emissiongate.core.regions import region_time_zone
+from emissiongate.core.regions import REGION_TIME_ZONES
 from emissiongate.core.utilisation import summarise
 from emissiongate.core.verdict import accepted_status, conclusion, verdict
 from emissiongate.orchestrator.budget import Budget, BudgetExceeded
@@ -1144,12 +1144,14 @@ class Gate:
                 state = pj.UnitState(arm, unit.count, unit.region, unit.hours_per_year)
                 params = {"target_instance_type": arm, "image_param": "ami_arm64"}
                 options.append(("graviton", params, state, u_cpu))
-            if not unit.schedules and all(c.policy.schedule_allowed(known) for known, _ in tags):
+            zone = REGION_TIME_ZONES.get(unit.region)  # without one, no hours can be suggested
+            may_stop = all(c.policy.schedule_allowed(known) for known, _ in tags)
+            if zone and not unit.schedules and may_stop:
                 hours = pj.hours_per_year([(on_cron, "", 1), (off_cron, "", 0)])
                 params = {
                     "on_cron": on_cron,
                     "off_cron": off_cron,
-                    "time_zone": region_time_zone(unit.region),
+                    "time_zone": zone,
                     "min_on": str(unit.count),
                 }
                 state = pj.UnitState(unit.instance_type, unit.count, unit.region, hours)

@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from emissiongate.config import load_settings
-from emissiongate.core import hcl
+from emissiongate.core import hcl, regions
 from emissiongate.estate import terraform as tfw
 from emissiongate.orchestrator.gate import Gate
 from emissiongate.orchestrator.publish import load_evaluation
@@ -381,16 +381,7 @@ NO_EDIT_OF_THE_TEMPLATE = {
 }
 
 
-@pytest.mark.parametrize("extra", [None, *NO_EDIT_OF_THE_TEMPLATE])
-def test_suggestions_on_code_that_people_wrote(tmp_path, extra: str | None) -> None:
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    files = dict(WRITTEN)
-    for name, text in (NO_EDIT_OF_THE_TEMPLATE[extra] if extra else {}).items():
-        if name in files:  # in the launch template, before its last brace
-            text = files[name].replace("\r\n}\r\nvariable", text.rstrip() + "\nvariable", 1)
-            assert text != files[name]
-        files[name] = text
+def _two_sizes(repo: Path, files: dict[str, str]) -> None:
     _git(repo, "init", "-b", "main", "-q")
     _git(repo, "config", "user.email", "test@example.invalid")
     _git(repo, "config", "user.name", "gate-test")
@@ -402,6 +393,19 @@ def test_suggestions_on_code_that_people_wrote(tmp_path, extra: str | None) -> N
             (repo / name).write_text(text, encoding="utf-8", newline="")
         _git(repo, "add", "-A")
         _git(repo, "commit", "-q", "-m", branch)
+
+
+@pytest.mark.parametrize("extra", [None, *NO_EDIT_OF_THE_TEMPLATE])
+def test_suggestions_on_code_that_people_wrote(tmp_path, extra: str | None) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    files = dict(WRITTEN)
+    for name, text in (NO_EDIT_OF_THE_TEMPLATE[extra] if extra else {}).items():
+        if name in files:  # in the launch template, before its last brace
+            text = files[name].replace("\r\n}\r\nvariable", text.rstrip() + "\nvariable", 1)
+            assert text != files[name]
+        files[name] = text
+    _two_sizes(repo, files)
     settings = dataclasses.replace(load_settings(ROOT), cwd=ROOT, runs_dir=tmp_path / "runs")
     run = Gate(settings, repo, "main", "change").run()
     found = {s.template: s for s in run.result.suggestions}
@@ -422,3 +426,21 @@ def test_suggestions_on_code_that_people_wrote(tmp_path, extra: str | None) -> N
         '+    instance_type =   "m7g.xlarge"  # chosen in 2021',
     ]
     assert "a/group.tf" in found["schedule"].diff and "provider" not in found["schedule"].diff
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_a_region_need_not_have_a_default_time_zone(tmp_path, monkeypatch, known: bool) -> None:
+    """Without one a schedule cannot be suggested, and nothing else changes."""
+    if not known:
+        monkeypatch.delitem(regions.REGION_TIME_ZONES, "sa-east-1")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _two_sizes(repo, {n: t.replace("eu-west-1", "sa-east-1") for n, t in WRITTEN.items()})
+    settings = dataclasses.replace(
+        load_settings(ROOT), cwd=ROOT, data_dir=tmp_path / "none", runs_dir=tmp_path / "runs"
+    )
+    run = Gate(settings, repo, "main", "change").run()
+    assert run.result.status != "not_evaluated", run.comment
+    assert [p.quantified for p in run.result.projections] == [True]
+    schedule = {"schedule"} if known else set()
+    assert {s.template for s in run.result.suggestions} == {"graviton"} | schedule
