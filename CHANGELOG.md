@@ -4,7 +4,7 @@ What changes for people who use EmissionGate. Versions follow [semantic versioni
 before 1.0 a minor version may break things, and says so here. A release cannot be made without a section
 in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
-## [Unreleased]
+## [0.6.0]
 
 What a run leaves behind can be checked, made again, signed and kept ([EVIDENCE.md](docs/EVIDENCE.md)). Evaluate and publish must be the same version.
 
