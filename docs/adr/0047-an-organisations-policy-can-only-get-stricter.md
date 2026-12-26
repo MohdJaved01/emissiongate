@@ -1,6 +1,6 @@
 # ADR-0047: An organisation's policy can only get stricter, and a policy can be tested
 
-- Status: proposed
+- Status: accepted (2026-12-26, by the maintainer)
 - Date: 2026-12-26
 - Changes ADR-0033: a repository could raise a threshold that its organisation set. Builds on ADR-0019 (trusted inputs), ADR-0039
 - Changes no invariant

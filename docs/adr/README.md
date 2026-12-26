@@ -50,8 +50,8 @@ Short, immutable records. To change a decision, add a new ADR that supersedes th
 | [0044](0044-where-grid-factors-come-from.md) | Where grid factors come from, and who notices a change | accepted |
 | [0045](0045-predictions-are-compared-with-telemetry.md) | The gate's predictions are compared with telemetry after deploy | accepted |
 | [0046](0046-our-figure-beside-aws-own.md) | Our figure for a bill beside AWS's own report | accepted |
-| [0047](0047-an-organisations-policy-can-only-get-stricter.md) | An organisation's policy can only get stricter, and a policy can be tested | proposed |
-| [0048](0048-who-may-accept-an-increase.md) | Who may accept an increase | proposed |
-| [0049](0049-break-glass.md) | Break-glass, for the people a policy names | proposed |
-| [0050](0050-coverage-and-suppressions.md) | A policy can ask for coverage, and a suppression ends | proposed |
-| [0051](0051-what-the-sweeps-model-may-see.md) | What the sweep's model may see, and where it may run | proposed |
+| [0047](0047-an-organisations-policy-can-only-get-stricter.md) | An organisation's policy can only get stricter, and a policy can be tested | accepted |
+| [0048](0048-who-may-accept-an-increase.md) | Who may accept an increase | accepted |
+| [0049](0049-break-glass.md) | Break-glass, for the people a policy names | accepted |
+| [0050](0050-coverage-and-suppressions.md) | A policy can ask for coverage, and a suppression ends | accepted |
+| [0051](0051-what-the-sweeps-model-may-see.md) | What the sweep's model may see, and where it may run | accepted |

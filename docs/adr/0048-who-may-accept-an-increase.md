@@ -1,6 +1,6 @@
 # ADR-0048: Who may accept an increase
 
-- Status: proposed
+- Status: accepted (2026-12-26, by the maintainer)
 - Date: 2026-12-26
 - Builds on invariant 14, which leaves approval rules to policy, ADR-0022 and THREAT_MODEL B4
 - Changes no invariant

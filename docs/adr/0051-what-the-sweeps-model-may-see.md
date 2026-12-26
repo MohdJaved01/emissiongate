@@ -1,6 +1,6 @@
 # ADR-0051: What the sweep's model may see, and where it may run
 
-- Status: proposed
+- Status: accepted (2026-12-26, by the maintainer)
 - Date: 2026-12-26
 - Builds on ADR-0004, ADR-0012 and THREAT_MODEL. The gate still uses no model
 - Changes no invariant

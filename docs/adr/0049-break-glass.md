@@ -1,6 +1,6 @@
 # ADR-0049: Break-glass, for the people a policy names
 
-- Status: proposed
+- Status: accepted (2026-12-26, by the maintainer)
 - Date: 2026-12-26
 - Builds on ADR-0048 and ADR-0022
 - Changes no invariant

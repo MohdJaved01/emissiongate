@@ -1,6 +1,6 @@
 # ADR-0050: A policy can ask for coverage, and a suppression ends
 
-- Status: proposed
+- Status: accepted (2026-12-26, by the maintainer)
 - Date: 2026-12-26
 - Builds on ADR-0022 and ADR-0033
 - Changes no invariant
