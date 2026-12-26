@@ -266,8 +266,9 @@ def test_other_tags_of_a_template_change_nothing(tmp_path: Path) -> None:
 
 
 def test_a_template_is_suppressed_by_its_name(tmp_path: Path) -> None:
-    no = {"resource_id": "aws_launch_template.web", "intervention": "graviton", "label": "no"}
-    assert "no:graviton" in (guarded(tmp_path, with_template(), "graviton", no) or "")
+    no = {"resource_id": "aws_launch_template.web", "intervention": "graviton"}
+    no |= {"owner": "web-team", "reason": "x", "until": "2027-01-01", "label": "eg/wrong-fix"}
+    assert "eg/wrong-fix:graviton" in (guarded(tmp_path, with_template(), "graviton", no) or "")
     assert guarded(tmp_path, with_template(), "schedule", no) is None
 
 

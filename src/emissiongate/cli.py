@@ -55,7 +55,7 @@ def config_validate(
     REPLACED = ("config.yaml", *WHOLE.values())
 
     try:
-        configs = [organisation(org_config)[0]] if org_config else []
+        org = organisation(org_config)[0] if org_config else None
         if path.is_symlink() or path.parent.is_symlink():
             raise ConfigError("the gate does not follow a symlink")
         if not path.is_file():
@@ -65,8 +65,7 @@ def config_validate(
         beside = [n for n in REPLACED if (path.parent / n).exists()]
         if beside:
             raise ConfigError(f"the gate refuses it together with {', '.join(beside)} beside it")
-        configs.append(parse(path.read_bytes()))
-        policy, _ = effective(load_settings(ci=True), configs)
+        policy, _ = effective(load_settings(ci=True), org, parse(path.read_bytes()))
     except ConfigError as exc:
         console.print(f"{path}: {exc}", markup=False)
         raise typer.Exit(2) from exc

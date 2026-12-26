@@ -3,6 +3,95 @@
   "$id": "https://raw.githubusercontent.com/MohdJaved01/emissiongate/main/src/emissiongate/data/config.schema.json",
   "title": "EmissionGate configuration",
   "$defs": {
+    "Approval": {
+      "additionalProperties": false,
+      "description": "What an acceptance must meet, beyond write access and a review on the last commit.",
+      "properties": {
+        "separation_of_duties": {
+          "type": "boolean",
+          "description": "Whoever accepts must not be the author of the pull request.",
+          "title": "Separation Of Duties"
+        },
+        "approvers": {
+          "$ref": "#/$defs/Approvers"
+        },
+        "min_reason_chars": {
+          "maximum": 500,
+          "minimum": 1,
+          "type": "integer",
+          "title": "Min Reason Chars"
+        },
+        "ticket": {
+          "maxLength": 50,
+          "pattern": "^[A-Za-z0-9_/-]*#[A-Za-z0-9_/-]*$",
+          "type": "string",
+          "description": "A ticket the reason must name; `#` is a number, as in `OPS-#`.",
+          "title": "Ticket"
+        }
+      },
+      "title": "Approval",
+      "type": "object"
+    },
+    "Approvers": {
+      "additionalProperties": false,
+      "description": "One of these must be the person who accepts.",
+      "properties": {
+        "users": {
+          "default": [],
+          "description": "GitHub user names.",
+          "items": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$",
+            "type": "string"
+          },
+          "title": "Users",
+          "type": "array"
+        },
+        "teams": {
+          "default": [],
+          "description": "Short names of teams in the repository's organisation.",
+          "items": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$",
+            "type": "string"
+          },
+          "title": "Teams",
+          "type": "array"
+        }
+      },
+      "title": "Approvers",
+      "type": "object"
+    },
+    "BreakGlass": {
+      "additionalProperties": false,
+      "description": "Who may let an increase through in an incident. Off until someone is named.",
+      "properties": {
+        "label": {
+          "default": "eg/break-glass",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,49}$",
+          "title": "Label",
+          "type": "string"
+        },
+        "users": {
+          "default": [],
+          "items": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$",
+            "type": "string"
+          },
+          "title": "Users",
+          "type": "array"
+        },
+        "teams": {
+          "default": [],
+          "items": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$",
+            "type": "string"
+          },
+          "title": "Teams",
+          "type": "array"
+        }
+      },
+      "title": "BreakGlass",
+      "type": "object"
+    },
     "Gate": {
       "additionalProperties": false,
       "description": "The pull-request gate (docs/GATE.md).",
@@ -35,6 +124,13 @@
           "type": "string",
           "description": "The check when a change is not evaluated. GitHub counts neutral as passing.",
           "title": "Not Evaluated Conclusion"
+        },
+        "min_coverage": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number",
+          "description": "Share of the changed resources with an energy use of their own that must have a figure. Below it the change counts as not evaluated.",
+          "title": "Min Coverage"
         },
         "assumed_utilisation_band": {
           "items": {
@@ -71,9 +167,45 @@
           "type": "array",
           "description": "On and off time, as weekly cron, of a suggested schedule.",
           "title": "Assumed Schedule"
+        },
+        "approval": {
+          "$ref": "#/$defs/Approval",
+          "description": "Asked of every acceptance."
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/Rule"
+          },
+          "maxItems": 50,
+          "type": "array",
+          "description": "Stricter thresholds or approvals for a part of a pull request.",
+          "title": "Rules"
+        },
+        "break_glass": {
+          "$ref": "#/$defs/BreakGlass"
         }
       },
       "title": "Gate",
+      "type": "object"
+    },
+    "Limits": {
+      "additionalProperties": false,
+      "description": "How far a repository may raise a threshold. Without it: not above the organisation's own.",
+      "properties": {
+        "warn_kg_co2e_yr": {
+          "maximum": 1000000000000.0,
+          "minimum": 0,
+          "type": "number",
+          "title": "Warn Kg Co2E Yr"
+        },
+        "ack_kg_co2e_yr": {
+          "maximum": 1000000000000.0,
+          "minimum": 0,
+          "type": "number",
+          "title": "Ack Kg Co2E Yr"
+        }
+      },
+      "title": "Limits",
       "type": "object"
     },
     "ProjectConfig": {
@@ -182,6 +314,60 @@
       "title": "ProtectedTag",
       "type": "object"
     },
+    "Rule": {
+      "additionalProperties": false,
+      "description": "Stricter for some environments, some directories, or both. Rules only add up.",
+      "properties": {
+        "name": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,49}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "environments": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array",
+          "description": "Values of the `Environment` tag, in any case.",
+          "title": "Environments"
+        },
+        "paths": {
+          "items": {
+            "maxLength": 500,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array",
+          "description": "Directories of projects, with all below them; `.` is everything.",
+          "title": "Paths"
+        },
+        "warn_kg_co2e_yr": {
+          "maximum": 1000000000000.0,
+          "minimum": 0,
+          "type": "number",
+          "title": "Warn Kg Co2E Yr"
+        },
+        "ack_kg_co2e_yr": {
+          "maximum": 1000000000000.0,
+          "minimum": 0,
+          "type": "number",
+          "title": "Ack Kg Co2E Yr"
+        },
+        "approval": {
+          "$ref": "#/$defs/Approval"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "Rule",
+      "type": "object"
+    },
     "Suppression": {
       "additionalProperties": false,
       "properties": {
@@ -210,6 +396,25 @@
           ],
           "title": "Intervention"
         },
+        "owner": {
+          "description": "The person or team that answers for it.",
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Owner",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "until": {
+          "description": "The last day it applies.",
+          "format": "date",
+          "title": "Until",
+          "type": "string"
+        },
         "label": {
           "enum": [
             "eg/false-positive",
@@ -219,26 +424,18 @@
           "type": "string",
           "title": "Label"
         },
-        "until": {
-          "format": "date",
-          "type": "string",
-          "description": "Last day it applies; without it, for good.",
-          "title": "Until"
-        },
         "source_pr": {
           "maxLength": 500,
           "type": "string",
           "title": "Source Pr"
-        },
-        "reason": {
-          "maxLength": 500,
-          "type": "string",
-          "title": "Reason"
         }
       },
       "required": [
         "resource_id",
-        "intervention"
+        "intervention",
+        "owner",
+        "reason",
+        "until"
       ],
       "title": "Suppression",
       "type": "object"
@@ -255,6 +452,10 @@
     "gate": {
       "$ref": "#/$defs/Gate",
       "default": {}
+    },
+    "limits": {
+      "$ref": "#/$defs/Limits",
+      "description": "The highest thresholds a repository may set. Only in an organisation's file."
     },
     "schedule_allowed_environments": {
       "items": {

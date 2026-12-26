@@ -23,7 +23,9 @@ def config(body: str = ""):
 
 
 def merged(*bodies: str) -> tuple[dict, dict]:
-    return merge(POLICY, SUPPRESSIONS, [config(b) for b in bodies], 0.5)
+    """One file is the repository's; of two, the first is the organisation's."""
+    *org, own = [config(b) for b in bodies]
+    return merge(POLICY, SUPPRESSIONS, org[0] if org else None, own, 0.5)
 
 
 def test_a_file_changes_only_what_it_names() -> None:
@@ -35,8 +37,8 @@ def test_a_file_changes_only_what_it_names() -> None:
 
 def test_the_repository_comes_after_the_organisation() -> None:
     org = "gate: {warn_kg_co2e_yr: 10, ack_kg_co2e_yr: 50}\nschedule_allowed_environments: [dev]"
-    policy, _ = merged(org, "gate: {ack_kg_co2e_yr: 80}")
-    assert (policy["gate"]["warn_kg_co2e_yr"], policy["gate"]["ack_kg_co2e_yr"]) == (10, 80)
+    policy, _ = merged(org, "gate: {ack_kg_co2e_yr: 40}")
+    assert (policy["gate"]["warn_kg_co2e_yr"], policy["gate"]["ack_kg_co2e_yr"]) == (10, 40)
     assert policy["schedule_allowed_environments"] == ["dev"]
 
 
@@ -49,8 +51,83 @@ def test_protection_only_grows() -> None:
     assert policy["required_tags"] == ["Environment", "Owner", "CostCentre", "Team"]
 
 
+ORG = """gate: {warn_kg_co2e_yr: 10, ack_kg_co2e_yr: 50, ack_label: ours, min_coverage: 0.5,
+  assumed_gpu_utilisation: 0.6, assumed_utilisation_band: [0.2, 0.8]}
+schedule_allowed_environments: [dev, test]"""
+
+
+@pytest.mark.parametrize(
+    ("own", "why"),
+    [
+        ("gate: {ack_kg_co2e_yr: 50.1}", "ack_kg_co2e_yr is 50.1, and the organisation allows up"),
+        ("gate: {warn_kg_co2e_yr: 11}", "the organisation allows up to 10"),
+        ("gate: {not_evaluated_conclusion: neutral}", "only the organisation can make it neutral"),
+        ("gate: {min_coverage: 0.4}", "min_coverage is 0.4, below the 0.5 in force"),
+        ("gate: {assumed_gpu_utilisation: 0.5}", "below the 0.6 in force"),
+        ("gate: {assumed_utilisation_band: [0.1, 0.9]}", "band is set by the organisation"),
+        ("gate: {ack_label: mine}", "ack_label is set by the organisation"),
+        ("gate: {break_glass: {users: [me]}}", "break_glass belongs to the organisation"),
+        (
+            "gate: {rules: [{name: production, environments: [x], ack_kg_co2e_yr: 9}]}",
+            "'production' exists already",
+        ),
+        ("schedule_allowed_environments: [dev, prod]", "'prod' is not in the organisation's"),
+        ("limits: {ack_kg_co2e_yr: 900}", "belongs in an organisation's"),
+    ],
+)
+def test_a_repository_cannot_loosen_what_its_organisation_set(own: str, why: str) -> None:
+    with pytest.raises(ConfigError, match=why):
+        merged(ORG, own)
+
+
+def test_a_repository_can_be_stricter_than_its_organisation() -> None:
+    own = """gate: {warn_kg_co2e_yr: 1, ack_kg_co2e_yr: 2, ack_label: ours, min_coverage: 1,
+  not_evaluated_conclusion: failure, assumed_gpu_utilisation: 0.7,
+  approval: {separation_of_duties: true, min_reason_chars: 3},
+  rules: [{name: net, paths: [net/], ack_kg_co2e_yr: 1}]}
+schedule_allowed_environments: [dev]"""
+    policy, _ = merged(ORG, own)
+    gate = policy["gate"]
+    assert (gate["ack_kg_co2e_yr"], gate["min_coverage"]) == (2, 1)
+    assert gate["approval"] == {"separation_of_duties": True, "min_reason_chars": 10}  # the longer
+    assert [r["name"] for r in gate["rules"]] == ["production", "net"]
+    assert gate["rules"][1]["paths"] == ["net"]
+    assert policy["schedule_allowed_environments"] == ["dev"]
+
+
+def test_an_organisation_can_leave_room() -> None:
+    org = ORG + "\nlimits: {ack_kg_co2e_yr: 500}"
+    assert merged(org, "gate: {ack_kg_co2e_yr: 500}")[0]["gate"]["ack_kg_co2e_yr"] == 500
+    with pytest.raises(ConfigError, match="allows up to 500"):
+        merged(org, "gate: {ack_kg_co2e_yr: 501}")
+    with pytest.raises(ConfigError, match=r"limits\.ack_kg_co2e_yr is below"):
+        merged(ORG + "\nlimits: {ack_kg_co2e_yr: 49}", "")
+
+
+def test_separation_of_duties_stays_once_it_is_asked() -> None:
+    org = "gate: {approval: {separation_of_duties: true}}"
+    policy, _ = merged(org, "gate: {approval: {separation_of_duties: false}}")
+    assert policy["gate"]["approval"]["separation_of_duties"] is True
+
+
+def test_a_second_group_of_approvers_needs_a_rule() -> None:
+    org = "gate: {approval: {approvers: {teams: [leads]}}}"
+    with pytest.raises(ConfigError, match="approvers is set already"):
+        merged(org, "gate: {approval: {approvers: {users: [me]}}}")
+
+
+def test_a_repository_on_its_own_can_replace_the_packages_rule() -> None:
+    """One person cannot accept as someone else, so whoever works alone switches it off."""
+    own = "gate: {rules: [{name: production, environments: [prod], ack_kg_co2e_yr: 20}]}"
+    (rule,) = merged(own)[0]["gate"]["rules"]
+    assert "approval" not in rule and rule["ack_kg_co2e_yr"] == 20
+
+
 def test_suppressions_are_added() -> None:
-    entry = "suppressions: [{resource_id: web, intervention: '*', until: 2027-01-31, reason: x}]"
+    entry = (
+        "suppressions: [{resource_id: web, intervention: '*', until: 2027-01-31, owner: a, "
+        "reason: x}]"
+    )
     _, suppressions = merged(entry)
     assert suppressions["suppressions"][0]["until"] == "2027-01-31"
 
@@ -75,6 +152,19 @@ def test_suppressions_are_added() -> None:
         ("version: 1\ngate: {assumed_schedule: ['0 8 1 * *', '0 9 * * *']}", "assumed_schedule"),
         ("version: 1\ngate: {assumed_utilisation_band: [0.9, 0.1]}", "must be the lower one"),
         ("version: 1\ngate: {assumed_utilisation_band: [0.5, 0.5]}", "must be the lower one"),
+        ("version: 1\ngate: {min_coverage: 1.1}", "gate.min_coverage"),
+        ("version: 1\ngate: {rules: [{name: a, ack_kg_co2e_yr: 1}]}", "`environments` or `paths`"),
+        ("version: 1\ngate: {rules: [{name: a, paths: [x]}]}", "a threshold or an `approval`"),
+        ("version: 1\ngate: {rules: [{name: a, paths: [../x], approval: {}}]}", "inside the"),
+        (
+            "version: 1\ngate: {rules: [{name: a, paths: [x], approval: {}}, "
+            "{name: a, paths: [y], approval: {}}]}",
+            "two have the name 'a'",
+        ),
+        ("version: 1\ngate: {approval: {approvers: {}}}", "it names nobody"),
+        ("version: 1\ngate: {approval: {approvers: {teams: ['org/team']}}}", "teams.0"),
+        ("version: 1\ngate: {approval: {ticket: OPS}}", "ticket"),
+        ("version: 1\ngate: {approval: {ticket: 'OPS-[0-9]+#'}}", "ticket"),
         ("version: 1\ngate: {ack_kg_co2e_yr: 0250}", "line 2: '0250' is not a plain number"),
         ("version: 1\ngate: {ack_kg_co2e_yr: 4:10}", "'4:10' is not a plain number"),
         ("version: 1\ngate: {ack_kg_co2e_yr: 1_000}", "'1_000' is not a plain number"),

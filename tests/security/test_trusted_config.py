@@ -268,7 +268,10 @@ def _ledger(tmp: Path) -> list:
 
 def test_config_yml_comes_from_the_base_commit_after_the_organisations(tmp_path: Path) -> None:
     repo = _config_repo(
-        tmp_path, {"config.yml": "version: 1\ngate: {not_evaluated_conclusion: neutral}\n"}
+        tmp_path,
+        {
+            "config.yml": "version: 1\ngate:\n  ack_kg_co2e_yr: 60\n  not_evaluated_conclusion: failure\n"
+        },
     )
     base = gitrefs.rev_parse(repo, "HEAD")
     _git(repo, "checkout", "-q", "-b", "pr")
@@ -276,7 +279,10 @@ def test_config_yml_comes_from_the_base_commit_after_the_organisations(tmp_path:
         "version: 1\ngate: {ack_kg_co2e_yr: 1.0e9}\n"
     )
     _git(repo, "commit", "-q", "-am", "pr raises its own threshold")
-    org = "version: 1\ngate: {warn_kg_co2e_yr: 3, not_evaluated_conclusion: failure}\n"
+    org = (
+        "version: 1\n"
+        "gate: {warn_kg_co2e_yr: 3, ack_kg_co2e_yr: 80, not_evaluated_conclusion: neutral}\n"
+    )
     run = _configured_gate(tmp_path, repo, org).run()
     assert run.result.status == "not_evaluated"
     (start,) = [e for e in _ledger(tmp_path) if "policy_source" in e.detail]
@@ -296,8 +302,8 @@ def test_config_yml_comes_from_the_base_commit_after_the_organisations(tmp_path:
     used, _, _ = trusted_settings(s, repo, "main", tmp_path / "t", ledger, "TEST")
     ledger.close()
     gate_cfg = used.policy()["gate"]
-    assert gate_cfg["not_evaluated_conclusion"] == "neutral"  # the repository's, over the other
-    assert (gate_cfg["warn_kg_co2e_yr"], gate_cfg["ack_kg_co2e_yr"]) == (3, 100)
+    assert gate_cfg["not_evaluated_conclusion"] == "failure"  # the repository's, over the other
+    assert (gate_cfg["warn_kg_co2e_yr"], gate_cfg["ack_kg_co2e_yr"]) == (3, 60)
 
 
 @pytest.mark.parametrize(
@@ -309,6 +315,12 @@ def test_config_yml_comes_from_the_base_commit_after_the_organisations(tmp_path:
         ({"suppressions.yaml": "version: 1\n"}, "version: 1\n", "replaces every default"),
         ({}, "version: 1\nmystery: 1\n", "organisation's configuration: mystery"),
         ({}, "version: 1\nprojects: [{dir: app}]\n", "belongs in a repository's own"),
+        ({"config.yml": "version: 1\nlimits: {}\n"}, None, "belongs in an organisation's"),
+        (
+            {"config.yml": "version: 1\ngate: {ack_kg_co2e_yr: 81}\n"},
+            "version: 1\ngate: {ack_kg_co2e_yr: 80}\n",
+            "the organisation allows up to 80",
+        ),
     ],
 )
 def test_an_unusable_configuration_stops_the_gate(tmp_path: Path, files, org, why: str) -> None:

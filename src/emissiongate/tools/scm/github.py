@@ -41,12 +41,14 @@ MAX_FILES = 3000  # GitHub lists no more files of a pull request than this, and 
 class GitHub:
     kind = "github"
 
-    def __init__(self, token: str, repo: str, api_url: str = API) -> None:
+    def __init__(self, token: str, repo: str, api_url: str = API, members_token: str = "") -> None:
+        """`members_token` only reads team members, which the Actions token may not."""
         if not token:
             raise ScmError("GITHUB_TOKEN is not set in this process's environment")
         if not API_URL.fullmatch(api_url):  # the token goes there
             raise ScmError("the GitHub API address must be https, without a user or a query")
         self.repo = repo
+        self._members_token = members_token
         self._login: str | None = None  # looked up once, only if needed
         self._client = httpx.Client(
             base_url=api_url,
@@ -98,6 +100,7 @@ class GitHub:
             head_sha=str((item.get("head") or {}).get("sha") or ""),
             base_ref=str((item.get("base") or {}).get("ref") or ""),
             changed_files=item.get("changed_files"),  # absent in a list of pull requests
+            author=str((item.get("user") or {}).get("login") or ""),
         )
 
     # ---- reads ---------------------------------------------------------------------------------
@@ -148,6 +151,23 @@ class GitHub:
                 return "none"
             raise
         return str(data.get("role_name") or data.get("permission") or "none")
+
+    def member(self, team: str, login: str) -> bool:
+        """Active members only, not people who were invited. GitHub answers 404 for someone who is
+        not in the team, and also for a team that the token may not see."""
+        org = self.repo.split("/")[0]
+        headers = (
+            {"Authorization": f"Bearer {self._members_token}"} if self._members_token else None
+        )
+        try:
+            data = self._request(
+                "GET", f"/orgs/{org}/teams/{team}/memberships/{login}", headers=headers
+            ).json()
+        except ScmError as exc:
+            if exc.status == 404:
+                return False
+            raise
+        return data.get("state") == "active"
 
     def acceptance(self, pr: int, label: str, head_sha: str) -> tuple[str | None, str | None]:
         """(who accepted, their reason) for exactly `head_sha`, or (None, None).

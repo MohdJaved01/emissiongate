@@ -58,6 +58,11 @@ inputs:
   github-token:
     description: "publish only: `github.token` with checks and pull-requests write. Refused by evaluate."
     default: ""
+  members-token:
+    description: >-
+      publish: a token that may read team members (a GitHub App's installation token with members: read). Only
+      when the policy names teams: `github.token` cannot see them. Refused by evaluate.
+    default: ""
   report:
     description: >-
       publish: what to write on the pull request: `both`, `comment` or `check-run`. Only the check can be
@@ -150,6 +155,7 @@ runs:
         EG_DATA_ORIGIN: ${{ inputs.data-origin }}
         EG_COUNTRY_ISO: ${{ inputs.runner-country }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
+        EG_MEMBERS_TOKEN: ${{ inputs.members-token }}
       run: '"$GITHUB_ACTION_PATH/scripts/action.sh" "$COMMAND"'
 
     - name: Keep the result and the ledger

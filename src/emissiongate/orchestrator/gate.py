@@ -40,6 +40,7 @@ from emissiongate.contracts import (
     in_project,
 )
 from emissiongate.core import (
+    approval,
     energy,
     fleet,
     hclparse,
@@ -62,7 +63,8 @@ from emissiongate.core.prices import Prices
 from emissiongate.core.projects import Project
 from emissiongate.core.regions import REGION_TIME_ZONES
 from emissiongate.core.utilisation import summarise
-from emissiongate.core.verdict import accepted_status, conclusion, verdict
+from emissiongate.core.verdict import accepted_status, conclusion, coverage_gap, verdict
+from emissiongate.orchestrator.acceptance import accept
 from emissiongate.orchestrator.budget import Budget, BudgetExceeded
 from emissiongate.orchestrator.configuration import trusted_settings, unread
 from emissiongate.orchestrator.local import Local
@@ -430,49 +432,6 @@ def _solve_u(factors: Factors, state: pj.UnitState, kg_target: float, u_gpu: flo
     return max(0.0, min(1.0, (kg_target - e0) / (e1 - e0)))
 
 
-def accept(
-    ledger: Ledger, scm: Scm, pr: int, label: str, head_sha: str, net: float, state: str
-) -> tuple[str | None, str | None]:
-    """Acknowledgement for exactly `head_sha` (THREAT_MODEL B4), ledgered; errors fail closed."""
-    accepted_by = accepted_reason = None
-    try:
-        accepted_by, accepted_reason = scm.acceptance(pr, label, head_sha=head_sha)
-        ledger.append(
-            state=state,
-            kind="tool_call",
-            agent="reporter",
-            tool=f"{scm.kind}.acceptance",
-            detail={
-                "label": label,
-                "head_sha": head_sha,
-                "found": bool(accepted_by),
-                "reason_found": bool(accepted_reason),
-            },
-        )
-    except ScmError as exc:
-        ledger.append(
-            state=state,
-            kind="fallback",
-            agent="reporter",
-            tool=f"{scm.kind}.acceptance",
-            detail={"reason": str(exc)[:300]},
-        )
-    if not (accepted_by and accepted_reason):
-        return None, None
-    ledger.append(
-        state="ACCEPTED",
-        kind="human_gate",
-        detail={
-            "gate": "carbon acknowledgement",
-            "accepted_by": accepted_by,
-            "reason": accepted_reason[:500],
-            "head_sha": head_sha,
-            "net_kg_co2e_yr": net,
-        },
-    )
-    return accepted_by, accepted_reason
-
-
 def upsert(ledger: Ledger, scm: Scm, pr: int, comment: str, state: str) -> str | None:
     """The one sticky comment; an API error is ledgered and the comment stays in the job log."""
     try:
@@ -652,6 +611,7 @@ class Gate:
                 "ci": s.ci,
                 "policy_source": config_sources["policy"],
                 "suppressions_source": config_sources["suppressions"],
+                "suppressions_expired": len(policy.expired(started.date())),
                 "data_origin": s.data_origin or "not declared",
                 "plan_source": self.plans.source if self.plans else "sandbox",
             },
@@ -1131,6 +1091,14 @@ class Gate:
                     c.prices,
                 )
             )
+        projections = [
+            p.model_copy(
+                update=diff_collector.environments(
+                    found.before.get(p.address), found.after.get(p.address)
+                )
+            )
+            for p in projections
+        ]
         suggestions: list[GateSuggestion] = []
         if suggest is not None:
             try:
@@ -1208,6 +1176,21 @@ class Gate:
                 edits = [i for i in edits if i in allowed]
                 blocked = sorted({*blocked, *more})
                 suppressed = sorted({*suppressed, *others})
+            today = self.clock().date()
+            named = (resource, *([as_template] if template_file else []))
+            for old in sorted(
+                {
+                    (e.intervention, e.until.isoformat(), e.owner)
+                    for r in named
+                    for e in c.policy.expired(today, r)
+                }
+            ):
+                what = "all suggestions" if old[0] == "*" else old[0]
+                c.note(
+                    project,
+                    f"the suppression of {what} for {p.address} expired on {old[1]} (owner: "
+                    f"{old[2]})",
+                )
             if blocked or suppressed:
                 c.ledger.append(
                     state=STATE,
@@ -1457,18 +1440,17 @@ class Gate:
                 reason = f"{len(failed)} of {len(outcomes)} projects could not be evaluated"
         no_comment = not reason and not told and all(o.nothing for o in outcomes)
         event_id = self._record(c, projections) if any(o.projections for o in outcomes) else None
+        reason = reason or coverage_gap(projections, gate_cfg)
         prior = "not_evaluated" if reason else "pass"
-        status, why, totals = verdict(prior, projections, gate_cfg)
-        reason = reason or why
-        net, low, high = totals.net, totals.low, totals.high
+        source: PlanSource = self.plans.source if self.plans else "sandbox"
         evaluated = GateResult(
             pr_number=self.pr,
             base_sha=base_sha,
             head_sha=head_sha,
-            status=status,  # type: ignore[arg-type]
-            net_kg_co2e_yr=net,
-            net_kg_co2e_yr_low=low,
-            net_kg_co2e_yr_high=high,
+            status="not_evaluated",  # until the verdict below
+            net_kg_co2e_yr=0.0,
+            net_kg_co2e_yr_low=0.0,
+            net_kg_co2e_yr_high=0.0,
             changes=changes,
             projections=projections,
             suggestions=suggestions,
@@ -1485,12 +1467,25 @@ class Gate:
             ledger_run_id=c.ledger.run_id,
             projection_event_id=event_id,
             data_origin=self.s.data_origin,
-            plan_source=self.plans.source if self.plans else "sandbox",
+            plan_source=source,
             methodology_version=METHODOLOGY_VERSION,
             price_source=c.prices.source if c.prices else None,
             price_as_of=c.prices.as_of if c.prices else "",
             assumed_band=tuple(float(x) for x in gate_cfg["assumed_utilisation_band"]),
             assumed_gpu=float(gate_cfg["assumed_gpu_utilisation"]),
+        )
+        dirs = approval.directories(evaluated)
+        status, why, totals = verdict(prior, projections, gate_cfg, dirs)
+        reason = reason or why
+        net, low, high = totals.net, totals.low, totals.high
+        evaluated = evaluated.model_copy(
+            update={
+                "status": status,
+                "net_kg_co2e_yr": net,
+                "net_kg_co2e_yr_low": low,
+                "net_kg_co2e_yr_high": high,
+                "exceeded": approval.reached(status, projections, gate_cfg, dirs),
+            }
         )
         measurement = tracker.stop()
         runtime_s = time.monotonic() - t0
@@ -1513,14 +1508,19 @@ class Gate:
         )
         result = evaluated
         if status == "ack_required" and self.scm is not None and self.pr:
-            by, why_accepted = accept(
-                c.ledger, self.scm, self.pr, gate_cfg["ack_label"], head_sha, net, STATE
-            )
-            if by:
+            need = approval.needs(projections, gate_cfg, dirs)
+            given = accept(c.ledger, self.scm, self.pr, gate_cfg, need, head_sha, net, STATE)
+            if given.by:
                 status = accepted_status(prior)
-                result = evaluated.model_copy(
-                    update={"status": status, "accepted_by": by, "accepted_reason": why_accepted}
-                )
+            result = evaluated.model_copy(
+                update={
+                    "status": status,
+                    "accepted_by": given.by,
+                    "accepted_reason": given.reason,
+                    "accepted_how": given.how,
+                    "not_accepted": given.not_enough,
+                }
+            )
         comment = None
         if not no_comment:
             comment = reporter.gate_comment(

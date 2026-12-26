@@ -1,0 +1,125 @@
+"""Whether a human accepted an increase, by the rules of the policy (ADR-0048, ADR-0049).
+
+The platform says who accepted exactly this commit (THREAT_MODEL B4); `core/approval.py` says
+whether that is enough. Every question and every answer is in the ledger, and an error is never a
+yes.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Literal
+
+from emissiongate.core.approval import BreakGlass, Claim, Needs, let_through, problems
+from emissiongate.core.ledger import Ledger
+from emissiongate.tools.scm import Scm, ScmError
+
+
+@dataclass(frozen=True)
+class Acceptance:
+    by: str | None = None
+    reason: str | None = None
+    how: Literal["approval", "break_glass"] | None = None
+    not_enough: list[str] = field(default_factory=list)  # why someone's acceptance does not count
+
+
+def _claim(
+    ledger: Ledger, scm: Scm, pr: int, label: str, head_sha: str, need: Needs, state: str
+) -> Claim | None:
+    """Who accepted this commit with this label, their reason, and what the rules need to know."""
+    by, reason = scm.acceptance(pr, label, head_sha=head_sha)
+    ledger.append(
+        state=state,
+        kind="tool_call",
+        agent="reporter",
+        tool=f"{scm.kind}.acceptance",
+        detail={
+            "label": label,
+            "head_sha": head_sha,
+            "found": bool(by),
+            "reason_found": bool(reason),
+        },
+    )
+    if not (by and reason):
+        return None
+    author = ""
+    if need.separation_of_duties:
+        author = scm.pull(pr).author
+        ledger.append(
+            state=state,
+            kind="tool_call",
+            agent="reporter",
+            tool=f"{scm.kind}.pull",
+            detail={"pr": pr, "author_known": bool(author)},
+        )
+    teams = set()
+    for team in need.teams:
+        member = scm.member(team, by)
+        ledger.append(
+            state=state,
+            kind="tool_call",
+            agent="reporter",
+            tool=f"{scm.kind}.member",
+            detail={"team": team, "login": by, "member": member},
+        )
+        if member:
+            teams.add(team)
+    return Claim(by, reason, author, frozenset(teams))
+
+
+def accept(
+    ledger: Ledger,
+    scm: Scm,
+    pr: int,
+    gate_cfg: dict,
+    need: Needs,
+    head_sha: str,
+    net: float,
+    state: str,
+) -> Acceptance:
+    """The acceptance of exactly `head_sha`, or why there is none. Errors fail closed."""
+    not_enough: list[str] = []
+    glass = BreakGlass.of(gate_cfg)
+    asked: list[tuple[str, Needs, bool]] = [(gate_cfg["ack_label"], need, False)]
+    if glass.on:
+        asked.append((glass.label, Needs(approvers=(glass.group,)), True))
+    for label, wanted, is_glass in asked:
+        try:
+            claim = _claim(ledger, scm, pr, label, head_sha, wanted, state)
+        except ScmError as exc:
+            ledger.append(
+                state=state,
+                kind="fallback",
+                agent="reporter",
+                tool=f"{scm.kind}.acceptance",
+                detail={"label": label, "reason": str(exc)[:300]},
+            )
+            not_enough.append("the platform did not answer who accepted, or whether they may")
+            continue
+        if claim is None:
+            continue
+        if is_glass:
+            wrong = (
+                []
+                if let_through(glass, claim, need.min_reason_chars)
+                else ["break-glass is for the people the policy names, with a full reason"]
+            )
+        else:
+            wrong = problems(need, claim)
+        ledger.append(
+            state=state if wrong else "ACCEPTED",
+            kind="human_gate",
+            detail={
+                "gate": "break-glass" if is_glass else "carbon acknowledgement",
+                "accepted_by" if not wrong else "not_accepted_from": claim.by,
+                "reason": claim.reason[:500],
+                "head_sha": head_sha,
+                "net_kg_co2e_yr": net,
+                "problems": "; ".join(wrong)[:500],
+            },
+        )
+        if not wrong:
+            how = "break_glass" if is_glass else "approval"
+            return Acceptance(claim.by, claim.reason, how, [])  # type: ignore[arg-type]
+        not_enough += wrong
+    return Acceptance(not_enough=not_enough)

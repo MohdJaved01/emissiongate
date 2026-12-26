@@ -19,6 +19,7 @@ protected_tags:
 suppressions:
   - resource_id: aws_autoscaling_group.batch
     intervention: schedule
+    owner: data-platform
     until: 2027-06-30
     reason: runs a quarterly job that telemetry does not show
 ```

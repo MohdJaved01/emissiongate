@@ -13,125 +13,59 @@ import json
 import posixpath
 import re
 from dataclasses import replace
-from datetime import date
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 import yaml
-from pydantic import (
-    AfterValidator,
-    BaseModel,
-    BeforeValidator,
-    ConfigDict,
-    Field,
-    ValidationError,
-    model_validator,
-)
+from pydantic import Field, ValidationError, model_validator
 
-from emissiongate.contracts import Intervention
 from emissiongate.core.policy import Policy, PolicyError
-from emissiongate.core.projection import hours_per_year
+from emissiongate.core.policyfile import (
+    Gate,
+    KgPerYear,
+    Name,
+    Path,
+    PolicyFile,
+    ProtectedTag,
+    Strict,
+    Suppression,
+    SuppressionsFile,
+    Version,
+    inside,
+    told,
+)
 from emissiongate.core.projects import Project, label
 
 NAMES = ("config.yml", "config.yaml")  # only the first is read; the second is refused by name
 MAX_BYTES = 256 * 1024
-SCHEMA_ID = "https://raw.githubusercontent.com/MohdJaved01/emissiongate/main/src/emissiongate/data/config.schema.json"
+SCHEMA_ROOT = (
+    "https://raw.githubusercontent.com/MohdJaved01/emissiongate/main/src/emissiongate/data"
+)
 
 
 class ConfigError(PolicyError):
     """A configuration this version refuses."""
 
 
-class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+VarFile = Annotated[str, Field(min_length=1, max_length=500, pattern=r"^[^\x00-\x1f\x7f]+$")]
 
 
-def _weekly(times: list[str]) -> list[str]:
-    on, off = times
-    hours_per_year([(on, "", 1), (off, "", 0)])  # raises unless one weekly on and off time
-    return times
-
-
-Share = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
-KgPerYear = Annotated[float, Field(ge=0, le=1e12, allow_inf_nan=False)]
-Name = Annotated[str, Field(min_length=1, max_length=256)]
-
-
-class Gate(_Strict):
-    """The pull-request gate (docs/GATE.md)."""
-
-    warn_kg_co2e_yr: KgPerYear | None = Field(None, description="Net change that adds a warning.")
-    ack_kg_co2e_yr: KgPerYear | None = Field(
-        None, description="Net change that needs a human's acknowledgement."
-    )
-    ack_label: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,49}$")] | None = (
-        Field(None, description="The label that, with a review, acknowledges an increase.")
-    )
-    not_evaluated_conclusion: Literal["failure", "neutral"] | None = Field(
-        None,
-        description="The check when a change is not evaluated. GitHub counts neutral as passing.",
-    )
-    assumed_utilisation_band: Annotated[list[Share], Field(min_length=2, max_length=2)] | None = (
-        Field(None, description="Lowest and highest load assumed for a resource without telemetry.")
-    )
-    assumed_gpu_utilisation: Share | None = Field(
-        None, description="GPU load assumed for a resource without telemetry."
-    )
-    max_suggestions: Annotated[int, Field(ge=0, le=20)] | None = None
-    assumed_schedule: (
-        Annotated[
-            list[Annotated[str, Field(max_length=100)]],
-            Field(min_length=2, max_length=2),
-            AfterValidator(_weekly),
-        ]
-        | None
-    ) = Field(None, description="On and off time, as weekly cron, of a suggested schedule.")
-
-
-class ProtectedTag(_Strict):
-    key: Name
-    values: Annotated[list[Name], Field(min_length=1)]
-    action: Literal["refuse", "restrict"]
-    allow_interventions: list[Intervention] = []
-    forbid: list[Literal["expiration", "deletion"]] = []
-
-
-class Suppression(_Strict):
-    resource_id: Name
-    intervention: Intervention | Literal["*"]
-    label: Literal["eg/false-positive", "eg/needs-context", "eg/wrong-fix"] | None = None
-    until: date | None = Field(None, description="Last day it applies; without it, for good.")
-    source_pr: Annotated[str, Field(max_length=500)] | None = None
-    reason: Annotated[str, Field(max_length=500)] | None = None
-
-
-def _inside(path: str) -> str:
-    """A path as git writes it, from the top of the repository; "" is the top."""
-    clean = posixpath.normpath(path)
-    if path.startswith("/") or "\\" in path or ":" in path or clean.split("/")[0] == "..":
-        raise ValueError("it must be a path inside the repository, with `/`")
-    return "" if clean == "." else clean
-
-
-ProjectPath = Annotated[str, Field(min_length=1, max_length=500, pattern=r"^[^\x00-\x1f\x7f]+$")]
-
-
-class ProjectConfig(_Strict):
+class ProjectConfig(Strict):
     """A directory that is planned on its own."""
 
-    dir: ProjectPath = Field(description="From the top of the repository; `.` is the top.")
+    dir: Path = Field(description="From the top of the repository; `.` is the top.")
     name: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,99}$")] | None = Field(
         None, description="What the comment calls it. Without it: the directory and workspace."
     )
     workspace: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,89}$")] | None = Field(
         None, description="The OpenTofu workspace, for code that uses `terraform.workspace`."
     )
-    var_files: list[ProjectPath] = Field(
+    var_files: list[VarFile] = Field(
         [], description="Variable files for `-var-file`, in order, as paths from `dir`."
     )
 
     def project(self) -> Project:
-        folder = _inside(self.dir)
-        files = tuple(_inside(posixpath.join(folder, f)) for f in self.var_files)
+        folder = inside(self.dir)
+        files = tuple(inside(posixpath.join(folder, f)) for f in self.var_files)
         for name in files:
             if not name.endswith((".tfvars", ".tfvars.json")):
                 raise ValueError(f"{name[:100]} is not a .tfvars or .tfvars.json file")
@@ -139,17 +73,22 @@ class ProjectConfig(_Strict):
         return replace(found, name=found.name or label(found))
 
 
-def _whole_number(value: Any) -> Any:
-    if isinstance(value, bool):  # True equals 1 in Python, and `version: yes` is no version
-        raise ValueError("it must be the number 1")
-    return value
+class Limits(Strict):
+    """How far a repository may raise a threshold. Without it: not above the organisation's own."""
+
+    warn_kg_co2e_yr: KgPerYear | None = None
+    ack_kg_co2e_yr: KgPerYear | None = None
 
 
-class ConsumerConfig(_Strict):
+class ConsumerConfig(Strict):
     """EmissionGate configuration. Every key but `version` is optional."""
 
-    version: Annotated[Literal[1], BeforeValidator(_whole_number)]
+    version: Version
     gate: Gate = Gate()
+    limits: Limits | None = Field(
+        None,
+        description="The highest thresholds a repository may set. Only in an organisation's file.",
+    )
     schedule_allowed_environments: list[Name] | None = Field(
         None, description="Environment tags where a schedule may be suggested. Replaces the list."
     )
@@ -173,13 +112,6 @@ class ConsumerConfig(_Strict):
         twice = [p.name for p in found if names.count(p.stem) > 1]
         if twice:
             raise ValueError(f"projects: two have the name {twice[-1]!r}; give them a `name`")
-        return self
-
-    @model_validator(mode="after")
-    def _band_in_order(self) -> ConsumerConfig:
-        band = self.gate.assumed_utilisation_band
-        if band and band[0] >= band[1]:  # an assumed figure is always a range (invariant 14)
-            raise ValueError("gate.assumed_utilisation_band: the first load must be the lower one")
         return self
 
 
@@ -226,8 +158,8 @@ def _empty(value: Any, where: str = "") -> list[str]:
     return [x for k, v in items for x in _empty(v, f"{where}.{k}".lstrip("."))]
 
 
-def parse(raw: bytes) -> ConsumerConfig:
-    """The configuration in a file, or `ConfigError` with every problem in it."""
+def document(raw: bytes) -> dict:
+    """The mapping in a file, read strictly, or `ConfigError`."""
     if len(raw) > MAX_BYTES:
         raise ConfigError(f"it is larger than {MAX_BYTES >> 10} KiB")
     try:
@@ -247,35 +179,117 @@ def parse(raw: bytes) -> ConsumerConfig:
         raise ConfigError("it is not a mapping; it must at least say `version: 1`")
     if empty := _empty(doc):
         raise ConfigError("; ".join(f"{k}: it has no value" for k in empty[:20]))
+    return doc
+
+
+def parse(raw: bytes) -> ConsumerConfig:
+    """The configuration in a file, or `ConfigError` with every problem in it."""
+    doc = document(raw)
     try:
         return ConsumerConfig.model_validate(doc)
     except ValidationError as exc:
-        found = [
-            ".".join(str(p) for p in e["loc"]) + ": " + e["msg"].removeprefix("Value error, ")
-            for e in exc.errors()
-        ]
-        raise ConfigError("; ".join(x.removeprefix(": ") for x in found[:20])) from None
+        raise ConfigError(told(exc)) from None
+
+
+def _said(model: Strict) -> dict:
+    """What a file says, without the keys it leaves out."""
+    return model.model_dump(mode="json", exclude_none=True)
+
+
+def _beyond(policy: dict, org: ConsumerConfig, own: ConsumerConfig) -> list[str]:
+    """What a repository's file would loosen of what its organisation has in force (`policy`)."""
+    gate, mine, theirs = policy["gate"], own.gate, org.gate
+    out = []
+    for key in ("warn_kg_co2e_yr", "ack_kg_co2e_yr"):
+        value, limit = getattr(mine, key), getattr(org.limits, key, None)
+        limit = getattr(theirs, key) if limit is None else limit
+        if value is not None and limit is not None and value > limit:
+            out.append(f"gate.{key} is {value:g}, and the organisation allows up to {limit:g}")
+    neutral = "neutral"
+    if mine.not_evaluated_conclusion == neutral != gate["not_evaluated_conclusion"]:
+        out.append("gate.not_evaluated_conclusion: only the organisation can make it neutral")
+    for key in ("min_coverage", "assumed_gpu_utilisation"):
+        value = getattr(mine, key)
+        if value is not None and value < gate.get(key, 0.0):
+            out.append(f"gate.{key} is {value:g}, below the {gate[key]:g} in force")
+    for key in ("assumed_utilisation_band", "ack_label"):
+        value = getattr(mine, key)
+        if getattr(theirs, key) is not None and value not in (None, gate[key]):
+            out.append(f"gate.{key} is set by the organisation")
+    if mine.break_glass is not None:
+        out.append("gate.break_glass belongs to the organisation")
+    taken = {r["name"] for r in gate.get("rules", ())}
+    out += [f"gate.rules: {r.name!r} exists already" for r in mine.rules or () if r.name in taken]
+    if org.schedule_allowed_environments is not None:
+        known = org.schedule_allowed_environments
+        more = [e for e in own.schedule_allowed_environments or () if e not in known]
+        out += [f"schedule_allowed_environments: {e!r} is not in the organisation's" for e in more]
+    return out
+
+
+def _approval(old: dict, new: dict) -> dict:
+    """Both, where they ask for different things. One key cannot say two teams or two tickets, so
+    a file that needs those uses a rule."""
+    out = old | new
+    if old.get("separation_of_duties"):
+        out["separation_of_duties"] = True
+    if "min_reason_chars" in old and "min_reason_chars" in new:
+        out["min_reason_chars"] = max(old["min_reason_chars"], new["min_reason_chars"])
+    return out
+
+
+def _apply(policy: dict, c: ConsumerConfig) -> None:
+    said = _said(c.gate)
+    gate = policy.get("gate", {})
+    if "approval" in said:
+        said["approval"] = _approval(gate.get("approval", {}), said["approval"])
+    if "rules" in said:  # one with the name of an earlier rule takes its place
+        names = {r["name"] for r in said["rules"]}
+        said["rules"] = [r for r in gate.get("rules", []) if r["name"] not in names] + said["rules"]
+    policy["gate"] = gate | said
+    if c.schedule_allowed_environments is not None:
+        policy["schedule_allowed_environments"] = c.schedule_allowed_environments
+    tags = policy["required_tags"]
+    policy["required_tags"] = tags + [t for t in c.required_tags if t not in tags]
+    policy["protected_tags"] = policy["protected_tags"] + [_said(t) for t in c.protected_tags]
 
 
 def merge(
-    policy: dict, suppressions: dict, configs: list[ConsumerConfig], default_cpu: float
+    policy: dict,
+    suppressions: dict,
+    org: ConsumerConfig | None,
+    own: ConsumerConfig | None,
+    default_cpu: float,
 ) -> tuple[dict, dict]:
-    """The policy and suppressions in force: the defaults, changed by each configuration in turn.
-    Raises `ConfigError` when the result does not hold together. `default_cpu` is the load the
-    factors assume without telemetry; a range that leaves it out would not contain its own figure.
+    """The policy and suppressions in force: the defaults, changed by the organisation's file, then
+    by the repository's, which can only make the organisation's stricter (ADR-0047). Raises
+    `ConfigError` when it does not, or when the result does not hold together. `default_cpu` is
+    the load the factors assume without telemetry; a range that leaves it out would not contain its
+    own figure.
     """
     policy = copy.deepcopy(policy)
     entries = list(suppressions.get("suppressions") or [])
-    for c in configs:
-        policy["gate"] = policy.get("gate", {}) | c.gate.model_dump(exclude_none=True)
-        if c.schedule_allowed_environments is not None:
-            policy["schedule_allowed_environments"] = c.schedule_allowed_environments
-        tags = policy["required_tags"]
-        policy["required_tags"] = tags + [t for t in c.required_tags if t not in tags]
-        policy["protected_tags"] = policy["protected_tags"] + [
-            t.model_dump() for t in c.protected_tags
-        ]
-        entries += [s.model_dump(mode="json") for s in c.suppressions]
+    if own is not None and own.limits is not None:
+        raise ConfigError("`limits` belongs in an organisation's configuration")
+    if org is not None:
+        for key in ("warn_kg_co2e_yr", "ack_kg_co2e_yr"):
+            limit, value = getattr(org.limits, key, None), getattr(org.gate, key)
+            if None not in (limit, value) and limit < value:
+                raise ConfigError(f"limits.{key} is below the organisation's own gate.{key}")
+        _apply(policy, org)
+    if own is not None:
+        if org is not None and (wrong := _beyond(policy, org, own)):
+            raise ConfigError("; ".join(wrong[:20]))
+        approval, asked = policy["gate"].get("approval", {}), own.gate.approval
+        if asked is not None:
+            for key in ("approvers", "ticket"):
+                if key in approval and getattr(asked, key) is not None:
+                    raise ConfigError(
+                        f"gate.approval.{key} is set already; ask for more in a rule, with "
+                        "`paths: ['.']`"
+                    )
+        _apply(policy, own)
+    entries += [_said(s) for c in (org, own) if c is not None for s in c.suppressions]
     gate = policy["gate"]
     if gate["warn_kg_co2e_yr"] > gate["ack_kg_co2e_yr"]:
         raise ConfigError(
@@ -309,12 +323,20 @@ def _without_null(node: Any) -> Any:
     return node
 
 
-def schema() -> str:
-    """The JSON Schema shipped as `data/config.schema.json`, for editors and other tools."""
-    doc = _without_null(ConsumerConfig.model_json_schema())
+SCHEMAS: dict[str, tuple[type[Strict], str]] = {  # by the name of the file each one is for
+    "config": (ConsumerConfig, "EmissionGate configuration"),
+    "policy": (PolicyFile, "EmissionGate policy"),
+    "suppressions": (SuppressionsFile, "EmissionGate suppressions"),
+}
+
+
+def schema(kind: str = "config") -> str:
+    """The JSON Schema shipped as `data/<kind>.schema.json`, for editors and other tools."""
+    model, title = SCHEMAS[kind]
+    doc = _without_null(model.model_json_schema())
     head = {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": SCHEMA_ID,
-        "title": "EmissionGate configuration",
+        "$id": f"{SCHEMA_ROOT}/{kind}.schema.json",
+        "title": title,
     }
     return json.dumps(head | {k: v for k, v in doc.items() if k != "title"}, indent=2) + "\n"

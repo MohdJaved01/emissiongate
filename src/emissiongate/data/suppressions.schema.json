@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/MohdJaved01/emissiongate/main/src/emissiongate/data/suppressions.schema.json",
+  "title": "EmissionGate suppressions",
+  "$defs": {
+    "Suppression": {
+      "additionalProperties": false,
+      "properties": {
+        "resource_id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Resource Id",
+          "type": "string"
+        },
+        "intervention": {
+          "anyOf": [
+            {
+              "enum": [
+                "rightsize",
+                "schedule",
+                "graviton",
+                "storage_tier",
+                "time_shift"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "*",
+              "type": "string"
+            }
+          ],
+          "title": "Intervention"
+        },
+        "owner": {
+          "description": "The person or team that answers for it.",
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Owner",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "until": {
+          "description": "The last day it applies.",
+          "format": "date",
+          "title": "Until",
+          "type": "string"
+        },
+        "label": {
+          "enum": [
+            "eg/false-positive",
+            "eg/needs-context",
+            "eg/wrong-fix"
+          ],
+          "type": "string",
+          "title": "Label"
+        },
+        "source_pr": {
+          "maxLength": 500,
+          "type": "string",
+          "title": "Source Pr"
+        }
+      },
+      "required": [
+        "resource_id",
+        "intervention",
+        "owner",
+        "reason",
+        "until"
+      ],
+      "title": "Suppression",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "`suppressions.yaml`: suggestions that are not wanted, until a date.",
+  "properties": {
+    "version": {
+      "const": 1,
+      "title": "Version",
+      "type": "integer"
+    },
+    "suppressions": {
+      "items": {
+        "$ref": "#/$defs/Suppression"
+      },
+      "title": "Suppressions",
+      "type": "array"
+    }
+  },
+  "required": [
+    "version",
+    "suppressions"
+  ],
+  "type": "object"
+}
