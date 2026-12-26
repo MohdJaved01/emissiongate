@@ -24,7 +24,7 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
   - package-ecosystem: github-actions
-    directory: /estate-repo
+    directory: /estate-repo/.github/workflows   # outside the root it must name the folder itself
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
