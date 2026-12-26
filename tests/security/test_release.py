@@ -141,6 +141,7 @@ def test_a_release_needs_parts_that_agree(repo: Path) -> None:
     assert _check(repo, "1.2.3").returncode != 0
     for name, text, why in [
         ("CHANGELOG.md", "## [1.2.3]\n\n## [1.2.2]\n- old\n", "CHANGELOG.md"),
+        ("CHANGELOG.md", "## [Unreleased]\n- x\n\n## [1.2.3]\n- new\n", "no version yet"),
         ("src/emissiongate/__init__.py", '__version__ = "1.2.4"\n', "__init__.py"),
         ("Dockerfile", "FROM scratch\n", "image.lock"),
         ("image.lock", "", "image.lock"),
@@ -156,8 +157,9 @@ def test_a_release_needs_parts_that_agree(repo: Path) -> None:
 def test_the_version_and_the_changelog_agree_here() -> None:
     version = re.search(r'^version = "(.+)"$', _text("pyproject.toml"), re.M).group(1)  # type: ignore[union-attr]
     assert f'__version__ = "{version}"' in _text("src/emissiongate/__init__.py")
-    top = re.search(r"^## \[(.+?)\]", _text("CHANGELOG.md"), re.M).group(1)  # type: ignore[union-attr]
-    assert top == version
+    sections = re.findall(r"^## \[(.+?)\]", _text("CHANGELOG.md"), re.M)
+    assert next(s for s in sections if s != "Unreleased") == version
+    assert "Unreleased" not in sections[1:]  # changes since then, which release_check.sh refuses
 
 
 def _jobs(name: str) -> dict:

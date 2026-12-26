@@ -12,28 +12,31 @@ from emissiongate.config import PACKAGE_DATA, load_settings
 from emissiongate.contracts import GateResult, Projection, ResourceChange
 from emissiongate.core import projection as pj
 from emissiongate.core.factors import Factors
+from emissiongate.core.prices import Prices, synthetic
 from emissiongate.core.verdict import verdict
 
 GATE = yaml.safe_load((PACKAGE_DATA / "policy.yaml").read_text(encoding="utf-8"))["gate"]
 FACTORS = Factors.load()
 SIX = pj.UnitState("m5.2xlarge", 6, "eu-west-1", 8760.0)
 TEN = dataclasses.replace(SIX, count=10)
-PRICES = {"m5.2xlarge": 0.4}
+PRICES = synthetic({"m5.2xlarge": 0.4})
 OBSERVED = pj.Observed(0.2, None, 0.4)
 
 
-def _project(prices: dict | None, observed: pj.Observed | None = OBSERVED) -> Projection:
+def _project(prices: Prices | None, observed: pj.Observed | None = OBSERVED) -> Projection:
     return pj.project("aws_autoscaling_group.a", SIX, TEN, observed, FACTORS, GATE, prices)
 
 
 @pytest.mark.parametrize("observed", [None, OBSERVED], ids=["assumed", "observed"])
-@pytest.mark.parametrize("prices", [None, {}, {"m6i.large": 1.0}], ids=["none", "empty", "other"])
+@pytest.mark.parametrize(
+    "prices", [None, synthetic({}), synthetic({"m6i.large": 1.0})], ids=["none", "empty", "other"]
+)
 def test_carbon_is_the_same_with_and_without_a_price(prices, observed) -> None:
     priced, unpriced = _project(PRICES, observed), _project(prices, observed)
     assert priced.quantified and unpriced.quantified and unpriced.reason is None
-    assert priced.usd_synthetic_yr_delta == pytest.approx(0.4 * 4 * 8760)
-    assert unpriced.usd_synthetic_yr_delta is None  # unknown, not zero
-    drop = {"usd_synthetic_yr_delta"}
+    assert priced.usd_yr_delta == pytest.approx(0.4 * 4 * 8760)
+    assert unpriced.usd_yr_delta is None  # unknown, not zero
+    drop = {"usd_yr_delta"}
     assert priced.model_dump(exclude=drop) == unpriced.model_dump(exclude=drop)
     assert verdict("pass", [priced], GATE) == verdict("pass", [unpriced], GATE)
 
@@ -41,24 +44,29 @@ def test_carbon_is_the_same_with_and_without_a_price(prices, observed) -> None:
 def test_a_price_missing_on_one_side_only_is_unknown() -> None:
     after = dataclasses.replace(SIX, instance_type="m7g.2xlarge")
     p = pj.project("a", SIX, after, OBSERVED, FACTORS, GATE, PRICES)
-    assert p.quantified and p.usd_synthetic_yr_delta is None
+    assert p.quantified and p.usd_yr_delta is None
 
 
 @pytest.mark.parametrize("observed", [None, OBSERVED], ids=["assumed", "observed"])
 def test_an_unchanged_resource_costs_nothing_more_even_without_prices(observed) -> None:
     p = pj.project("a", SIX, SIX, observed, FACTORS, GATE, None)
-    assert p.usd_synthetic_yr_delta == 0.0
+    assert p.usd_yr_delta == 0.0
 
 
 def test_a_resource_that_is_not_quantified_has_no_cost_either() -> None:
     odd = dataclasses.replace(TEN, instance_type="x9.mega")
     p = pj.project("a", SIX, odd, OBSERVED, FACTORS, GATE, PRICES)
-    assert not p.quantified and p.usd_synthetic_yr_delta is None
+    assert not p.quantified and p.usd_yr_delta is None
 
 
-def _comment(*usd: float | None, extra: list | None = None, origin: str | None = None) -> str:
+def _comment(
+    *usd: float | None,
+    extra: list | None = None,
+    origin: str | None = None,
+    source: str | None = "synthetic",
+) -> str:
     rows = [
-        _project(PRICES).model_copy(update={"address": f"aws_x.r{i}", "usd_synthetic_yr_delta": u})
+        _project(PRICES).model_copy(update={"address": f"aws_x.r{i}", "usd_yr_delta": u})
         for i, u in enumerate(usd)
     ]
     rows += extra or []
@@ -87,6 +95,8 @@ def _comment(*usd: float | None, extra: list | None = None, origin: str | None =
         suggestions=[],
         ledger_run_id="r",
         data_origin=origin,  # type: ignore[arg-type]
+        price_source=source,  # type: ignore[arg-type]
+        price_as_of="2026-12-24" if source in ("aws-price-list", "billing") else "",
     )
     return reporter.gate_comment(result, GATE, FACTORS, 35, 1.0, None, None, None, [])
 
@@ -99,7 +109,7 @@ def test_the_comment_says_when_the_cost_is_known() -> None:
 def test_the_comment_says_when_the_cost_is_unknown() -> None:
     text = _comment(None, None)
     assert "cost unknown (no price for these resources)" in text
-    assert "USD" not in text and "Prices are synthetic" not in text
+    assert "USD" not in text and "Prices:" not in text
     assert "kgCO2e/yr**" in text  # the carbon figure is still published
 
 
@@ -112,6 +122,33 @@ def test_a_pull_request_with_nothing_to_price_costs_nothing() -> None:
 def test_a_partial_cost_is_never_shown_as_the_whole() -> None:
     text = _comment(100.0, None, None)
     assert "+100 USD/yr (synthetic prices, unknown for 2 of 3 resources)" in text
+
+
+def test_the_comment_says_whose_prices_they_are() -> None:
+    listed = _comment(100.0, source="aws-price-list")
+    assert "+100 USD/yr (AWS list prices of 2026-12-24: on demand, Linux)" in listed
+    assert "synthetic prices" not in listed
+    own = _comment(100.0, source="billing")
+    assert "effective prices in your billing export of 2026-12-24" in own
+
+
+def test_a_table_starts_after_an_empty_line() -> None:
+    lines = _comment(100.0).splitlines()
+    assert lines[lines.index(next(x for x in lines if x.startswith("| Resource"))) - 1] == ""
+
+
+def test_nothing_is_said_of_prices_that_are_not_there() -> None:
+    text = _comment(source=None)
+    assert "0 USD/yr" in text and "origin)" not in text and "Prices:" not in text
+
+
+def test_the_comment_says_when_the_grid_was_not_varied() -> None:
+    """G18: r5.large in us-east-1 has a second processor, and no second value for the grid."""
+    after = pj.UnitState("r5.large", 1, "us-east-1", 8760.0)
+    here = pj.project("aws_instance.r", None, after, None, FACTORS, GATE)
+    text = _comment(extra=[here])
+    assert "With the other published values (the processors a type may run on)" in text
+    assert "For the grid there is no second value for 1 of 1 change." in text
 
 
 def test_storage_carbon_does_not_need_a_price() -> None:
@@ -132,15 +169,15 @@ def test_storage_carbon_does_not_need_a_price() -> None:
         "storage_type": "gp3",
     }
     unit = Unit(**{k: v for k, v in known.items() if k in fields})
-    table = {"storage_usd_per_gb_month_synthetic": {"gp3": 0.08}}
+    table = synthetic({}, {"gp3": 0.08})
     priced, unpriced = (
         gate._storage_projection(SimpleNamespace(factors=FACTORS, prices=p), "v", None, unit)  # type: ignore[arg-type]
-        for p in (table, {})
+        for p in (table, None)
     )
     assert priced.quantified and unpriced.quantified
     assert priced.kg_co2e_yr_after == unpriced.kg_co2e_yr_after > 0
-    assert priced.usd_synthetic_yr_delta == pytest.approx(500 * 0.08 * 12)
-    assert unpriced.usd_synthetic_yr_delta is None
+    assert priced.usd_yr_delta == pytest.approx(500 * 0.08 * 12)
+    assert unpriced.usd_yr_delta is None
 
 
 def test_a_row_that_is_not_quantified_makes_the_cost_partial() -> None:

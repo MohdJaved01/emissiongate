@@ -12,4 +12,8 @@ This product includes a snapshot of data from the UK Carbon Intensity API (Natio
 Operator), licensed under the Creative Commons Attribution 4.0 International licence (CC BY 4.0), in
 emissiongate/data/grid/.
 
+This product includes yearly grid intensities by country from Ember (ember-energy.org), Yearly Electricity
+Data, licensed under the Creative Commons Attribution 4.0 International licence (CC BY 4.0), in
+emissiongate/data/factors/ember_grid.json: the latest year of each country an AWS region is in.
+
 Other third-party components and their licences are listed in THIRD_PARTY.md.

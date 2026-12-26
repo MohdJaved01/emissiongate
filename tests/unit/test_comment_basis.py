@@ -12,7 +12,7 @@ ASSUMED = Projection(
     kg_co2e_yr_before=0,
     kg_co2e_yr_after=1,
     kwh_yr_delta=1,
-    usd_synthetic_yr_delta=None,
+    usd_yr_delta=None,
     provenance=[],
 )
 

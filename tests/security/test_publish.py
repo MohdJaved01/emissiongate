@@ -19,6 +19,7 @@ import respx
 from emissiongate.config import PACKAGE_DATA, load_settings
 from emissiongate.contracts import GateEvaluation, GateResult, Projection, ResourceChange
 from emissiongate.core.ledger import Ledger
+from emissiongate.core.methodology import METHODOLOGY_VERSION
 from emissiongate.orchestrator.publish import CHECK_NAME, MAX_EVALUATION_BYTES, Publisher
 from emissiongate.report.render import MINUS
 from emissiongate.tools.scm import MARKER, ScmError
@@ -43,7 +44,7 @@ def _evaluation(
         kg_co2e_yr_before=0.0,
         kg_co2e_yr_after=after,
         kwh_yr_delta=1.0,
-        usd_synthetic_yr_delta=1.0,
+        usd_yr_delta=1.0,
         provenance=[],
     )
     ch = ResourceChange(
@@ -64,7 +65,7 @@ def _evaluation(
         projections=[p],
         suggestions=[],
         ledger_run_id="20261119T000000Z-gate-pr7",
-        **result,
+        **({"methodology_version": METHODOLOGY_VERSION} | result),
     )
     ev = GateEvaluation(repo=REPO, result=r, comment=True, runtime_s=1.5)
     return json.loads(ev.model_dump_json())
@@ -420,6 +421,43 @@ def test_a_change_that_may_save_is_published(tmp_path: Path) -> None:
 
 
 @respx.mock
+def test_the_range_of_the_published_values_is_shown_and_checked(tmp_path: Path) -> None:
+    api = Api()
+    doc = _evaluation()
+    p = doc["result"]["projections"][0]
+    p |= {"kg_co2e_yr_factors_low": 120.0, "kg_co2e_yr_factors_high": 160.0}
+    p["provenance"] = [{"source": "ember@2025", "version": "x", "tier": "annual"}]
+    run = _publish(tmp_path, _artefact(tmp_path, doc))
+    assert run.status == "ack_required"
+    assert "between +120.0 and +160.0 kgCO2e/yr" in api.comments[0]
+    assert "from Ember 2025" in api.comments[0] and "CC BY 4.0" in api.comments[0]
+    assert f"Methodology {METHODOLOGY_VERSION}" in api.comments[0]
+    assert "+120.0 to +160.0" in api.checks[0]["output"]["summary"]
+    for n, wrong in enumerate(((160.0, 170.0), (100.0, 110.0), (None, 160.0), (-1e16, 160.0))):
+        p["kg_co2e_yr_factors_low"], p["kg_co2e_yr_factors_high"] = wrong
+        assert _publish(tmp_path, _artefact(tmp_path, doc, f"wrong{n}")).status is None, wrong
+
+
+@respx.mock
+def test_a_source_in_the_artefact_cannot_write_in_the_comment(tmp_path: Path) -> None:
+    api = Api()
+    doc = _evaluation()
+    p = doc["result"]["projections"][0]
+    p["provenance"] = [{"source": f"ember@{PLAIN}", "version": "x", "tier": "annual"}]
+    _publish(tmp_path, _artefact(tmp_path, doc))
+    assert "evil.example" not in api.comments[0] and "@org" not in api.comments[0]
+
+
+@respx.mock
+@pytest.mark.parametrize("version", ["", "1.0", "99.0"])
+def test_an_evaluation_made_with_other_rules_is_refused(tmp_path: Path, version: str) -> None:
+    """Its figures would be explained with rules that did not make them."""
+    api = Api()
+    run = _publish(tmp_path, _artefact(tmp_path, _evaluation(methodology_version=version)))
+    assert run.status is None and run.conclusion == "failure" and api.comments == []
+
+
+@respx.mock
 def test_comment_in_the_artefact_is_never_posted(tmp_path: Path) -> None:
     api = Api()
     root = _artefact(tmp_path, _evaluation())
@@ -610,7 +648,7 @@ def test_acknowledgement_api_failure_keeps_the_check_failing(tmp_path: Path) -> 
 
 
 @respx.mock
-@pytest.mark.parametrize("field", ["usd_synthetic_yr_delta", "kwh_yr_delta"])
+@pytest.mark.parametrize("field", ["usd_yr_delta", "kwh_yr_delta"])
 @pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity", 1.7e308, -1e16])
 def test_cost_and_energy_figures_must_be_real_numbers(tmp_path: Path, field, value) -> None:
     """They decide nothing, but "nan USD" in the gate's own comment is a forged figure too. A JSON
@@ -801,6 +839,18 @@ def test_the_check_says_where_the_breakdown_is(tmp_path: Path) -> None:
     both, alone = (c["output"]["summary"] for c in api.checks)
     assert "The pull request comment has" in both
     assert "comment" not in alone and "evidence artefact" in alone
+
+
+@respx.mock
+def test_the_check_has_the_notes_and_they_are_inert(tmp_path: Path) -> None:
+    """With `report: check-run` there is no comment that could say why a load is assumed."""
+    api = Api()
+    notes = ["measured load not used: <img src=x> @org", *(f"note {i}" for i in range(12))]
+    evaluation = _evaluation() | {"notes": notes}
+    _publish(tmp_path, _artefact(tmp_path, evaluation), report="check-run")
+    (summary,) = (c["output"]["summary"] for c in api.checks)
+    assert "measured load not used" in summary and "and 3 more" in summary
+    assert "<img" not in summary and "@org" not in summary
 
 
 @pytest.mark.parametrize(

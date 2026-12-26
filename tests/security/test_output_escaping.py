@@ -73,7 +73,7 @@ def test_unquantified_address_and_reason_are_escaped() -> None:
         kg_co2e_yr_before=0,
         kg_co2e_yr_after=0,
         kwh_yr_delta=0,
-        usd_synthetic_yr_delta=0,
+        usd_yr_delta=0,
         provenance=[],
         quantified=False,
         reason=f"no factor for instance type {EVIL}",
@@ -109,7 +109,7 @@ def test_diff_cannot_close_its_fence() -> None:
         kg_co2e_yr_before=0,
         kg_co2e_yr_after=200,
         kwh_yr_delta=1,
-        usd_synthetic_yr_delta=1,
+        usd_yr_delta=1,
         provenance=[],
     )
     md = _render(_result(status="ack_required", projections=[p], suggestions=[s]))
@@ -152,7 +152,7 @@ def test_every_comment_states_coverage() -> None:
         kg_co2e_yr_before=0,
         kg_co2e_yr_after=0,
         kwh_yr_delta=0,
-        usd_synthetic_yr_delta=0,
+        usd_yr_delta=0,
         provenance=[],
         quantified=False,
         reason="unknown: region",

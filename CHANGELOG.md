@@ -4,6 +4,32 @@ What changes for people who use EmissionGate. Versions follow [semantic versioni
 before 1.0 a minor version may break things, and says so here. A release cannot be made without a section
 in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
+## [Unreleased]
+
+Evaluate and publish must be the same version.
+
+### Added
+
+- **How sure a figure is.** Each measured change, and the total, also show what they would be with the other published values:
+  a second source for the grid (Ember, outside the US), and each processor that an instance type may run on. Thresholds still
+  use the figure itself, and no figure changed.
+- **The methodology has a version**, in every comment, check, ledger and prediction. What is in scope and what is not is
+  written down ([METHODOLOGY.md](docs/METHODOLOGY.md#0-scope)), and each comment says it in one sentence.
+- **Real prices.** `emissiongate prices` makes the gate's price file from AWS's public price list or your billing export
+  ([how](docs/USING_THE_GATE.md#prices)). The comment says which one it used. With your billing export, readers of the comments
+  can work out your rates.
+- **Was the gate right?** `emissiongate calibrate` compares its predictions with the load measured after deploy
+  ([how](docs/GATE.md#7-calibration-loop--predict-on-the-pr-verify-after-deploy)).
+- **Beside AWS's own figures.** `emissiongate reconcile` compares our figure for a bill with AWS's carbon export, by month, region
+  and service ([what is compared](docs/METHODOLOGY.md#4-reconciliation)).
+
+### Fixed
+
+- The gate stopped with an error in 25 AWS regions when a pull request added or enlarged a group that may get a schedule
+  suggestion.
+- The gate reads your own telemetry. It accepted only files labelled synthetic, and stopped with an error otherwise. A file that
+  cannot be used now gives an assumed load and a note.
+
 ## [0.3.0]
 
 The gate reads infrastructure code as people write it. Evaluate and publish must be the same version.

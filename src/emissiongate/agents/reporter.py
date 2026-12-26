@@ -8,8 +8,9 @@ from dataclasses import replace
 from emissiongate.contracts import GateResult, Projection, ResourceChange, SourceBlock, in_project
 from emissiongate.core import fleet, locate
 from emissiongate.core.factors import Factors
+from emissiongate.core.methodology import METHODOLOGY_VERSION, SCOPE
 from emissiongate.core.runs import USAGE_BASED
-from emissiongate.core.verdict import conclusion, totals
+from emissiongate.core.verdict import conclusion, factor_range, totals
 from emissiongate.report.render import published_delta, render_markdown
 from emissiongate.report.sanitize import INVALID, checked, code, plain, text
 from emissiongate.tools.scm import MARKER, MAX_ANNOTATIONS, Annotation
@@ -198,7 +199,7 @@ def _load(
         )
     if p.basis == "observed_projected":
         return "observed, projected (total work held constant)"
-    return f"observed ({lookback_days}-day telemetry)"
+    return f"observed (telemetry of up to {lookback_days} days)"
 
 
 def _usage_based(address: str) -> bool:
@@ -228,6 +229,55 @@ def _sections(
         )
     out.sort(key=lambda s: (s["p"].reason is None, -abs(s["net"]), s["p"].name))
     return out[:MAX_PROJECTS]
+
+
+def _other_source(result: GateResult) -> str:
+    """The second grid source behind the ranges, for the credit its licence asks for."""
+    years = sorted(
+        {
+            v.source.removeprefix("ember@")
+            for p in result.projections
+            for v in p.provenance
+            if v.source.startswith("ember@")
+        }
+    )
+    return f"Ember {', '.join(checked('number', y) for y in years)}" if years else ""
+
+
+def _one_grid(result: GateResult) -> int:
+    """Figures with a range from their processors only: there is no second value for the grid."""
+    return sum(
+        p.quantified
+        and (p.kg_co2e_yr_factors_high or 0.0) - (p.kg_co2e_yr_factors_low or 0.0) > 1e-9
+        and not any(v.source.startswith("ember@") for v in p.provenance)
+        for p in result.projections
+    )
+
+
+def _single(result: GateResult) -> int:
+    """How many figures have no other published value: their range has no width."""
+    return sum(
+        p.quantified
+        and (p.kg_co2e_yr_factors_high or 0.0) - (p.kg_co2e_yr_factors_low or 0.0) <= 1e-9
+        and p.kg_co2e_yr_after != p.kg_co2e_yr_before
+        for p in result.projections
+    )
+
+
+MAX_CHECK_NOTES = 10
+PRICES = {
+    "aws-price-list": "AWS list prices{as_of}: on demand, Linux",
+    "billing": "effective prices in your billing export{as_of}",
+    "synthetic": "synthetic prices",
+}
+
+
+def _priced(result: GateResult) -> str:
+    """Fixed wording for where the prices are from; the date has a checked form."""
+    if result.price_source is None:
+        return ""
+    as_of = f" of {result.price_as_of}" if result.price_as_of else ""
+    return PRICES[result.price_source].format(as_of=as_of)
 
 
 def gate_comment(
@@ -266,7 +316,7 @@ def gate_comment(
     other = [c for c in result.changes if not c.carbon_relevant and c.change != "unchanged"]
     assumed = any(p.basis == "assumed" and p.quantified for p in result.projections)
     kwh = sum(p.kwh_yr_delta for p in result.projections if p.quantified)
-    costs = [p.usd_synthetic_yr_delta for p in result.projections]  # none if not quantified
+    costs = [p.usd_yr_delta for p in result.projections]  # none if not quantified
     known = [c for c in costs if c is not None]
     net = sum(r["delta"] for r in rows)
     long = len(rows) > MAX_LISTED
@@ -294,6 +344,13 @@ def gate_comment(
         not_quantified=not_quantified,
         other=other,
         usage_based=_usage_based,
+        factor_range=factor_range(result.projections),
+        single=_single(result),
+        other_source=_other_source(result),
+        one_grid=_one_grid(result),
+        methodology=METHODOLOGY_VERSION,
+        priced=_priced(result),
+        scope=SCOPE,
         seen=seen,
         gate=gate_cfg,
         reason=reason,
@@ -315,6 +372,7 @@ def check_output(
     publish_run_id: str,
     evidence_event_id: int,
     commented: bool = True,
+    notes: Sequence[str] = (),
 ) -> tuple[str, str]:
     """(title, summary) for the check run: fixed wording, core numbers, escaped text, provenance."""
     _, label = STATUS[result.status]
@@ -330,6 +388,12 @@ def check_output(
             f"Thresholds: warning at {float(gate_cfg['warn_kg_co2e_yr']):,.0f}, acknowledgement at "
             f"{float(gate_cfg['ack_kg_co2e_yr']):,.0f} kgCO2e/yr (policy).",
         ]
+        if found := factor_range(result.projections):
+            lines.insert(
+                1,
+                f"With the other published factors: {found[0]:+.1f} to {found[1]:+.1f} "
+                "kgCO2e/yr. The thresholds use the net change.",
+            )
     seen = sum(1 for c in result.changes if c.change != "unchanged")
     quantified = sum(1 for p in result.projections if p.quantified)
     lines.append(f"Coverage: {seen} changed resources seen, {quantified} quantified.")
@@ -342,12 +406,18 @@ def check_output(
         f", projections #{result.projection_event_id}" if result.projection_event_id else ""
     )
     lines.append(
-        f"Provenance: Cloud Carbon Footprint coefficients ({code(factors_source)}), grid tier "
+        f"Provenance: methodology {METHODOLOGY_VERSION}, Cloud Carbon Footprint coefficients "
+        f"({code(factors_source)}), grid tier "
         f"`annual`. Ledger: publish run {code(publish_run_id)} (evaluation read at event "
         f"#{evidence_event_id}); evaluation run "
         f"{code(result.ledger_run_id)}{projections}."
     )
     lines.append(f"Data origin: {result.data_origin or 'not declared'}.")
+    if notes:
+        shown = [f"- {text(n, 300)}" for n in notes[:MAX_CHECK_NOTES]]
+        if len(notes) > MAX_CHECK_NOTES:
+            shown.append(f"- and {len(notes) - MAX_CHECK_NOTES} more, in the evidence artefact")
+        lines.append("\n".join(["Notes:", "", *shown]))
     lines.append(
         "The pull request comment has the breakdown and suggestions."
         if commented

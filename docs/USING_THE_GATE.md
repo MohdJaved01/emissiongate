@@ -227,9 +227,10 @@ Without the Action, copy the workflows:
    change the gate unannounced.
 3. Replace the synthetic-telemetry step with real utilisation, written **outside the checkout** to
    `$EG_DATA_DIR/metrics/<resource-name>.json` (the Terraform name with `-` for `_`) in the format
-   `emissiongate estate --telemetry-only` produces. Without it, every changed resource is shown as an
-   assumed range. `prices_synthetic.json` there is optional: without a price the cost is "unknown", and
-   the carbon figure and the check are not affected. Set `EG_DATA_ORIGIN: customer` in both workflows, so
+   `emissiongate estate --telemetry-only` produces, but with `"synthetic": false`. Loads are from 0 to 1, one value an hour.
+   The last 35 days count. A type with a GPU needs the `gpu` series.
+   Without it, every changed resource is shown as an
+   assumed range. Prices are optional too ([below](#prices)). Set `EG_DATA_ORIGIN: customer` in both workflows, so
    the comment does not call your figures synthetic.
 4. To set thresholds, commit `.emissiongate/config.yml` to the default branch, or give every repository
    your organisation's file ([CONFIGURATION.md](CONFIGURATION.md)). With `--config-from-base` the gate
@@ -240,6 +241,25 @@ Without the Action, copy the workflows:
    passing, so with `neutral` a PR that is not evaluated can merge.
    Pull requests that change `.github/` always fail the check (their evaluation ran the PR's own
    workflow); merge those separately.
+
+<a id="prices"></a>**Prices.** The gate shows a cost if the telemetry directory has a `prices.json`. Make it on your own machine or
+in a monthly job. The command uses no network and no AWS credentials.
+
+- *From AWS's public prices.* Download the file of each region you use, for example
+  `https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/eu-west-1/index.csv`. These are on-demand prices for
+  Linux. Databases are not in this file, so their cost stays "unknown".
+
+  ```bash
+  emissiongate prices --price-list eu-west-1.csv --price-list eu-central-1.csv --out data/prices.json
+  ```
+
+- *From your bill.* Give it a Cost and Usage Report 2.0 export, as Parquet or CSV. These are your effective prices, after
+  reservations and savings plans. Everyone who can read a pull request can work them out from the comments, so for a public
+  repository use AWS's public prices.
+
+  ```bash
+  emissiongate prices --billing cur-export/ --out data/prices.json
+  ```
 
 **Works today**
 
@@ -262,8 +282,8 @@ Without the Action, copy the workflows:
   listed as not assessed.
   Only AWS factors are vendored; Azure and Google Cloud need their own factor files.
 - **Real utilisation data** (step 3) and a **pinned version** (step 2).
-- **Cost figures** are synthetic list prices, labelled as such. Without a price the cost is reported as
-  unknown; the carbon figure and the check do not depend on it.
+- **Cost figures** need a file with [prices](#prices). Without one the cost is "unknown", and the carbon figure and the
+  check are the same.
 
 What is built and what is designed only, across the whole project:
 [README status table](../README.md#status-built-vs-designed).

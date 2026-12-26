@@ -23,6 +23,7 @@ from emissiongate.core import grid
 from emissiongate.core.factors import FACTORS_FILE, Factors
 from emissiongate.core.interventions import Prices, Valuation
 from emissiongate.core.ledger import Ledger, LedgerWriteError
+from emissiongate.core.methodology import METHODOLOGY_VERSION
 from emissiongate.core.policy import Policy
 from emissiongate.core.sci import sci
 from emissiongate.orchestrator import checkpoint
@@ -439,6 +440,7 @@ class Machine:
                 else None
             ),
             factors_version=ctx.factors.version,
+            methodology_version=METHODOLOGY_VERSION,
             models=models,
             tofu_version=self._tofu_version(ctx),
             sci=sci_result,

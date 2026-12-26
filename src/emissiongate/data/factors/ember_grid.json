@@ -1,0 +1,185 @@
+{
+ "_provenance": {
+  "source": "Ember, Yearly Electricity Data",
+  "url": "https://files.ember-energy.org/public-downloads/generation/outputs/release_generation_yearly_global.csv",
+  "licence": "CC BY 4.0",
+  "retrieved": "2026-12-26",
+  "sha256": "130295933e12e7918c64a998b71aef07e7c139d470b1c0f520a937a1767b3f81",
+  "extracted_by": "scripts/extract_grid.py, not hand-typed; see factors/README.md",
+  "synthetic": false
+ },
+ "regions": {
+  "af-south-1": {
+   "g_per_kwh": 698.914,
+   "year": 2025,
+   "area": "South Africa"
+  },
+  "ap-east-1": {
+   "g_per_kwh": 672.881,
+   "year": 2024,
+   "area": "Hong Kong (SAR of China)"
+  },
+  "ap-east-2": {
+   "g_per_kwh": 633.584,
+   "year": 2025,
+   "area": "Taiwan (China)"
+  },
+  "ap-northeast-1": {
+   "g_per_kwh": 473.735,
+   "year": 2025,
+   "area": "Japan"
+  },
+  "ap-northeast-2": {
+   "g_per_kwh": 417.659,
+   "year": 2025,
+   "area": "South Korea"
+  },
+  "ap-northeast-3": {
+   "g_per_kwh": 473.735,
+   "year": 2025,
+   "area": "Japan"
+  },
+  "ap-south-1": {
+   "g_per_kwh": 665.68,
+   "year": 2025,
+   "area": "India"
+  },
+  "ap-south-2": {
+   "g_per_kwh": 665.68,
+   "year": 2025,
+   "area": "India"
+  },
+  "ap-southeast-1": {
+   "g_per_kwh": 496.965,
+   "year": 2025,
+   "area": "Singapore"
+  },
+  "ap-southeast-2": {
+   "g_per_kwh": 517.956,
+   "year": 2025,
+   "area": "Australia"
+  },
+  "ap-southeast-3": {
+   "g_per_kwh": 705.326,
+   "year": 2025,
+   "area": "Indonesia"
+  },
+  "ap-southeast-4": {
+   "g_per_kwh": 517.956,
+   "year": 2025,
+   "area": "Australia"
+  },
+  "ap-southeast-5": {
+   "g_per_kwh": 601.309,
+   "year": 2025,
+   "area": "Malaysia"
+  },
+  "ap-southeast-6": {
+   "g_per_kwh": 96.178,
+   "year": 2025,
+   "area": "New Zealand"
+  },
+  "ap-southeast-7": {
+   "g_per_kwh": 525.878,
+   "year": 2025,
+   "area": "Thailand"
+  },
+  "ca-central-1": {
+   "g_per_kwh": 191.587,
+   "year": 2025,
+   "area": "Canada"
+  },
+  "ca-west-1": {
+   "g_per_kwh": 191.587,
+   "year": 2025,
+   "area": "Canada"
+  },
+  "cn-north-1": {
+   "g_per_kwh": 528.278,
+   "year": 2025,
+   "area": "China"
+  },
+  "cn-northwest-1": {
+   "g_per_kwh": 528.278,
+   "year": 2025,
+   "area": "China"
+  },
+  "eu-central-1": {
+   "g_per_kwh": 334.117,
+   "year": 2025,
+   "area": "Germany"
+  },
+  "eu-central-2": {
+   "g_per_kwh": 39.049,
+   "year": 2025,
+   "area": "Switzerland"
+  },
+  "eu-north-1": {
+   "g_per_kwh": 35.579,
+   "year": 2025,
+   "area": "Sweden"
+  },
+  "eu-south-1": {
+   "g_per_kwh": 284.948,
+   "year": 2025,
+   "area": "Italy"
+  },
+  "eu-south-2": {
+   "g_per_kwh": 154.064,
+   "year": 2025,
+   "area": "Spain"
+  },
+  "eu-west-1": {
+   "g_per_kwh": 261.386,
+   "year": 2025,
+   "area": "Ireland"
+  },
+  "eu-west-2": {
+   "g_per_kwh": 218.001,
+   "year": 2025,
+   "area": "United Kingdom"
+  },
+  "eu-west-3": {
+   "g_per_kwh": 41.224,
+   "year": 2025,
+   "area": "France"
+  },
+  "il-central-1": {
+   "g_per_kwh": 492.85,
+   "year": 2025,
+   "area": "Israel"
+  },
+  "me-central-1": {
+   "g_per_kwh": 469.657,
+   "year": 2025,
+   "area": "United Arab Emirates"
+  },
+  "me-south-1": {
+   "g_per_kwh": 902.477,
+   "year": 2024,
+   "area": "Bahrain"
+  },
+  "mx-central-1": {
+   "g_per_kwh": 481.442,
+   "year": 2025,
+   "area": "Mexico"
+  },
+  "sa-east-1": {
+   "g_per_kwh": 109.218,
+   "year": 2025,
+   "area": "Brazil"
+  }
+ },
+ "excluded_regions": {
+  "us-east-1": "CCF has a figure for part of the country, Ember one for all of it: not comparable",
+  "us-east-2": "CCF has a figure for part of the country, Ember one for all of it: not comparable",
+  "us-west-1": "CCF has a figure for part of the country, Ember one for all of it: not comparable",
+  "us-west-2": "CCF has a figure for part of the country, Ember one for all of it: not comparable",
+  "us-gov-east-1": "CCF has a figure for part of the country, Ember one for all of it: not comparable",
+  "us-gov-west-1": "CCF has a figure for part of the country, Ember one for all of it: not comparable"
+ },
+ "_notes": [
+  "The latest full year that Ember has for the country, all generation in it.",
+  "Ember counts emissions over the life cycle of each source. CCF's figures are, as far as we can tell, of power stations only. So part of the difference is one of method."
+ ]
+}

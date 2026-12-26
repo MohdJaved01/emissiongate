@@ -104,7 +104,10 @@ def compute(
     u_gpu: float | None = None,
     hours: float = HOURS_PER_YEAR,
     count: int = 1,
+    cpu_watts: tuple[float, float] | None = None,
 ) -> ComputeEnergy:
+    """`cpu_watts`: watts per vCPU at no and at full load of one processor the type may run on
+    (core/uncertainty.py); without it, the average over them."""
     if hours < 0 or count < 0:
         raise ValueError("hours and count must be non-negative")
     spec_s = factors.instance(instance_type)
@@ -118,15 +121,14 @@ def compute(
     mem_coef = factors.constant("memory_kwh_per_gb_hour")
     pue = factors.pue()
 
-    cpu_watts = spec.vcpu * (
-        spec.min_watts_per_vcpu + u_cpu * (spec.max_watts_per_vcpu - spec.min_watts_per_vcpu)
-    )
+    low, high = cpu_watts or (spec.min_watts_per_vcpu, spec.max_watts_per_vcpu)
+    all_cpu_watts = spec.vcpu * (low + u_cpu * (high - low))
     gpu_watts = spec.gpu_count * (
         spec.gpu_min_watts + u_gpu * (spec.gpu_max_watts - spec.gpu_min_watts)
     )
     excess_gib = max(0.0, spec.memory_gib - MEMORY_GIB_PER_VCPU_INCLUDED * spec.vcpu)
     memory_watts = excess_gib * mem_coef.value * WATTS_PER_KW
-    it_watts = cpu_watts + gpu_watts + memory_watts
+    it_watts = all_cpu_watts + gpu_watts + memory_watts
     wall_watts = it_watts * pue.value
     kwh = wall_watts * hours * count / WATTS_PER_KW
     return ComputeEnergy(
@@ -135,7 +137,7 @@ def compute(
         u_gpu=u_gpu,
         hours=hours,
         count=count,
-        cpu_watts=cpu_watts,
+        cpu_watts=all_cpu_watts,
         gpu_watts=gpu_watts,
         memory_watts=memory_watts,
         it_watts=it_watts,

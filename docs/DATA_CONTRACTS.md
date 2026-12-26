@@ -231,6 +231,7 @@ class RunManifest(Frozen):
     repair_attempts: int
     first_attempt_plan_success: float | None
     factors_version: str
+    methodology_version: str  # docs/METHODOLOGY.md (ADR-0041)
     models: dict[str, str]  # {"small": "gpt-oss:20b@low", "large": "gpt-oss:20b@medium"}
     tofu_version: str | None
     sci: SciResult | None
@@ -263,8 +264,10 @@ class Projection(Frozen):
     kg_co2e_yr_before_high: float | None = None
     kg_co2e_yr_delta_low: float | None = None  # range of the change, where several types may run
     kg_co2e_yr_delta_high: float | None = None  # (ADR-0038); else after minus before
+    kg_co2e_yr_factors_low: float | None = None  # the change with the other published values
+    kg_co2e_yr_factors_high: float | None = None  # (ADR-0042); equal: there are none
     kwh_yr_delta: float
-    usd_synthetic_yr_delta: float | None  # None: a price is missing, so the cost is unknown
+    usd_yr_delta: float | None  # None: a price is missing, so the cost is unknown
     provenance: list[Provenance]
     quantified: bool = True
     reason: str | None = None  # why not quantified
@@ -281,6 +284,8 @@ class GateSuggestion(Frozen):
     basis: UtilisationBasis = "observed"
     kg_co2e_yr_delta_low: float | None = None  # assumed basis only
     kg_co2e_yr_delta_high: float | None = None
+    kg_co2e_yr_factors_low: float | None = None  # as in Projection
+    kg_co2e_yr_factors_high: float | None = None
     ledger_event_id: int | None = None
     project: str = ""
 
@@ -312,6 +317,11 @@ class GateResult(Frozen):
     projection_event_id: int | None = None  # ledger event holding every projection
     data_origin: DataOrigin | None = None  # EG_DATA_ORIGIN; None: not declared (invariant 12)
     plan_source: PlanSource = "sandbox"  # "sandbox" | "plan-json" | "plan-pair" (ADR-0031)
+    methodology_version: str  # publish refuses an evaluation made with another one
+    price_source: (
+        Literal["aws-price-list", "billing", "synthetic"] | None
+    )  # None: no prices (ADR-0043)
+    price_as_of: str  # YYYY-MM-DD or ""
     assumed_band: tuple[float, float] | None  # loads, 0 to 1, that assumed figures were made with
     assumed_gpu: float | None  # (ADR-0033); publish states these, not its own
 
@@ -341,6 +351,19 @@ class GateEvaluation(Frozen):
     energy_label: Literal["measured", "estimated"] | None = None
 
 
+class PredictedMachine(Frozen):
+    """What a projection is of, so that it can be compared after deploy."""
+
+    address: str
+    project: str = ""
+    instance_type: str
+    count: int  # with its standby
+    copies: int = 1  # a series counts the database once, whatever stands by
+    region: str
+    hours_per_year: float  # per instance
+    telemetry: str  # the name of its series
+
+
 class GatePrediction(Frozen):
     """runs/<run_id>/prediction.json — kept as the artefact emissiongate-gate-<PR> (GATE §7)."""
 
@@ -350,22 +373,94 @@ class GatePrediction(Frozen):
     base_sha: str
     created_at: datetime
     factor_version: str
+    methodology_version: str = ""
     projections: list[Projection]  # assumed rows carry low/high
+    machines: list[PredictedMachine] = Field(default_factory=list)
+
+
+CalibrationStatus = Literal[
+    "ok",
+    "not_deployed",  # nobody said when this commit was deployed
+    "no_telemetry",
+    "unusable_telemetry",  # it does not fit, or has no load of the GPU
+    "not_comparable",  # a volume, several types, or a resource whose telemetry has no sure name
+    "insufficient_data",
+    "other_version",  # predicted with other factors or rules: the difference would be of those
+    "prediction_expired",
+    "no_prediction",
+]
 
 
 class CalibrationRow(Frozen):
     pr_number: int
     head_sha: str
     address: str
+    project: str = ""
     basis: UtilisationBasis
-    status: Literal["ok", "insufficient_data", "prediction_expired", "no_prediction"]
-    predicted_kg_co2e_yr: float | None = None
+    status: CalibrationStatus
+    predicted_kg_co2e_yr: float | None = None  # of the resource as it is after the pull request
     predicted_low: float | None = None
     predicted_high: float | None = None
-    observed_kg_co2e_yr: float | None = None
+    observed_kg_co2e_yr: float | None = None  # at the measured load and number of instances
+    observed_u_cpu: float | None = None
+    observed_instances: float | None = None  # mean over the hours, with its standby
+    datapoints: int = 0
     within_band: bool | None = None  # assumed basis only
     error_pct: float | None = None  # (observed - predicted) / predicted × 100
     synthetic: bool  # True on the demo estate: proves the loop, not the default
+
+
+class CalibrationSummary(Frozen):
+    basis: UtilisationBasis
+    compared: int
+    not_compared: int
+    within_band: int | None = None  # assumed basis only
+    median_error_pct: float | None = None
+    median_abs_error_pct: float | None = None
+    median_u_cpu: float | None = None
+
+
+class Calibration(Frozen):
+    created_at: datetime
+    factor_version: str
+    methodology_version: str
+    tier: Literal["annual"] = "annual"  # of the grid intensity
+    ledger_run_id: str
+    ledger_event_id: int | None = None
+    rows: list[CalibrationRow]
+    summary: list[CalibrationSummary]
+
+
+class ReconciliationRow(Frozen):
+    """Our figure for what the bill lists, beside AWS's own, for one month (METHODOLOGY §4)."""
+
+    month: str  # "2026-11"
+    region: str
+    product: Literal["AmazonEC2", "AmazonRDS"]
+    kg_co2e: float  # at the assumed load: a bill does not say how busy a machine was
+    kg_co2e_low: float
+    kg_co2e_high: float
+    aws_kg_co2e: float | None  # location-based Scope 2; None: AWS reports nothing for it
+    rated_hours: float
+    unrated_hours: float  # of instance types without a coefficient: not in our figure
+    unrated_gb_months: float = 0.0  # of volume types without one
+    inside: bool | None = None  # AWS's figure is in our range
+
+
+class Reconciliation(Frozen):
+    created_at: datetime
+    factor_version: str
+    methodology_version: str
+    tier: Literal["annual"] = "annual"  # of our grid intensity
+    basis: Literal["assumed"] = "assumed"  # our load
+    data_origin: DataOrigin | None = None  # EG_DATA_ORIGIN; None: not declared (invariant 12)
+    aws_model_versions: list[str]
+    ledger_run_id: str
+    ledger_event_id: int | None = None
+    accounts_compared: int
+    accounts_left_out: int  # in only one of the two files
+    left_out: list[str]  # months, regions and services on one side only, with the reason
+    rows: list[ReconciliationRow]
 
 
 # ---------- model bake-off (ADR-0013) ----------

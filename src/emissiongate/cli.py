@@ -111,6 +111,45 @@ def estate(
     console.print("Traps (must be refused): dr-standby, monthend-close, compliance-logs")
 
 
+@app.command()
+def prices(
+    price_list: list[Path] = typer.Option(
+        [], "--price-list", help="AWS's price list of AmazonEC2 for a region, as CSV. Repeatable."
+    ),
+    billing: Path | None = typer.Option(
+        None, "--billing", help="A Cost and Usage Report 2.0 export: a file or a directory."
+    ),
+    out: Path = typer.Option(..., "--out", help="Where to write prices.json."),
+) -> None:
+    """Make the gate's price file from AWS's price list or your billing export. No network."""
+    from emissiongate.core.prices import PriceError
+    from emissiongate.tools import prices as tool
+
+    if bool(price_list) == bool(billing):
+        console.print("[red]Give either --price-list or --billing.[/red]")
+        raise typer.Exit(2)
+    left = 0
+    try:
+        if billing:
+            found = tool.from_billing(billing)
+        else:
+            found, left = tool.from_price_list(price_list)
+    except (PriceError, OSError) as exc:
+        console.print(f"Cannot use it: {exc}", markup=False)
+        raise typer.Exit(1) from exc
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(found.model_dump_json(indent=1) + "\n", encoding="utf-8", newline="\n")
+    types = sum(len(x) for x in found.instance_usd_per_hour.values())
+    console.print(
+        f"{out}: {types} instance types in {len(found.instance_usd_per_hour)} regions, "
+        f"{found.source}, {found.as_of or 'no date'}"
+        + (f"; {left} left out, they have more than one price" if left else ""),
+        markup=False,
+    )
+    if billing:
+        console.print("These are your own rates: the gate's comments show costs made with them.")
+
+
 def _approver() -> str:
     return os.environ.get("USER") or os.environ.get("USERNAME") or "unknown-human"
 
@@ -600,6 +639,123 @@ def gate_outputs(
     quantified = sum(1 for p in r.projections if p.quantified)
     net = "" if r.status == "not_evaluated" else f"{r.net_kg_co2e_yr:.1f}"
     typer.echo(f"status={r.status}\nnet_kg_co2e_yr={net}\ncoverage={quantified}/{seen}")
+
+
+@app.command()
+def calibrate(
+    predictions: Path = typer.Option(
+        ...,
+        "--predictions",
+        help="Directory with prediction.json files of the gate.",
+    ),
+    deployed: Path = typer.Option(
+        ...,
+        "--deployed",
+        help='JSON: {"<head commit>": "2026-12-01T10:00:00Z"}, its deploy.',
+    ),
+    out: Path = typer.Option(..., "--out", help="Where to write calibration.json and its ledger."),
+) -> None:
+    """Compare the gate's predictions with the load measured after deploy (docs/GATE.md §7)."""
+    from emissiongate.core.policy import Policy
+    from emissiongate.orchestrator import calibrate as calibration
+    from emissiongate.tools.metrics import MetricsError
+
+    settings = load_settings()
+    policy = Policy.from_docs(settings.policy(), settings.suppressions())
+    try:
+        found = calibration.run(settings, policy, predictions, deployed, out)
+    except (calibration.CalibrationError, MetricsError, OSError) as exc:
+        console.print(f"Cannot compare: {exc}", markup=False)
+        raise typer.Exit(1) from exc
+    title = "Predicted, and estimated again at the measured load, kgCO2e/yr"
+    t = Table(title=title + (" (synthetic)" if any(r.synthetic for r in found.rows) else ""))
+    columns = ("PR", "resource", "basis", "predicted", "range", "at measured load", "error", "CPU")
+    for col in columns:
+        t.add_column(col)
+    for r in found.rows:
+        name = f"{r.project}: {r.address}" if r.project else r.address
+        if r.observed_kg_co2e_yr is None or r.predicted_kg_co2e_yr is None:
+            reason = r.status.replace("_", " ")
+            t.add_row(str(r.pr_number), escape(name), r.basis, reason, "", "", "", "")
+            continue
+        band = (
+            f"{_f(r.predicted_low)} to {_f(r.predicted_high)}"
+            if r.predicted_low is not None and r.predicted_high is not None
+            else ""
+        )
+        t.add_row(
+            str(r.pr_number),
+            escape(name),
+            r.basis,
+            _f(r.predicted_kg_co2e_yr),
+            band + ("" if r.within_band is not False else " (outside)"),
+            _f(r.observed_kg_co2e_yr),
+            "" if r.error_pct is None else f"{r.error_pct:+.0f}%",
+            "" if r.observed_u_cpu is None else f"{r.observed_u_cpu:.0%}",
+        )
+    console.print(t)
+    for x in found.summary:
+        text = f"{x.basis}: {x.compared} compared, {x.not_compared} not"
+        if x.median_error_pct is not None:
+            text += f"; median error {x.median_error_pct:+.0f}%"
+        if x.within_band is not None and x.compared:
+            text += f"; {x.within_band} of {x.compared} inside the range"
+        console.print(text, markup=False)
+    console.print(f"{out / 'calibration.json'}", markup=False)
+
+
+@app.command()
+def reconcile(
+    billing: Path = typer.Option(
+        ..., "--billing", help="A Cost and Usage Report 2.0 export: a file or a directory."
+    ),
+    aws_carbon: Path = typer.Option(
+        ..., "--aws-carbon", help="AWS's carbon emissions export for the same months."
+    ),
+    out: Path = typer.Option(..., "--out", help="Where to write reconciliation.json."),
+) -> None:
+    """Compare our figure for a bill with AWS's own carbon report (docs/METHODOLOGY.md §4)."""
+    from emissiongate.core.policy import Policy
+    from emissiongate.orchestrator import reconcile as reconciliation
+    from emissiongate.tools.aws_carbon import ExportError
+
+    settings = load_settings()
+    policy = Policy.from_docs(settings.policy(), settings.suppressions())
+    try:
+        found = reconciliation.run(settings, policy, billing, aws_carbon, out)
+    except (ExportError, OSError) as exc:
+        console.print(f"Cannot compare: {exc}", markup=False)
+        raise typer.Exit(1) from exc
+    t = Table(title="Location-based, use phase only, kgCO2e in the month")
+    for col in ("month", "region", "service", "ours", "range", "AWS", "without a factor"):
+        t.add_column(col)
+    for r in found.rows:
+        hours = r.rated_hours + r.unrated_hours
+        t.add_row(
+            escape(r.month),
+            escape(r.region),
+            r.product,
+            _f(r.kg_co2e),
+            f"{_f(r.kg_co2e_low)} to {_f(r.kg_co2e_high)}"
+            + (" (AWS is outside)" if r.inside is False else ""),
+            "none" if r.aws_kg_co2e is None else _f(r.aws_kg_co2e),
+            (f"{r.unrated_hours / hours:.0%}" if hours else "")
+            + (f", {r.unrated_gb_months:,.0f} GB-months" if r.unrated_gb_months else ""),
+        )
+    console.print(t)
+    console.print(
+        "Ours assumes the load, since a bill does not have it. AWS shares out its measured "
+        "energy in its own way. A difference is expected, and nothing is adjusted.",
+        markup=False,
+    )
+    if found.accounts_left_out:
+        console.print(f"{found.accounts_left_out} accounts are in only one file: left out.")
+    for line in found.left_out[:20]:
+        console.print(f"Left out: {line}", markup=False)
+    if len(found.left_out) > 20:
+        console.print(f"and {len(found.left_out) - 20} more, in the file")
+    console.print(f"Data origin: {found.data_origin or 'not declared'}.")
+    console.print(f"{out / 'reconciliation.json'}", markup=False)
 
 
 @app.command("sync-feedback")

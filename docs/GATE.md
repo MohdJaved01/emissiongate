@@ -8,8 +8,7 @@ Same engine, two triggers. The gate reuses the factors, energy model, policy, pa
 and ledger. What is new is how it collects facts (from a plan diff, not from billing) and where it
 reports (a PR comment and a check, not a new PR).
 
-> This is the gate's specification, including parts designed but not built (`sync-feedback`, the
-> calibration loop, the fork-PR workflow). How the built gate behaves on a real PR, and what another
+> This is the gate's specification, including parts designed but not built (`sync-feedback`). How the built gate behaves on a real PR, and what another
 > repository needs: [USING_THE_GATE.md](USING_THE_GATE.md). Status of everything:
 > [README](../README.md#status-built-vs-designed).
 
@@ -228,10 +227,22 @@ gate runs on `pull_request` and never sees the merge commit, and squash or rebas
    (`GET /repos/{o}/{r}/actions/artifacts/{id}/zip`), verify `prediction.head_sha` inside it, and save it
    to `data/predictions/<pr>-<sha7>.json` (gitignored). No match → `no_prediction`.
 
-**When it can be compared.** After deploy, once each address has at least `policy.yaml →
-thresholds.min_datapoints` hourly points (500, about three weeks) inside the look-back window. The run
-report adds a calibration table: predicted range and central value, observed value, inside the band or
-not, error against the central value, per basis (`assumed`, `observed_projected`).
+**Comparing** (built, ADR-0045). `emissiongate calibrate` reads files only. It needs no token and no network:
+
+```bash
+emissiongate calibrate --predictions predictions/ --deployed deployed.json --out calibration/
+```
+
+- `predictions/` has the unpacked artefacts. Every `prediction.json` in it is read. If the gate ran again for a commit, the last one counts.
+- `deployed.json` says when each commit was deployed, for example `{"<head commit>": "2026-12-01T10:00:00Z"}`. Your deploy job writes it.
+  Hours before that are not used, nor hours after the next deploy of the same resource. A commit that is not in it is listed as
+  `not_deployed`.
+- The telemetry is the gate's: `$EG_DATA_DIR/metrics/<resource-name>.json`. It needs 500 hours after the deploy
+  (`policy.yaml → thresholds.min_datapoints`), about three weeks.
+  `running` is the number of instances. Count a Multi-AZ database once. A type with a GPU needs the `gpu` series.
+
+The result is `calibration.json`, with a ledger. It has a row for each resource, and the median error by basis. What the numbers mean:
+[METHODOLOGY.md §3d](METHODOLOGY.md#3d-was-the-prediction-right).
 
 **Expiry is a hard limit.** GitHub deletes artefacts after at most 90 days on public repositories, and
 from 1 October 2026 check runs follow the same retention. So `sync-feedback` must run within 90 days of
@@ -239,9 +250,6 @@ merge; a prediction that expired is listed as `prediction_expired`, never droppe
 comment, the `eg/carbon-accepted` label and the acknowledging review are not Actions data and do not expire, so the human
 acceptance record outlives the artefact. The production path copies predictions into the S3 ledger at
 merge instead (ARCHITECTURE §7, production path).
-
-**Offline.** `run --predictions-dir fixtures/predictions` reads recorded predictions, so
-`make demo-offline` shows the calibration table without network.
 
 This is the evidence for — or against — the 50% default for new resources, and the place to tune it
 per environment later.

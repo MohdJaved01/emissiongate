@@ -18,18 +18,20 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from emissiongate.agents import diff_collector, reporter
 from emissiongate.agents.diff_collector import PlanView, Unit
 from emissiongate.config import Settings, UntrustedInput, check_trusted
 from emissiongate.contracts import (
+    DataOrigin,
     GateEvaluation,
     GatePrediction,
     GateResult,
     GateSuggestion,
     PlanSource,
+    PredictedMachine,
     Projection,
     ProjectResult,
     Resource,
@@ -47,14 +49,18 @@ from emissiongate.core import (
     projects,
     safety,
     targets,
+    uncertainty,
 )
+from emissiongate.core import prices as price_file
 from emissiongate.core import projection as pj
 from emissiongate.core.consumer import ConfigError
 from emissiongate.core.factors import FACTORS_FILE, FactorNotFound, Factors
 from emissiongate.core.ledger import Ledger
+from emissiongate.core.methodology import METHODOLOGY_VERSION
 from emissiongate.core.policy import Policy
+from emissiongate.core.prices import Prices
 from emissiongate.core.projects import Project
-from emissiongate.core.regions import region_time_zone
+from emissiongate.core.regions import REGION_TIME_ZONES
 from emissiongate.core.utilisation import summarise
 from emissiongate.core.verdict import accepted_status, conclusion, verdict
 from emissiongate.orchestrator.budget import Budget, BudgetExceeded
@@ -155,6 +161,7 @@ class Outcome:
     changes: list[ResourceChange] = field(default_factory=list)
     projections: list[Projection] = field(default_factory=list)
     suggestions: list[GateSuggestion] = field(default_factory=list)
+    machines: list[PredictedMachine] = field(default_factory=list)  # to compare after deploy
     reason: str | None = None
     nothing: bool = False  # nothing changed at all, and nothing could have changed unseen
 
@@ -165,10 +172,12 @@ class _Ctx:
     budget: Budget
     policy: Policy
     factors: Factors
-    prices: dict
+    prices: Prices | None
+    now: datetime
     notes: list[str] = field(default_factory=list)
     head_files: dict[str, str | None] = field(default_factory=dict)  # the code, by path
     base_files: dict[str, str | None] = field(default_factory=dict)
+    origin: DataOrigin | None = None  # what the workflow declares
     links: dict[str, str | None] = field(default_factory=dict)  # entries that were not exported
     left_out: bool = False  # whether a note says that something was not evaluated
     sources: dict[str, list[SourceBlock]] = field(default_factory=dict)
@@ -201,7 +210,7 @@ def _not_quantified(address: str, reason: str) -> Projection:
         kg_co2e_yr_before=0.0,
         kg_co2e_yr_after=0.0,
         kwh_yr_delta=0.0,
-        usd_synthetic_yr_delta=None,
+        usd_yr_delta=None,
         provenance=[],
         quantified=False,
         reason=reason,
@@ -268,19 +277,69 @@ def _ledger_history(c: _Ctx, ws: tf.Workspace, start: int, agent: str, **detail:
     return len(ws.history)
 
 
-def _observed(c: _Ctx, data_dir: Path, unit: Unit) -> pj.Observed | None:
-    """Telemetry is found by name, so only for a resource whose name says which one it is."""
-    name, rid = unit.name, unit.name.replace("_", "-")
-    if not unit.in_root or not TELEMETRY_ID.fullmatch(rid):
+def _telemetry_id(unit: Unit) -> str | None:
+    rid = unit.name.replace("_", "-")
+    return rid if unit.in_root and TELEMETRY_ID.fullmatch(rid) else None
+
+
+def _machine(unit: Unit) -> PredictedMachine | None:
+    """What was predicted, for `emissiongate calibrate`: only what telemetry can be found for."""
+    state, rid = _state(unit), _telemetry_id(unit)
+    if state is None or rid is None:
         return None
-    tel = metrics.load(data_dir / "metrics", rid)
+    return PredictedMachine(
+        address=unit.address,
+        instance_type=state.instance_type,
+        count=state.count,
+        copies=state.copies,
+        region=state.region,
+        hours_per_year=state.hours_per_year,
+        telemetry=rid,
+    )
+
+
+def _unfit(c: _Ctx, tel: dict, types: set[str | None]) -> str | None:
+    """Why a series that is well formed does not say how busy this resource is now."""
+    gpus = (t for t in types if t and c.factors.has_instance(t))
+    if tel["cpu"] is None:
+        return None
+    if tel["gpu"] is None and any(c.factors.instance(t).value.gpu_count for t in gpus):
+        return "has no gpu series, and the type has a GPU"
+    end = tel["start"] + timedelta(hours=len(tel["cpu"]))
+    days = int(c.policy.thresholds["lookback_days"])
+    if not tel["synthetic"] and end < c.now - timedelta(days=days):  # the demo's clock is made up
+        return f"ends on {end:%Y-%m-%d}, more than {days} days ago"
+    return None
+
+
+def _observed(c: _Ctx, data_dir: Path, unit: Unit, types: set[str | None]) -> pj.Observed | None:
+    """Telemetry is found by name, so only for a resource whose name says which one it is."""
+    name, rid = unit.name, _telemetry_id(unit)
+    if rid is None:
+        return None
+    tel, problem = None, None
+    try:
+        tel = metrics.load(data_dir / "metrics", rid, synthetic_only=False)
+        if tel and c.origin and tel["synthetic"] is not (c.origin == "synthetic"):
+            is_what = "synthetic" if tel["synthetic"] else "not synthetic"
+            tel, problem = None, f"{rid}.json says it is {is_what}, the workflow says {c.origin}"
+        elif tel and (why := _unfit(c, tel, types)):
+            tel, problem = None, f"{rid}.json {why}"
+    except metrics.MetricsError as exc:
+        problem = str(exc)
     c.ledger.append(
         state=STATE,
         kind="tool_call",
         agent="diff_collector",
         tool="metrics.load",
-        detail={"resource_id": rid, "found": tel is not None},
+        detail={
+            "resource_id": rid,
+            "found": tel is not None or problem is not None,
+            "problem": problem,
+        },
     )
+    if problem:
+        c.notes.append(f"measured load not used, so it is assumed: {problem}")
     if tel is None or tel.get("cpu") is None:
         return None
     th = c.policy.thresholds
@@ -301,8 +360,6 @@ def _observed(c: _Ctx, data_dir: Path, unit: Unit) -> pj.Observed | None:
 
 
 def _storage_projection(c: _Ctx, addr: str, b: Unit | None, h: Unit | None) -> Projection:
-    storage_prices = c.prices.get("storage_usd_per_gb_month_synthetic", {})
-
     def side(u: Unit | None) -> tuple[float, float, float | None, tuple]:
         if u is None:
             return 0.0, 0.0, 0.0, ()
@@ -311,7 +368,7 @@ def _storage_projection(c: _Ctx, addr: str, b: Unit | None, h: Unit | None) -> P
         gb = u.storage_gb * u.count
         s = energy.storage(c.factors, gb / 1000.0, u.storage_type)
         i = c.factors.region_g_per_kwh(u.region)
-        price = storage_prices.get(u.storage_type)
+        price = c.prices.gb_month(u.region, u.storage_type) if c.prices else None
         usd = None if price is None else gb * price * 12  # unknown cost, known carbon
         return s.kwh, energy.kg_co2e(s.kwh, i.value), usd, (*s.provenance, i.provenance)
 
@@ -320,15 +377,48 @@ def _storage_projection(c: _Ctx, addr: str, b: Unit | None, h: Unit | None) -> P
         hk, hg, hu, hp = side(h)
     except (FactorNotFound, ValueError) as exc:
         return _not_quantified(addr, str(exc))
+    before, after = (u.region if u else None for u in (b, h))
+    f_lo, f_hi = uncertainty.around(hg - bg, uncertainty.of_kwh(c.factors, bk, before, hk, after))
+    other = uncertainty.sources(c.factors, before, after)
     return Projection(
         address=addr,
         basis="observed",
+        kg_co2e_yr_factors_low=f_lo,
+        kg_co2e_yr_factors_high=f_hi,
         kg_co2e_yr_before=bg,
         kg_co2e_yr_after=hg,
         kwh_yr_delta=hk - bk,
-        usd_synthetic_yr_delta=None if hu is None or bu is None else hu - bu,
-        provenance=list(dict.fromkeys(hp or bp)),
+        usd_yr_delta=None if hu is None or bu is None else hu - bu,
+        provenance=list(dict.fromkeys((*(hp or bp), *other))),
     )
+
+
+def _prices(data_dir: Path, ledger: Ledger) -> tuple[Prices | None, str | None]:
+    """(prices, what is wrong with them). The customer's file comes before the demo's. One that
+    cannot be used leaves the cost unknown and says so; carbon does not depend on it (ADR-0029)."""
+    own, demo = data_dir / price_file.FILE, data_dir / price_file.SYNTHETIC_FILE
+    path = next((p for p in (own, demo) if p.exists()), None)
+    prices, problem, data = None, None, b""
+    if path is not None:
+        try:
+            data = path.read_bytes()
+            prices = price_file.parse(json.loads(data), is_synthetic=path == demo)
+        except (OSError, ValueError, RecursionError) as exc:
+            problem = f"{path.name} cannot be used, so the cost is unknown ({str(exc)[:200]})"
+    ledger.append(
+        state=STATE,
+        kind="tool_call",
+        agent="diff_collector",
+        tool="prices.load",
+        detail={
+            "found": path is not None,
+            "sha256": hashlib.sha256(data).hexdigest() if data else None,
+            "source": prices.source if prices else None,
+            "as_of": prices.as_of if prices else None,
+            "problem": problem,
+        },
+    )
+    return prices, problem
 
 
 def _solve_u(factors: Factors, state: pj.UnitState, kg_target: float, u_gpu: float | None) -> float:
@@ -529,26 +619,18 @@ class Gate:
         s, policy, config_sources = self._trusted_settings(tmp, ledger)
         tracker = Tracker(s.country_iso)
         tracker.start()
-        prices_path = s.data_dir / "prices_synthetic.json"
-        prices_file = prices_path.read_bytes() if prices_path.exists() else None
-        prices = json.loads(prices_file) if prices_file is not None else {}
-        ledger.append(
-            state=STATE,
-            kind="tool_call",
-            agent="diff_collector",
-            tool="prices.load",
-            detail={
-                "found": prices_file is not None,
-                "sha256": hashlib.sha256(prices_file).hexdigest() if prices_file else None,
-            },
-        )
+        prices, price_problem = _prices(s.data_dir, ledger)
         c = _Ctx(
             ledger=ledger,
             budget=Budget(policy.ceilings),
             policy=policy,
             factors=Factors.load(s.factors_dir / FACTORS_FILE),
             prices=prices,
+            origin=s.data_origin,
+            now=started,
         )
+        if price_problem:
+            c.notes.append(price_problem)
         if self.estate_dir is not None and not self.config_from_base:
             note = unread(self.estate_dir, self.base_ref, ledger, STATE)
             c.notes += [note] if note else []
@@ -1008,6 +1090,7 @@ class Gate:
                 c.sources[in_project(project.name, ch.address)] = blocks
         projections: list[Projection] = []
         observed: dict[str, pj.Observed | None] = {}
+        machines: list[PredictedMachine] = []
         for ch in relevant:
             b, h = found.before.get(ch.address), found.after.get(ch.address)
             unit = h or b
@@ -1021,19 +1104,21 @@ class Gate:
             if unit.tf_type in diff_collector.STORAGE_TYPES:
                 projections.append(_storage_projection(c, ch.address, b, h))
                 continue
-            hourly = c.prices.get("instance_usd_per_hour_synthetic")
             if any(
                 u is not None and u.nodes for u in (b, h)
             ):  # telemetry is of one kind of machine
                 projections.append(
                     fleet.project(
-                        ch.address, _fleet(b), _fleet(h), c.factors, c.policy.gate, hourly
+                        ch.address, _fleet(b), _fleet(h), c.factors, c.policy.gate, c.prices
                     )
                 )
                 continue
             sized = any(u is not None and u.several_sizes for u in (b, h))
             measured = b is not None and not sized and c.alone
-            obs = _observed(c, s.data_dir, unit) if measured else None
+            if h is not None and not sized and c.alone and (m := _machine(h)):
+                machines.append(m)
+            types = {u.instance_type for u in (b, h) if u is not None}
+            obs = _observed(c, s.data_dir, unit, types) if measured else None
             observed[ch.address] = obs
             projections.append(
                 pj.project(
@@ -1043,7 +1128,7 @@ class Gate:
                     obs,
                     c.factors,
                     c.policy.gate,
-                    hourly,
+                    c.prices,
                 )
             )
         suggestions: list[GateSuggestion] = []
@@ -1052,7 +1137,7 @@ class Gate:
                 suggestions = suggest(projections, observed)
             except BudgetExceeded as exc:
                 c.note(project, f"suggestions stopped at ceiling {exc.ceiling}")
-        return Outcome(project, changes, projections, suggestions)
+        return Outcome(project, changes, projections, suggestions, machines)
 
     # ---- suggestions -----------------------------------------------------------------------
 
@@ -1144,12 +1229,14 @@ class Gate:
                 state = pj.UnitState(arm, unit.count, unit.region, unit.hours_per_year)
                 params = {"target_instance_type": arm, "image_param": "ami_arm64"}
                 options.append(("graviton", params, state, u_cpu))
-            if not unit.schedules and all(c.policy.schedule_allowed(known) for known, _ in tags):
+            zone = REGION_TIME_ZONES.get(unit.region)  # without one, no hours can be suggested
+            may_stop = all(c.policy.schedule_allowed(known) for known, _ in tags)
+            if zone and not unit.schedules and may_stop:
                 hours = pj.hours_per_year([(on_cron, "", 1), (off_cron, "", 0)])
                 params = {
                     "on_cron": on_cron,
                     "off_cron": off_cron,
-                    "time_zone": region_time_zone(unit.region),
+                    "time_zone": zone,
                     "min_on": str(unit.count),
                 }
                 state = pj.UnitState(unit.instance_type, unit.count, unit.region, hours)
@@ -1230,6 +1317,9 @@ class Gate:
                     high = pj.energy_kg(factors, state, hi_u, hi_u).kg - (
                         p.kg_co2e_yr_after_high or 0.0
                     )
+                f_low, f_high = pj.factor_range(
+                    factors, (head_state, u_cpu, u_gpu), (state, u, u_gpu)
+                )
                 event = c.ledger.append(
                     state=STATE,
                     kind="decision",
@@ -1240,12 +1330,17 @@ class Gate:
                         "delta": delta,
                         "low": low,
                         "high": high,
+                        "factors_low": f_low,
+                        "factors_high": f_high,
                         "basis": basis,
                     },
                     detail={
                         "address": p.address,
                         "suggestion": template,
                         "kg_co2e_yr_delta_vs_head": delta,
+                        "factor_version": factors.version,
+                        "methodology_version": METHODOLOGY_VERSION,
+                        "tier": "annual",
                         **({"project": project.name} if project.name else {}),
                     },
                 )
@@ -1260,6 +1355,8 @@ class Gate:
                         basis=basis,
                         kg_co2e_yr_delta_low=low,
                         kg_co2e_yr_delta_high=high,
+                        kg_co2e_yr_factors_low=f_low,
+                        kg_co2e_yr_factors_high=f_high,
                         ledger_event_id=event.seq,
                     )
                 )
@@ -1303,9 +1400,8 @@ class Gate:
             detail={
                 "projections": len(projections),
                 "tier": "annual",
-                "cost_unknown": sum(
-                    p.quantified and p.usd_synthetic_yr_delta is None for p in projections
-                ),
+                "methodology": METHODOLOGY_VERSION,
+                "cost_unknown": sum(p.quantified and p.usd_yr_delta is None for p in projections),
             },
         )
         return event.seq
@@ -1345,11 +1441,13 @@ class Gate:
     ) -> GateRun:
         gate_cfg = c.policy.gate
         changes, projections, suggestions = [], [], []
+        machines: list[PredictedMachine] = []
         for o in outcomes:
             name = {"project": o.project.name}
             changes += [x.model_copy(update=name) for x in o.changes]
             projections += [x.model_copy(update=name) for x in o.projections]
             suggestions += o.suggestions
+            machines += [x.model_copy(update=name) for x in o.machines]
         suggestions.sort(key=lambda g: g.kg_co2e_yr_delta_vs_head)
         suggestions = suggestions[: int(gate_cfg["max_suggestions"])]
         failed = [o for o in outcomes if o.reason]
@@ -1388,6 +1486,9 @@ class Gate:
             projection_event_id=event_id,
             data_origin=self.s.data_origin,
             plan_source=self.plans.source if self.plans else "sandbox",
+            methodology_version=METHODOLOGY_VERSION,
+            price_source=c.prices.source if c.prices else None,
+            price_as_of=c.prices.as_of if c.prices else "",
             assumed_band=tuple(float(x) for x in gate_cfg["assumed_utilisation_band"]),
             assumed_gpu=float(gate_cfg["assumed_gpu_utilisation"]),
         )
@@ -1440,7 +1541,9 @@ class Gate:
             base_sha=base_sha,
             created_at=started,
             factor_version=c.factors.version,
+            methodology_version=METHODOLOGY_VERSION,
             projections=projections,
+            machines=machines,
         )
         (run_dir / "prediction.json").write_text(
             prediction.model_dump_json(indent=1), encoding="utf-8"

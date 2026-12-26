@@ -17,7 +17,9 @@ from itertools import product
 
 from emissiongate.contracts import Projection
 from emissiongate.core import projection as pj
+from emissiongate.core import uncertainty
 from emissiongate.core.factors import FactorNotFound, Factors
+from emissiongate.core.prices import Prices
 
 MAX_NODES = 1_000_000
 MAX_OPTIONS = 100
@@ -104,7 +106,7 @@ def project(
     after: Fleet | None,
     factors: Factors,
     gate: dict,
-    usd_per_hour: dict[str, float] | None = None,
+    prices: Prices | None = None,
 ) -> Projection:
     """A projection for groups of nodes that nobody has measured. Always assumed.
 
@@ -120,6 +122,7 @@ def project(
             raise ValueError("no instance type")
         sums = {k: 0.0 for k in ("b", "b_lo", "b_hi", "a", "a_lo", "a_hi", "d_lo", "d_hi", "kwh")}
         provenance: dict = {}
+        groups = []
         for role in sorted(cpu):
             low, central, high = cpu[role]
             loads = ((low, low), (central, float(gate["assumed_gpu_utilisation"])), (high, high))
@@ -148,6 +151,17 @@ def project(
                 sums["kwh"] += sign * sum(e[1].kwh for e in found) / len(found)
                 if name == "a" or after is None:
                     provenance |= dict.fromkeys(p for e in found for p in e[1].provenance)
+            groups.append(
+                tuple(
+                    [
+                        uncertainty.Load(t, n, f.hours_per_year, *loads[1], 1 / len(g.options))
+                        for t, n in g.options
+                    ]
+                    if g is not None and f is not None
+                    else []
+                    for g, f in zip(sides, (before, after), strict=True)
+                )
+            )
             deltas = [
                 (energies[1][a][end].kg if a is not None else 0.0)
                 - (energies[0][b][end].kg if b is not None else 0.0)
@@ -156,6 +170,11 @@ def project(
             ]
             sums["d_lo"] += min(deltas)
             sums["d_hi"] += max(deltas)
+        regions = [f.region if f else None for f in (before, after)]
+        f_lo, f_hi = uncertainty.around(
+            sums["a"] - sums["b"], uncertainty.of_load(factors, groups, *regions)
+        )
+        provenance |= dict.fromkeys(uncertainty.sources(factors, *regions))
         return Projection(
             address=address,
             basis="assumed",
@@ -167,8 +186,10 @@ def project(
             kg_co2e_yr_after_high=sums["a_hi"],
             kg_co2e_yr_delta_low=sums["d_lo"],
             kg_co2e_yr_delta_high=sums["d_hi"],
+            kg_co2e_yr_factors_low=f_lo,
+            kg_co2e_yr_factors_high=f_hi,
             kwh_yr_delta=sums["kwh"],
-            usd_synthetic_yr_delta=_usd(before, after, usd_per_hour or {}),
+            usd_yr_delta=_usd(before, after, prices),
             provenance=list(provenance),
         )
     except (FactorNotFound, ValueError) as exc:
@@ -178,22 +199,24 @@ def project(
             kg_co2e_yr_before=0.0,
             kg_co2e_yr_after=0.0,
             kwh_yr_delta=0.0,
-            usd_synthetic_yr_delta=None,
+            usd_yr_delta=None,
             provenance=[],
             quantified=False,
             reason=str(exc),
         )
 
 
-def _usd(before: Fleet | None, after: Fleet | None, prices: dict[str, float]) -> float | None:
+def _usd(before: Fleet | None, after: Fleet | None, prices: Prices | None) -> float | None:
     """Change in yearly cost at the mean price of each group's types, or None: unknown."""
     if before == after:
         return 0.0
     total = 0.0
     for sign, fleet in ((-1, before), (1, after)):
         for g in fleet.nodes if fleet else ():
-            if any(t not in prices for t in g.types):
+            assert fleet is not None
+            hourly = [prices.hour(fleet.region, t) if prices else None for t in g.types]
+            if None in hourly:
                 return None
-            mean = sum(prices[t] * n for t, n in g.options) / len(g.options)
-            total += sign * mean * fleet.hours_per_year  # type: ignore[union-attr]
+            cost = [p * n for p, (_, n) in zip(hourly, g.options, strict=True) if p is not None]
+            total += sign * sum(cost) / len(cost) * fleet.hours_per_year
     return total
