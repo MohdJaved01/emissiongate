@@ -34,7 +34,9 @@ security advisory, with a CVE where one applies. Reporters are credited unless t
 | [0.6.x](https://github.com/MohdJaved01/emissiongate/releases), 0.5.x | yes |
 | older | no |
 
-The latest minor release and the one before it receive security fixes.
+The latest minor release and the one before it receive security fixes. One exception:
+[GHSA-p34r-wq29-xwmv](https://github.com/MohdJaved01/emissiongate/security/advisories/GHSA-p34r-wq29-xwmv) is fixed in 0.6.2 only, so users of
+0.5.x have to update.
 
 ## What we do ourselves
 
@@ -58,12 +60,12 @@ cosign verify ghcr.io/mohdjaved01/emissiongate@sha256:DIGEST \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 # the wheel and the sdist, after downloading them from the release
-gh attestation verify emissiongate-0.6.1-py3-none-any.whl --repo MohdJaved01/emissiongate \
+gh attestation verify emissiongate-0.6.2-py3-none-any.whl --repo MohdJaved01/emissiongate \
   --signer-workflow MohdJaved01/emissiongate/.github/workflows/release.yml
 sha256sum --check --ignore-missing SHA256SUMS
 
 # the release itself: its tag, its commit and every file in it (GitHub's own signature)
-gh release verify v0.6.1 --repo MohdJaved01/emissiongate
+gh release verify v0.6.2 --repo MohdJaved01/emissiongate
 ```
 
 The files `image-amd64.cdx.json` and `image-arm64.cdx.json` in a release list what is in the image (CycloneDX). They are
