@@ -22,7 +22,13 @@ from emissiongate.config import PACKAGE_DATA, load_settings
 from emissiongate.contracts import GateEvaluation, GateResult, Projection, ResourceChange
 from emissiongate.core.ledger import Ledger
 from emissiongate.core.methodology import METHODOLOGY_VERSION
-from emissiongate.orchestrator.publish import CHECK_NAME, MAX_EVALUATION_BYTES, Publisher
+from emissiongate.orchestrator.publish import (
+    CHECK_NAME,
+    MAX_EVALUATION_BYTES,
+    InvalidEvaluation,
+    Publisher,
+    load_evaluation,
+)
 from emissiongate.report.render import MINUS
 from emissiongate.tools.scm import MARKER, ScmError
 from emissiongate.tools.scm.github import GitHub
@@ -562,10 +568,10 @@ def test_every_step_is_ledgered_with_the_artefact_digest(tmp_path: Path) -> None
     events = Ledger(run.run_dir / "ledger.sqlite", "read", lambda: None).events()  # type: ignore[arg-type,return-value]
     tools = [e.tool for e in events if e.kind == "tool_call"]
     assert tools == [
-        "artefact.read_evaluation",
-        "github.pull",
         "github.commit_pulls",
+        "github.pull",
         "github.pull_files",
+        "artefact.read_evaluation",
         "github.acceptance",
         "github.upsert_comment",
         "github.set_check",
@@ -1217,15 +1223,21 @@ def test_a_check_that_could_not_be_written_is_never_a_pass(tmp_path: Path, no_wa
     run = _publish(tmp_path, _artefact(tmp_path, _evaluation(after=after)))
     assert (run.exit_code, run.check_url, run.code) == (2, None, "check_not_written")
     assert _reason(run) == "check_not_written"
+    out = CliRunner().invoke(app, ["evidence", "export", str(run.run_dir), "--format", "otlp"])
+    span = json.loads(out.stdout)["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
+    assert span["status"] == {"code": 2}  # whatever the result was
 
 
 @respx.mock
 def test_when_github_is_down_nothing_is_published_and_the_job_fails(tmp_path, no_wait) -> None:
-    api = Api()
-    respx.get(f"{BASE}/pulls/7").mock(return_value=httpx.Response(503))
+    api = Api(check_status=503)
+    for path in ("pulls/7", f"commits/{HEAD}/check-runs"):
+        respx.get(f"{BASE}/{path}").mock(return_value=httpx.Response(503))
     run = _publish(tmp_path, _artefact(tmp_path, _evaluation(after=1.0)))
     assert (run.status, run.exit_code) == (None, 2) and not api.checks and not api.comments
-    assert _reason(run) == "platform_unavailable"
+    assert _reason(run) == "check_not_written"
+    events = Ledger(run.run_dir / "ledger.sqlite", "read", lambda: None).events()  # type: ignore[arg-type,return-value]
+    assert events[-1].state == "REFUSED"
 
 
 @respx.mock
@@ -1272,8 +1284,86 @@ def test_a_crash_is_exit_2_without_a_token(tmp_path: Path, monkeypatch) -> None:
     """1 would say that the check fails for its carbon."""
     monkeypatch.setenv("GITHUB_TOKEN", "test-token-not-real")
     monkeypatch.setenv("EG_RUNS_DIR", str(tmp_path / "runs"))
-    monkeypatch.setattr(Publisher, "_run", lambda self, tmp: 1 / 0)
+
+    def crash(self, tmp):
+        raise KeyError("the header was: Authorization: test-token-not-real")
+
+    monkeypatch.setattr(Publisher, "_run", crash)
     args = ["--evaluation", str(tmp_path), "--repo", REPO, "--head-sha", HEAD]
     out = CliRunner().invoke(app, ["gate-publish", *args, "--base-branch", "main"])
-    assert out.exit_code == 2 and "ZeroDivisionError" in out.output
-    assert "test-token-not-real" not in out.output
+    assert out.exit_code == 2 and "KeyError" in out.output
+    assert "test-token-not-real" not in out.output and "[removed]" in out.output
+
+
+@pytest.mark.parametrize("kind", ["configuration", "evaluation"])
+@respx.mock
+def test_a_refusal_has_its_code_in_the_check(tmp_path: Path, kind: str) -> None:
+    api = Api()
+    if kind == "evaluation":
+        run = _publish(tmp_path, tmp_path / "nothing")
+    else:
+        broken = _policy_repo(tmp_path, "ack_kg_co2e_yr: 100", "ack_kg_co2e_yr: lots")
+        run = _publish(tmp_path, _artefact(tmp_path, _evaluation()), config_repo=broken)
+    code = {"configuration": "configuration_refused", "evaluation": "evaluation_unusable"}[kind]
+    assert run.code == code and f"`{code}`" in api.checks[0]["output"]["summary"]
+
+
+def test_a_missing_token_is_exit_2(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    args = ["--evaluation", str(tmp_path), "--repo", REPO, "--head-sha", HEAD]
+    out = CliRunner().invoke(app, ["gate-publish", *args, "--base-branch", "main"])
+    assert out.exit_code == 2 and "GITHUB_TOKEN" in out.output
+
+
+@pytest.mark.parametrize("report", ["both", "comment"])
+@pytest.mark.parametrize("other", ["elsewhere", "missing"])
+@respx.mock
+def test_an_evaluation_cannot_name_another_pull_request_to_get_away(
+    tmp_path: Path, report: str, other: str
+) -> None:
+    """THREAT_MODEL B5.6: it would look like a run that is stale, and an older "pass" would stay."""
+    api = Api(files=[{"filename": ".github/workflows/emissiongate-gate.yml"}])
+    elsewhere = {"number": 8, "state": "open", "head": {"sha": OTHER}, "base": {"ref": "main"}}
+    answer = {"elsewhere": httpx.Response(200, json=elsewhere), "missing": httpx.Response(404)}
+    respx.get(f"{BASE}/pulls/8").mock(return_value=answer[other])
+    doc = _evaluation(after=1.0)
+    doc["result"]["pr_number"] = 8
+    run = _publish(tmp_path, _artefact(tmp_path, doc), report=report)
+    assert (run.status, run.exit_code, run.code) == (None, 1, "workflow_untrusted")
+    said = api.checks[0]["output"]["title"] if report == "both" else api.comments[0]
+    assert "not trusted" in said
+
+
+@pytest.mark.parametrize("other", ["elsewhere", "missing"])
+@respx.mock
+def test_the_named_pull_request_must_be_at_this_commit(tmp_path: Path, other: str) -> None:
+    """Also when nothing under `.github/` changed: GitHub knows which one is here."""
+    api = Api()
+    elsewhere = {"number": 8, "state": "open", "head": {"sha": OTHER}, "base": {"ref": "main"}}
+    answer = {"elsewhere": httpx.Response(200, json=elsewhere), "missing": httpx.Response(404)}
+    respx.get(f"{BASE}/pulls/8").mock(return_value=answer[other])
+    doc = _evaluation(after=1.0)
+    doc["result"]["pr_number"] = 8
+    run = _publish(tmp_path, _artefact(tmp_path, doc))
+    assert (run.exit_code, run.code) == (1, "evaluation_unusable")
+    assert api.checks[0]["conclusion"] == "failure" and not api.comments
+
+
+@pytest.mark.parametrize("part", ["{},", '"",', "[],", "1,"])
+def test_a_small_file_with_very_many_values_is_refused_before_it_is_read(
+    tmp_path: Path, part: str
+) -> None:
+    text = json.dumps(_evaluation()).replace('"projections": [', '"projections": [' + part * 10**7)
+    assert len(text) <= MAX_EVALUATION_BYTES + 10**7
+    path = tmp_path / "evaluation.json"
+    path.write_text(text[: MAX_EVALUATION_BYTES - 1], encoding="utf-8")
+    with pytest.raises(InvalidEvaluation, match="values"):
+        load_evaluation(path)
+
+
+def test_a_list_is_not_read_on_after_a_wrong_entry(tmp_path: Path) -> None:
+    text = json.dumps(_evaluation()).replace('"projections": [', '"projections": [' + "{}," * 1000)
+    path = tmp_path / "evaluation.json"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(InvalidEvaluation, match=r"\((\d) errors\)"):
+        load_evaluation(path)

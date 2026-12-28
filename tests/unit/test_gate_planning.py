@@ -205,3 +205,56 @@ def test_projects_are_planned_together_and_recorded_in_order(
         for p in found[workers]["projections"]:
             p.pop("ledger_event_id", None)
     assert found[1] == found[4]
+
+
+def test_a_suggestion_that_cannot_be_tried_does_not_cost_the_result(tmp_path, tofu) -> None:
+    """GATE §5: the check is unaffected, also if OpenTofu itself fails."""
+    check = tofu.check_json
+
+    def fails_once(self, files):
+        self._ran("init", code=1)
+        tofu.checked.append("")
+        if len(tofu.checked) == 1:
+            raise tf.TofuError("tofu init failed: no space left")
+        return check(self, files)
+
+    tofu.check_json = fails_once
+    try:
+        run = _run(tmp_path, _repo(tmp_path, [""]))
+    finally:
+        tofu.check_json = check
+    assert run.result.status == "ack_required" and len(run.result.suggestions) == 3
+    events = Ledger(run.run_dir / "ledger.sqlite", run.run_dir.name, lambda: None).events()
+    dropped = [e for e in events if e.kind == "fallback" and e.agent == "validator"]
+    assert len(dropped) == 1 and sum(e.tool == "tofu.init" for e in events) == 4
+
+
+@pytest.mark.parametrize(
+    ("error", "stops"), [(OSError("cannot fork"), False), (KeyError("x"), True)]
+)
+def test_all_that_ran_is_recorded_whatever_one_plan_does(
+    tmp_path: Path, tofu, monkeypatch, error: Exception, stops: bool
+) -> None:
+    folders = ["a", "b"]
+    listed = "version: 1\nprojects:\n" + "".join(f"  - {{dir: {f}}}\n" for f in folders)
+    repo = _repo(tmp_path, folders, listed)
+    monkeypatch.setattr(module.os, "cpu_count", lambda: 8)
+    plan = tofu.plan_json
+
+    def fails_for_a(self):
+        self._ran("init")
+        if self.dir.name == "a":
+            raise error
+        return plan(self)
+
+    monkeypatch.setattr(tofu, "plan_json", fails_for_a)
+    if stops:
+        with pytest.raises(KeyError):
+            _run(tmp_path, repo)
+    else:
+        r = _run(tmp_path, repo).result
+        assert [p.reason_code for p in r.projects] == ["plan_failed", None]
+    (file,) = (tmp_path / "runs").glob("*/ledger.sqlite")
+    events = Ledger(file, file.parent.name, lambda: None).events()
+    assert sum(e.tool == "tofu.init" for e in events) == 4
+    assert sum(e.tool == "tofu.plan" and "side" in e.detail for e in events) == 2

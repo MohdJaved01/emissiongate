@@ -17,6 +17,7 @@ from emissiongate.config import UntrustedInput, load_settings
 from emissiongate.core.ledger import Ledger
 from emissiongate.orchestrator.gate import Gate, GateRun, PlanFiles
 from emissiongate.orchestrator.publish import load_evaluation
+from emissiongate.tools.scm import ScmError
 
 BASE, HEAD = "b" * 40, "a" * 40
 SECRET = "hunter2-secret"
@@ -445,3 +446,18 @@ def test_a_crash_of_the_check_is_exit_2(settings, tmp_path: Path, monkeypatch) -
     write(tmp_path, plan=fleet(6, 10))
     done = CliRunner().invoke(app, ["gate", "--plan-json", str(tmp_path / "plans" / "plan.json")])
     assert done.exit_code == 2 and "could not run" in done.output
+
+
+def test_a_comment_that_could_not_be_posted_is_exit_2(settings, tmp_path: Path) -> None:
+    """With `--post` nothing else tells the pull request (ADR-0060)."""
+
+    class Down:
+        kind, usage = "github", {}
+
+        def upsert_comment(self, pr: int, body: str) -> str:
+            raise ScmError("HTTP 503", 503, "unavailable")
+
+    plans = write(tmp_path, plan=fleet(6, 7))
+    run = Gate(settings, tmp_path / "estate", BASE, HEAD, 7, "o/r", Down(), plans=plans).run()
+    evidence = json.loads((run.run_dir / "evidence.json").read_text(encoding="utf-8"))
+    assert run.exit_code == 2 and evidence["reason_code"] == "comment_not_written"

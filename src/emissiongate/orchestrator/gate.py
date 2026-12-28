@@ -17,7 +17,7 @@ import re
 import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -475,7 +475,7 @@ def upsert(ledger: Ledger, scm: Scm, pr: int, comment: str, state: str) -> str |
             kind="fallback",
             agent="reporter",
             tool=f"{scm.kind}.upsert_comment",
-            detail={"reason": str(exc)[:300], "comment_in_job_log": True},
+            detail={"reason": str(exc)[:300], "code": exc.code, "comment_in_job_log": True},
         )
         return None
     ledger.append(
@@ -761,6 +761,12 @@ class Gate:
                 else {k: (w, pool.submit(plan, w)) for k, w in x.items()}
                 for x in ready
             ]
+            # All that ran is recorded before any of it is read: reading can fail.
+            wait([job for x in plans if isinstance(x, dict) for _, job in x.values()])
+            for p, x in zip(some, plans, strict=True):
+                named = {"project": p.name} if p.name else {}
+                for side, (ws, _) in x.items() if isinstance(x, dict) else ():
+                    _ledger_history(c, ws, 0, "diff_collector", side=side, **named)
             return [
                 x if isinstance(x, Outcome) else self._read_plans(c, s, p, texts, x)
                 for p, x in zip(some, plans, strict=True)
@@ -870,18 +876,16 @@ class Gate:
         named = {"project": project.name} if project.name else {}
         failed: list[tuple[str, NotEvaluated]] = []
         found: dict[str, dict] = {}
-        for side, (ws, job) in plans.items():  # both ran, so both are recorded
+        for side, (_, job) in plans.items():
             error, plan = "plan failed", None
             try:
                 result, plan = job.result()
                 error = result.stderr_tail or error
-            except tf.TofuError as exc:
+            except (tf.TofuError, OSError) as exc:
                 error = str(exc)
             except BudgetExceeded as exc:
                 failed.append((f"ceiling {exc.ceiling}", "ceiling"))
                 continue
-            finally:
-                _ledger_history(c, ws, 0, "diff_collector", side=side, **named)
             if plan is None:
                 c.ledger.append(
                     state=STATE,
@@ -1403,6 +1407,21 @@ class Gate:
                 except BudgetExceeded as exc:
                     c.notes.append(f"suggestions stopped at ceiling {exc.ceiling}")
                     break
+                except (tf.TofuError, OSError, ValueError) as exc:
+                    # The figures are known, and do not depend on a suggestion.
+                    c.ledger.append(
+                        state=STATE,
+                        kind="fallback",
+                        agent="validator",
+                        payload={"error": str(exc)},
+                        detail={
+                            "address": o.fact.address,
+                            "suggestion": o.template,
+                            "reason": "OpenTofu could not run; dropped",
+                            **({"project": o.project.name} if o.project.name else {}),
+                        },
+                    )
+                    ws = None
         return out
 
     def _check(
@@ -1704,9 +1723,10 @@ class Gate:
         )
         if comment:
             (run_dir / "comment.md").write_text(comment, encoding="utf-8", newline="\n")
-        url = None
+        url, unwritten = None, False
         if comment and self.scm is not None and self.pr:
             url = upsert(c.ledger, self.scm, self.pr, comment, status.upper())
+            unwritten = url is None  # nothing else tells the pull request (ADR-0060)
         if self.scm is not None:
             record_usage(c.ledger, self.scm, status.upper())
         c.ledger.append(
@@ -1719,9 +1739,10 @@ class Gate:
                 "high": result.net_kg_co2e_yr_high,
             },
         )
-        self._seal(c.ledger, status, c.factors, head_sha, result.reason_code)
+        code = "comment_not_written" if unwritten else result.reason_code
+        self._seal(c.ledger, status, c.factors, head_sha, code)
         failing = conclusion(status, gate_cfg) == "failure"
-        exit_code = 1 if failing and self.scm is not None else 0
+        exit_code = 2 if unwritten else 1 if failing and self.scm is not None else 0
         return GateRun(result, comment, run_dir, exit_code, url, c.notes, failing)
 
 

@@ -6,6 +6,13 @@ in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
 ## [Unreleased]
 
+### Security
+
+- **A pull request that rewrote its own evaluate workflow could avoid the refusal** by naming another pull request in its result. The publish job then took it for a run that is stale and was green. No false result was
+  published, and a required `EmissionGate / carbon` check stayed missing, so such a pull request could not be merged. With `report: comment`, an older comment could stay. The publish job now asks GitHub which pull requests are at the
+  commit before it reads the result.
+- A small evaluation file with millions of values could use up the memory of the publish job. It is refused, and the container has a limit of 3 GB.
+
 ### Added
 
 - **A code for every reason** why there is no result: in the comment, the check, the evidence and the Action's new output `reason`. [What each one means](docs/OPERATIONS.md#reasons).

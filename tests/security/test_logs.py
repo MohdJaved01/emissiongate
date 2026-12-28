@@ -5,6 +5,9 @@ from __future__ import annotations
 import io
 import json
 import logging
+import shutil
+import sqlite3
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -33,15 +36,15 @@ def out():
     logs.setup(io.StringIO(), "")  # not to the stream of a test that has ended
 
 
-@pytest.mark.parametrize("secret", TOKENS)
+@pytest.mark.parametrize("made_up", TOKENS)
 @pytest.mark.parametrize("kind", ["", "json"])
-def test_a_credential_is_never_printed(out, secret: str, kind: str) -> None:
+def test_a_credential_is_never_printed(out, made_up: str, kind: str) -> None:
     logs.setup(out, kind)
-    logging.getLogger("emissiongate.x").warning("sent %s to the server", secret)
-    logging.getLogger("other.library").error("failed: %s", secret)
+    logging.getLogger("emissiongate.x").warning("sent %s to the server", made_up)
+    logging.getLogger("other.library").error("failed: %s", made_up)
     said = out.getvalue()
     assert said.count(logs.REMOVED) == 2 and "sent" in said
-    assert secret not in said and secret[8:30] not in said
+    assert made_up not in said and made_up[8:30] not in said
 
 
 @pytest.mark.parametrize(
@@ -150,3 +153,42 @@ def test_the_export_has_the_metrics_of_the_run() -> None:
     run = json.loads(done.output.splitlines()[0])["metrics"]
     assert run["resources_changed"] == 2 and run["resources_quantified"] == 1
     assert run["runtime_seconds"] > 0 and run["energy_label"] in ("measured", "estimated", None)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "duration_ms = 'xxxx', tool = 'x'",  # text times a million
+        "duration_ms = -5",
+        "duration_ms = 9000000000000000",
+        "ts = 'yesterday'",
+        "ts = '0001-01-01T00:00:00+00:00'",
+        "ts = '2026-12-28T12:00:00'",
+        "kind = 'alice'",
+        "detail = '{\"x\": [1]}'",
+        "seq = 77777777777777",
+    ],
+)
+@pytest.mark.parametrize("form", ["jsonl", "otlp"])
+def test_a_forged_ledger_is_an_error_and_not_a_crash(tmp_path: Path, change: str, form) -> None:
+    run = tmp_path / "run"
+    shutil.copytree(OLD_RUN, run)
+    db = sqlite3.connect(run / "ledger.sqlite")
+    db.execute("DROP TRIGGER events_no_update")
+    db.execute(f"UPDATE events SET {change} WHERE seq = 4")
+    db.commit()
+    db.close()
+    done = CliRunner().invoke(app, ["evidence", "export", str(run), "--format", form])
+    assert done.exit_code == 2, done.output
+
+
+def test_text_in_a_forged_ledger_is_not_passed_on() -> None:
+    event = {"tool": "a <b>\nx", "agent": "x" * 200, "state": "OK", "detail": {"a b": 1, "n": 2}}
+    assert logs.shown(event) == {"state": "OK", "detail.n": 2}
+
+
+def test_the_filter_takes_no_time_on_text_made_to_slow_it() -> None:
+    start = time.monotonic()
+    logs.redacted("eyJ" + "eyJaaaaaaaaaa" * 40_000, {})
+    logs.redacted("-----BEGIN PRIVATE KEY-----" * 10_000 + "://" * 50_000, {})
+    assert time.monotonic() - start < 10

@@ -6,10 +6,14 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
-from bigplan import big_plan, many_groups
+from bigplan import big_plan, many_groups, unsaid_indexes
+
+from emissiongate.agents import diff_collector
+from emissiongate.core import planjson
 
 HERE = Path(__file__).parent
 SECONDS, MIB = 60, 1536
@@ -43,3 +47,12 @@ def test_ten_thousand_resources(tmp_path: Path, plan, quantified: int) -> None:
     assert out["peak_mib"] < MIB, out
     assert out["comment_characters"] < GITHUB_COMMENT
     assert out["summary_characters"] < GITHUB_SUMMARY
+
+
+def test_a_plan_whose_references_multiply_is_refused_soon() -> None:
+    """Not read for minutes: 5,000 groups that can each mean 5,000 templates."""
+    start = time.monotonic()
+    with pytest.raises(planjson.PlanError, match="index it does not say"):
+        diff_collector.view(planjson.changes(unsaid_indexes(5_000)).after)
+    assert time.monotonic() - start < SECONDS
+    assert len(diff_collector.view(planjson.changes(unsaid_indexes(500)).after).units) == 500

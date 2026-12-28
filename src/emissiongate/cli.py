@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import sys
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -629,7 +630,23 @@ def _print_untrusted(body: str) -> None:
     print(f"::{token}::", flush=True)
 
 
+def _or_exit_2[**P, T](command: Callable[P, T]) -> Callable[P, T]:
+    """1 is a result of the gate, so an error that nobody foresaw must not be that."""
+
+    @functools.wraps(command)
+    def run(*args: P.args, **kwargs: P.kwargs) -> T:
+        try:
+            return command(*args, **kwargs)
+        except (typer.Exit, typer.Abort):
+            raise
+        except Exception as exc:
+            raise _broke(exc) from exc
+
+    return run
+
+
 @app.command()
+@_or_exit_2
 def gate(
     estate_dir: Path | None = typer.Option(
         None,
@@ -748,8 +765,6 @@ def gate(
     except PolicyError as exc:
         console.print(f"refused (gate configuration): {exc}", markup=False)
         raise typer.Exit(2) from exc
-    except Exception as exc:
-        raise _broke(exc) from exc
     r = result.result
     if result.comment is None:
         console.print("No resource changes: no comment.")
@@ -837,6 +852,7 @@ def _gate_local(start: Path, base: str, head: str, strict: bool) -> None:
 
 
 @app.command("gate-publish")
+@_or_exit_2
 def gate_publish(
     evaluation: Path = typer.Option(
         ..., help="The evaluate job's downloaded artefact: a directory, or evaluation.json."
@@ -891,10 +907,7 @@ def gate_publish(
         config_ref,
         report,  # type: ignore[arg-type]
     )
-    try:
-        run = publisher.run()
-    except Exception as exc:
-        raise _broke(exc) from exc
+    run = publisher.run()
     if run.problem:
         console.print(f"nothing published: {text(run.problem)}", markup=False)
     if run.comment:

@@ -8,13 +8,14 @@ import json
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 from emissiongate import __version__, logs
-from emissiongate.contracts import Evidence, GateEvaluation, GateResult
+from emissiongate.contracts import Evidence, GateEvaluation, GateResult, LedgerEvent, Refused
 from emissiongate.orchestrator import evidence
 
 INTERNAL, ERROR = 1, 2  # OpenTelemetry's numbers for a kind of span and for a status
+FAILED = frozenset(get_args(Refused)) - {"head_moved"}  # also if there is a result
 
 
 def metrics(found: Evidence, events: list[dict], folder: Path) -> dict[str, Any]:
@@ -55,9 +56,29 @@ def metrics(found: Evidence, events: list[dict], folder: Path) -> dict[str, Any]
     return out
 
 
+NUMBERS = ("seq", "prompt_tokens", "completion_tokens", "duration_ms", "attempt")
+
+
+def _checked(event: dict) -> dict:
+    """An event as this program writes them, or `EvidenceError`: others may have made it."""
+    try:
+        LedgerEvent.model_validate(
+            {k: v for k, v in event.items() if k in LedgerEvent.model_fields}
+        )
+        at = datetime.fromisoformat(event["ts"])
+        sound = at.tzinfo is not None and 2000 <= at.year < 2200
+        sound &= all(event[k] is None or 0 <= event[k] < 1 << 40 for k in NUMBERS)
+        sound &= all(type(event[k]) in (int, type(None)) for k in NUMBERS)
+    except (ValueError, TypeError, KeyError) as exc:
+        raise evidence.EvidenceError("its ledger has an event that is none of ours") from exc
+    if not sound:
+        raise evidence.EvidenceError("its ledger has an event with an impossible number or time")
+    return event
+
+
 def _run(folder: Path) -> tuple[Evidence, dict[str, Any], list[dict]]:
     found = evidence.read(folder)
-    events = evidence.events(folder)
+    events = [_checked(e) for e in evidence.events(folder)]
     if not events:
         raise evidence.EvidenceError("its ledger has no events")
     run = {
@@ -153,7 +174,9 @@ def otlp(folder: Path) -> Iterator[str]:
             {k: run[k] for k in keys} | {f"metrics.{k}": v for k, v in run["metrics"].items()}
         ),
         "events": points,
-        "status": {"code": ERROR} if found.status == "refused" else {},
+        "status": {"code": ERROR}
+        if found.reason_code in FAILED or found.status == "refused"
+        else {},
     }
     service = {"service.name": "emissiongate", "service.version": found.engine.version}
     resource = [{"key": k, "value": _value(v)} for k, v in service.items()]

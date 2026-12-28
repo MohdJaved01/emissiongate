@@ -21,6 +21,7 @@ from functools import cached_property
 from typing import Any
 
 MAX_BYTES = 256 * 1024 * 1024
+MAX_LOOKED_AT = 3_000_000  # resources that references lead to: some seconds (ADR-0062)
 FORMAT = re.compile(r"1\.[0-9]{1,4}")
 TOOL_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]{0,30}")
 MODULE_STEP = re.compile(r'module\.([^.\[\]"]+)(?:\[(?:[0-9]+|"(?:[^"\\]|\\.)*")\])?(?:\.|\Z)')
@@ -93,6 +94,17 @@ class Side:
     @cached_property
     def _said(self) -> dict[tuple[str, str], dict[str, list[Instance]]]:
         return {}
+
+    @cached_property
+    def _looked_at(self) -> list[int]:
+        return [0]
+
+    def looked_at(self, found: int) -> None:
+        """Count what references lead to. With an index that a plan does not say, each of many
+        resources can mean each of many others."""
+        self._looked_at[0] += found
+        if self._looked_at[0] > MAX_LOOKED_AT:
+            raise PlanError("its resources refer to too many others by an index it does not say")
 
     @cached_property
     def modules(self) -> dict[tuple[str, str], set[str]]:
@@ -563,6 +575,7 @@ def _referenced(i: Instance, expression: Any, tf_type: str, side: Side) -> list[
         exact = [group[k] for k in keys if k in group]
         if len(exact) == 1:
             return exact
+    side.looked_at(len(group))
     return list(group.values())
 
 
@@ -645,6 +658,7 @@ def _led_to(i: Instance, names: list[str], tf_type: str, side: Side) -> list[Ins
         if hidden and config.reads(here, tf_type):
             return None
         made = [t for keys in side.named(tf_type, here).values() for t in keys.values()]
+        side.looked_at(len(made))
         wanted = {r.split(".")[1].split("[")[0] for r in refs if r.startswith(f"{tf_type}.")}
         found |= {t.address: t for t in made if hidden or t.name in wanted}
         given = config.arguments(here)

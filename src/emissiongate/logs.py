@@ -12,8 +12,11 @@ import json
 import logging
 import os
 import re
+import sys
+import traceback
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from types import TracebackType
 from typing import Any, TextIO
 
 FIELDS = (
@@ -44,14 +47,15 @@ WORDS = (
     "template",
     "mode",
 )
-WORD = re.compile(r"[A-Za-z0-9 _.:-]{1,60}")
+WORD = re.compile(r"[A-Za-z0-9 _.:-]{1,100}")  # an export can be of a ledger that others made
+KEY = re.compile(r"[a-z0-9_]{1,60}")
 REMOVED = "[removed]"
 SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|APIKEY|(^|_)KEY(_|$)", re.I)
 SECRET = re.compile(
     r"gh[a-z]_[A-Za-z0-9]{16,}"
     r"|github_pat_[A-Za-z0-9_]{20,}"
     r"|(?:AKIA|ASIA)[A-Z0-9]{16}"
-    r"|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*"  # a JSON web token
+    r"|eyJ[A-Za-z0-9_-]{10,4000}\.[A-Za-z0-9_-]{1,9000}\.[A-Za-z0-9_-]*"  # a JSON web token
     r"|(?i:(?<=bearer )|(?<=basic )|(?<=token ))[A-Za-z0-9._~+/=-]{12,}"
     r"|(?<=://)[^/\s@]{1,500}@"  # a user name and password in an address
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)",
@@ -70,10 +74,14 @@ def redacted(text: str, environ: Mapping[str, str] | None = None) -> str:
 
 def shown(event: Mapping[str, Any]) -> dict[str, Any]:
     """What may be said of a ledger event outside the ledger."""
-    out = {k: event[k] for k in FIELDS if event.get(k) is not None}
+    out = {
+        k: v
+        for k in FIELDS
+        if isinstance(v := event.get(k), int) or (isinstance(v, str) and WORD.fullmatch(v))
+    }
     for key, value in dict(event.get("detail") or {}).items():
         word = isinstance(value, str) and key in WORDS and WORD.fullmatch(value)
-        if isinstance(value, bool | int | float) or word:
+        if KEY.fullmatch(key) and (isinstance(value, bool | int | float) or word):
             out[f"detail.{key}"] = value
     return out
 
@@ -112,3 +120,9 @@ def setup(stream: TextIO, kind: str | None = None) -> None:
     root.addHandler(handler)
     # Only our own: other libraries say addresses and names at this level.
     logging.getLogger("emissiongate").setLevel(logging.INFO if kind else logging.WARNING)
+    sys.excepthook = _crash
+
+
+def _crash(kind: type[BaseException], exc: BaseException, trace: TracebackType | None) -> None:
+    """What Python prints when nothing caught an error, through the same filter."""
+    sys.stderr.write(redacted("".join(traceback.format_exception(kind, exc, trace))))

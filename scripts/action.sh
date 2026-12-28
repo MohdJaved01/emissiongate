@@ -312,7 +312,7 @@ publish() {
     probe "$img"
     [ "$(refusals)" -gt 0 ] || fail "the firewall rules did not take effect"
   fi
-  said docker run "${locked[@]}" ${network[@]+"${network[@]}"} -v "$trusted:/estate:ro" \
+  said docker run "${locked[@]}" --memory 3g ${network[@]+"${network[@]}"} -v "$trusted:/estate:ro" \
     -v "$evaluation:/evaluation:ro" -v "$work/out:/work" ${ca[@]+"${ca[@]}"} ${org[@]+"${org[@]}"} \
     -e GITHUB_TOKEN -e EG_MEMBERS_TOKEN -e "GITHUB_API_URL=$api_url" -e EG_DATA_ORIGIN -e EG_LOG \
     -e "EG_IMAGE=$img" "$img" \

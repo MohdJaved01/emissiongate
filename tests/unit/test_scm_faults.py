@@ -196,6 +196,9 @@ def test_an_unchanged_answer_costs_nothing(gh: GitHub) -> None:
         httpx.Response(200, json=[]),
         httpx.Response(200, json={"number": "seven"}),
         httpx.Response(200, json={}),
+        httpx.Response(200, json={"number": 7}),  # would read as a newer push
+        httpx.Response(200, json=PULL | {"head": {"sha": None}}),
+        httpx.Response(200, json={k: v for k, v in PULL.items() if k != "state"}),  # as closed
         httpx.Response(204),
     ],
 )
@@ -229,3 +232,16 @@ def test_a_redirect_is_followed_on_the_same_host_only(gh: GitHub) -> None:
     with pytest.raises(ScmError):
         gh.pull(7)
     assert not other.called
+
+
+@respx.mock
+def test_a_limit_is_not_taken_for_the_actions_token(gh: GitHub, clock: Clock) -> None:
+    """Guessing the account would post a second comment."""
+    far = str(int(clock.now) + 100_000)
+    limit = limited(403, x_ratelimit_remaining="0", x_ratelimit_reset=far)
+    respx.get("https://api.github.com/user").mock(return_value=limit)
+    respx.get(f"{API}/issues/7/comments").mock(return_value=httpx.Response(200, json=[COMMENT]))
+    post = respx.post(f"{API}/issues/7/comments").mock(return_value=httpx.Response(201, json={}))
+    with pytest.raises(ScmError, match="limit"):
+        gh.upsert_comment(7, BODY)
+    assert not post.called

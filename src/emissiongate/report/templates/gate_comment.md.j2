@@ -47,7 +47,7 @@ This pull request was **not evaluated**: {{ reason | text(400) }}{% if r.reason_
 
 {% endif %}
 {% if reason and r.status != "not_evaluated" %}
-**Also not evaluated:** {{ reason | text(400) }}.
+**Also not evaluated:** {{ reason | text(400) }}{% if r.reason_code %} (`{{ r.reason_code }}`){% endif %}.
 
 {% endif %}
 {% if not r.projects %}

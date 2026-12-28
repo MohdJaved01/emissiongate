@@ -69,6 +69,12 @@ def _understood[**P, T](method: Callable[P, T]) -> Callable[P, T]:
     return call
 
 
+def _said(value: object) -> str:
+    if not isinstance(value, str) or not value:
+        raise TypeError
+    return value
+
+
 def _limit(resp: httpx.Response) -> float | None:
     """How long to wait before asking again, if this answer says that we asked too often."""
     if resp.status_code not in (403, 429):
@@ -208,11 +214,13 @@ class GitHub:
 
     @staticmethod
     def _pull(item: dict) -> PullRequest:
+        """What decides whether a result may be published has to be there: a gap would read as a
+        newer push, or as a pull request that is closed."""
         return PullRequest(
             number=int(item["number"]),
-            open=item.get("state") == "open",
-            head_sha=str((item.get("head") or {}).get("sha") or ""),
-            base_ref=str((item.get("base") or {}).get("ref") or ""),
+            open=_said(item["state"]) == "open",
+            head_sha=_said(item["head"]["sha"]),
+            base_ref=_said(item["base"]["ref"]),
             changed_files=item.get("changed_files"),  # absent in a list of pull requests
             author=str((item.get("user") or {}).get("login") or ""),
         )
@@ -337,7 +345,7 @@ class GitHub:
             try:
                 self._login = str(self._request("GET", "/user").json()["login"])
             except ScmError as exc:
-                if exc.status != 403:
+                if exc.status != 403 or exc.code != "refused":
                     raise
                 self._login = ACTIONS_LOGIN
         return self._login

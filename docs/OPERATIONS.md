@@ -24,7 +24,7 @@ beside it says what exactly. The sentence may change with any version; a code ch
 | `nothing_quantifiable` | none of the changed resources has a figure | the comment says why for each |
 | `several` | projects failed for different reasons | each project's section has its own |
 
-**There is no result**, and `status` is `refused` (or `stale`):
+**There is no result, or it did not reach the pull request.** `status` is `refused`, except in the last two rows:
 
 | `reason` | Meaning | What to do |
 |---|---|---|
@@ -33,8 +33,8 @@ beside it says what exactly. The sentence may change with any version; a code ch
 | `evaluation_unusable` | the first job left no usable result, or one for another commit | read that job's log; run it again |
 | `workflow_untrusted` | the pull request changes `.github/`, targets another branch than the default, or shares its commit with one that does | a maintainer reviews the workflow change and merges it on its own |
 | `platform_unavailable` | GitHub did not answer a question the result depends on | [runbook](RUNBOOKS.md#github-is-down-or-limits-us) |
-| `check_not_written`, `comment_not_written` | there is a result, but GitHub did not take it | the same; the result is in the job's log and its artefact |
-| `head_moved` | `stale`: a newer push has its own run | nothing |
+| `check_not_written`, `comment_not_written` | GitHub did not take the result. `status` has the result itself, or `refused` if there is none | the same runbook; the result is in the job's log and its artefact |
+| `head_moved` | `status` is `stale`: a newer push has its own run | nothing |
 
 ## Exit codes
 
@@ -108,7 +108,7 @@ Worth watching:
 
 | Watch | Because |
 |---|---|
-| the share of runs with `status` `refused` or `not_evaluated`, by `reason_code` | a jump means that a change broke the check, not that people changed more |
+| the share of runs with a `reason_code` other than `head_moved`, by code. Not by `status` alone: a `pass` that could not be written is a `pass` with `check_not_written` | a jump means that something broke the check, not that people changed more |
 | `runtime_seconds`, the 95th percentile | the budget is 60 |
 | `platform_waited_s`, `platform_rate_limited` | the token's limit is near |
 | `resources_quantified` of `resources_changed` | what the check does not see |

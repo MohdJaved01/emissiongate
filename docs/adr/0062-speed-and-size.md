@@ -20,7 +20,10 @@ A required check that is slow holds up everybody, and one that runs out of memor
 - **Budgets.** On the reference repository each check takes less than 60 seconds. A plan with 10,000 resources is read, judged and published in 60 seconds, with at most
   1.5 GiB of memory for each step. Tests hold both (`tests/ground_truth/test_gate_scenarios.py`, `tests/load/`).
 - **The plan reader looks things up** instead of searching the whole plan for each resource. Its results are the same: compared on 158 plans of the corpus and the fuzz tests.
-- **Limits.** A plan file may have 256 MiB, an evaluation 32 MiB. Both are still read whole and refused above that.
+- **Limits.** A plan file may have 256 MiB, an evaluation 32 MiB. Both are still read whole and refused above that. An evaluation with
+  more than two million values is refused too, because small values need far more memory than bytes. The publish container has at most 3 GB.
+- **A plan whose references multiply is refused.** A plan does not say what `count.index` is, so with 1,700 new groups and 1,700 new templates each group can mean
+  each template. The reader counts what references lead to and stops at three million.
 - **In CI up to four projects are planned at the same time**, and never more than there are processors. Only OpenTofu runs in parallel. The ledger, the figures and
   the comment are made in the order of the projects, so a result does not depend on which plan ends first. Each parallel plan has its own data directory. `gate --local`
   plans one after the other, because it keeps the installed provider in one directory.

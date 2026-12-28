@@ -92,7 +92,7 @@ def accept(
                 kind="fallback",
                 agent="reporter",
                 tool=f"{scm.kind}.acceptance",
-                detail={"label": label, "reason": str(exc)[:300]},
+                detail={"label": label, "reason": str(exc)[:300], "code": exc.code},
             )
             not_enough.append(NO_ANSWER)
             continue

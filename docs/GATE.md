@@ -182,10 +182,11 @@ comment, the check or both.
     writes `evaluation.json` (`GateEvaluation`, DATA_CONTRACTS), uploaded as `emissiongate-gate-<PR>`.
   - *Publish* (`emissiongate-publish.yml`, on `workflow_run`): the definition always comes from the
     default branch, and it never checks out or runs PR code. `emissiongate gate-publish` reads the
-    artefact as untrusted data: size cap (32 MiB), strict schema with extra fields refused, bound to
+    artefact as untrusted data: size cap (32 MiB and two million values), strict schema with extra fields refused, bound to
     the event's `workflow_run.head_sha` and repository; the PR number is used only if the API says
     that PR's head is this commit, and is refused when the PR changes `.github/`, since then its
-    evaluate run used the PR's own workflow. Every open PR on the commit must target the default
+    evaluate run used the PR's own workflow. This is asked before the artefact is read, so its PR
+    number cannot avoid it. Every open PR on the commit must target the default
     branch (`--base-branch`) and leave `.github/` unchanged, because a check run belongs to the
     commit. Non-finite or negative figures are refused. It
     re-derives the status in `core/verdict.py` with the default

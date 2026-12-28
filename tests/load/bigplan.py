@@ -50,6 +50,23 @@ def big_plan(resources: int) -> dict:
     }
 
 
+def unsaid_indexes(groups: int) -> dict:
+    """Groups and templates made with `count`, each group with the template of its own index. A plan
+    does not say which index that is, so each group can mean each template."""
+    size = {"desired_capacity": 2, "min_size": 2, "max_size": 2}
+    group = size | {"launch_template": [{}], "mixed_instances_policy": []}
+    kinds = {"aws_autoscaling_group.g": group, "aws_launch_template.t": {"instance_type": "x"}}
+    changes = [
+        d.change(f"{address}[{n}]", "create", None, values)
+        for n in range(groups)
+        for address, values in kinds.items()
+    ]
+    block = {"id": d.refs("aws_launch_template.t", "count.index")}
+    first, second = kinds
+    configs = [d.config(first, {"launch_template": [block]}), d.config(second)]
+    return d.plan(changes, configs=configs)
+
+
 def many_groups(groups: int) -> dict:
     """The shape that is hardest to read: Auto Scaling groups that are all new, so that each finds
     its own launch template and its own schedules by reference. Four resources for each group."""

@@ -426,6 +426,8 @@ def check_output(
     if result.projects:
         failed = sum(1 for p in result.projects if p.reason)
         lines.append(f"Projects: {len(result.projects)} changed, {failed} not evaluated.")
+    if result.reason_code and result.status != "not_evaluated":
+        lines.append(f"Not all of it was evaluated (`{result.reason_code}`).")
     lines += [
         f"Rule {code(x.rule)}: {x.net_kg_co2e_yr:+.1f} kgCO2e/yr, at or above its threshold of "
         f"{x.threshold_kg_co2e_yr:,.0f}."
