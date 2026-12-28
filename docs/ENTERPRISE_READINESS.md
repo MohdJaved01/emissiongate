@@ -127,7 +127,7 @@ Boxes are ticked only when an item is complete. Partial work is listed here.
 | E5 | everything that has something to guard today (ADR-0047 to ADR-0051), 26 Dec, released as 0.5.0 | for E11, with live pull requests: `sync-feedback`, the sweep's opt-in, rate limit, quiet hours and kill switch, an enterprise model endpoint |
 | E6 | everything in the engine and the Action (ADR-0052 to ADR-0054, accepted), 26 Dec, released as 0.6.0: chained ledger, `evidence.json`, replay, export, copies without names, and an example workflow that signs and stores | signing and storing for real: needs a release with E6, and a bucket with Object Lock in the owner's account |
 | E7 | everything that can be built (ADR-0055 to ADR-0057), 28 Dec, released as 0.6.1: scans of code, packages, secrets, licences and the image; fuzzing; rules for `main` and release tags as files; runbook; security reviewer | for the owner: the Best Practices badge, PyPI. The Scorecard is 6.9 of 10, and 8 needs a second maintainer who reviews |
-| E8 | everything that can be built (ADR-0058, ADR-0059), 28 Dec: sign-off, notices of the Go code, `docs/compliance/`, tests that nothing phones home | for the owner: a lawyer's review and the trademark search |
+| E8 | everything that can be built (ADR-0058, ADR-0059), 28 Dec, released as 0.6.2: sign-off, notices of the Go code, `docs/compliance/`, tests that nothing phones home | for the owner: a lawyer's review and the trademark search |
 
 Behaviour changes in E1: a PR whose plan has resource changes but none carbon-relevant now gets a comment
 stating coverage (before, no comment); an acknowledgement is the label plus a pull-request review on the
@@ -495,7 +495,7 @@ and contributors (one maintainer), for the project's age (under 90 days, until 3
 - [ ] **Name.** Looked for on the web, in package registries, on GitHub and among domains, 28 Dec 2026: nobody else uses it ([result](compliance/LEGAL_QUESTIONS.md#the-name-emissiongate)). The search in the
   trademark registers is the owner's to order, before any commercial use.
 - [x] **Privacy.** [PRIVACY.md](compliance/PRIVACY.md): what data, where it goes, how long it stays; [a template for a DPIA](compliance/DPIA_TEMPLATE.md). Two tests hold the statement that nothing phones home. Writing them
-  found that a file in a branch could make CodeCarbon send details of the machine and the login name away; fixed (THREAT_MODEL B2.11).
+  found that a file in a branch could make CodeCarbon write files with the user's rights, and send details of the machine and the login name away; fixed (THREAT_MODEL B2.11).
 - [x] **Procurement pack** in [`docs/compliance/`](compliance/README.md): security overview with data flow, threats and how to verify a release; vulnerability management policy; a self-assessment against NIST SSDF 1.1 (not
   signed, so not an attestation); answers for questionnaires (the texts of SIG and CAIQ belong to their publishers and are not copied); why SOC 2 does not apply. There is no penetration test to summarise yet, and
   it says so.

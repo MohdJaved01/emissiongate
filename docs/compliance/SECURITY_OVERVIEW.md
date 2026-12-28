@@ -1,6 +1,6 @@
 # Security overview
 
-What runs where, what it can reach, what we defend against and what is still open. As of version 0.6.1 and 28 December 2026. In full: [threat model](../THREAT_MODEL.md),
+What runs where, what it can reach, what we defend against and what is still open. As of version 0.6.2 and 28 December 2026. In full: [threat model](../THREAT_MODEL.md),
 [architecture](../ARCHITECTURE.md).
 
 ## What runs

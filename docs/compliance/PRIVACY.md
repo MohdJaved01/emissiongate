@@ -17,8 +17,9 @@ You run it, so the data stays with you and with the providers you already use.
 There is nothing else in our code. [Tests](../../tests/security/test_privacy.py) fail if another part of it uses a network library or names another address, and if the gate's own process tries to connect while it calculates from a plan.
 They do not look inside the programs it starts: git, which is told not to fetch, and OpenTofu, which reads its provider from the disk. In the Action, the job that calculates has no network at all, whatever a program tries.
 **In versions up to 0.6.1 there is a gap**, found on 28 December 2026. CodeCarbon, the library that estimates the program's own energy, obeys a `.codecarbon.config` file in the working or home directory, and `CODECARBON_…` variables. They can make it
-send details of the machine (processor, memory, operating system, energy used) and the user's login name to any address. A branch that you check out can bring such a file, so this concerns `gate --local` and the pre-push hooks most. Nothing about infrastructure is in that. In
-the Action the job that uses the library has no network. The next version ignores all of these settings; until then, look for the file before you run EmissionGate on somebody else's branch.
+send details of the machine (processor, memory, operating system, energy used) and the user's login name to any address, and create or replace files with the user's rights, which can lead to running code. A branch that you check out can bring such a
+file, so this concerns `gate --local` and the pre-push hooks most. The Action is not affected: its container does not start in the repository, and has no network. Version 0.6.2 ignores all of these settings. With an older version, look for the file
+before you run EmissionGate on somebody else's branch.
 
 *Installing* it is a different matter: your runner downloads it from GitHub (`ghcr.io` for the image) or, for the Python package's dependencies, from PyPI. If your
 runner builds the image itself, it also contacts Docker Hub and Debian. They see the address of your runner. You can use a mirror.

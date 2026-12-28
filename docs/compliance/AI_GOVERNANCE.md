@@ -1,6 +1,6 @@
 # AI in EmissionGate
 
-As of version 0.6.1 and 28 December 2026. Not legal advice.
+As of version 0.6.2 and 28 December 2026. Not legal advice.
 
 ## Short version
 
@@ -47,7 +47,7 @@ Regulation (EU) 2024/1689, as changed by Regulation (EU) 2026/1744. Our reading,
 | High-risk (Article 6, Annexes I and III)? | no | no. It is a tool for developers and decides nothing about people. Annex III names safety components of critical digital infrastructure; it proposes drafts of cost and carbon changes and is not meant to be one |
 | Free software exempt (Article 2(12))? | – | yes, except for the duties of Article 50 |
 | People talk with it (Article 50(1))? | no | no, it is not a chat |
-| It writes text (Article 50(2), since 2 August 2026)? | no: the comment is a template | yes. Its text is labelled for readers ("written by a language model"), and for programs from the next version on, by the comments `ai-generated:start` and `ai-generated:end` around it |
+| It writes text (Article 50(2), since 2 August 2026)? | no: the comment is a template | yes. Its text is labelled for readers ("written by a language model"), and for programs since 0.6.2 by the comments `ai-generated:start` and `ai-generated:end` around it |
 
 If you use the sweep with a model, you are a *deployer*. Article 4 then asks you to support the AI literacy of the people who use it: this page and [AGENT_DESIGN.md](../AGENT_DESIGN.md) can be part of that. The label of text on
 matters of public interest (Article 50(4)) should not matter for a pull request.
