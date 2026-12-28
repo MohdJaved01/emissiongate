@@ -65,6 +65,8 @@ a program that reads a pull request. If you set the key, give it a low spending 
 
 ## When something has happened
 
+This part is about the project's security. When the check itself does not work: [RUNBOOKS.md](RUNBOOKS.md).
+
 Write down the time of each step. Do not delete anything before you have a copy: runs, logs and tags are evidence.
 
 ### Someone reports a vulnerability

@@ -17,10 +17,15 @@ CHECK_CONCLUSIONS = frozenset({"success", "failure", "neutral"})
 MAX_ANNOTATIONS = 50
 
 
+# Why the platform gave no usable answer (docs/OPERATIONS.md).
+Why = Literal["rate_limited", "unavailable", "unexpected_answer", "incomplete", "refused"]
+
+
 class ScmError(RuntimeError):
-    def __init__(self, message: str, status: int | None = None) -> None:
+    def __init__(self, message: str, status: int | None = None, code: Why = "refused") -> None:
         super().__init__(message)
         self.status = status  # HTTP, when there was an answer
+        self.code: Why = code
 
 
 @dataclass(frozen=True)
@@ -51,6 +56,7 @@ class Annotation:
 
 class Scm(Protocol):
     kind: str  # names the calls in the ledger
+    usage: dict[str, float]  # what the run cost the platform's limits, for the ledger
 
     def pull(self, pr: int) -> PullRequest: ...
 
@@ -83,8 +89,10 @@ class Scm(Protocol):
         title: str,
         summary: str,
         annotations: Sequence[Annotation] = (),
+        run_id: str = "",
     ) -> str:
-        """A completed check on `head_sha`; its URL."""
+        """A completed check on `head_sha`; its URL. With `run_id` it is set once, however often an
+        answer gets lost."""
         ...
 
 

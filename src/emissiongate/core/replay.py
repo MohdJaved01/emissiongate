@@ -156,6 +156,8 @@ def publication(
         result.not_accepted,
     ):
         out.append("who accepted it, or why nobody did, is not what the ledger says")
+    if result.reason_code is None:
+        again = again.model_copy(update={"reason_code": None})
     if not out and again != result:
         out.append("the result is not the one that was evaluated")
     return out
@@ -169,6 +171,8 @@ def _verdict(again: GateResult, stored: GateResult) -> list[str]:
         "net_kg_co2e_yr_high": "the high end of the net change",
         "exceeded": "the rules that were exceeded",
     }
+    if stored.reason_code is not None:  # 0.6 and earlier had none
+        fields["reason_code"] = "the code of the reason"
     return [what for f, what in fields.items() if getattr(again, f) != getattr(stored, f)]
 
 

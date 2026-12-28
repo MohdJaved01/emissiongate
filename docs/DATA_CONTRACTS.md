@@ -300,6 +300,11 @@ class GateSuggestion(Frozen):
     project: str = ""
 
 
+# Closed lists of codes, explained in docs/OPERATIONS.md (ADR-0060).
+NotEvaluated = Literal["plan_failed", "plan_unusable", "plan_missing", ...]
+Refused = Literal["configuration_refused", "evaluation_unusable", "check_not_written", ...]
+
+
 class ProjectResult(Frozen):
     """One of several root modules that a pull request changes (GATE §3c, ADR-0039)."""
 
@@ -307,6 +312,7 @@ class ProjectResult(Frozen):
     dir: str = ""  # from the top of the repository; "" for the top, or a plan made elsewhere
     workspace: str | None = None
     reason: str | None = None  # why it was not evaluated; None if it was
+    reason_code: NotEvaluated | None = None
 
 
 class GateResult(Frozen):
@@ -317,6 +323,7 @@ class GateResult(Frozen):
     net_kg_co2e_yr: float
     net_kg_co2e_yr_low: float
     net_kg_co2e_yr_high: float
+    reason_code: NotEvaluated | None = None  # also if only a part was not evaluated (ADR-0060)
     changes: list[ResourceChange]
     projections: list[Projection]
     suggestions: list[GateSuggestion]
@@ -475,6 +482,7 @@ class Evidence(Frozen):
     run_id: str
     created_at: datetime
     status: str
+    reason_code: NotEvaluated | Refused | None = None
     repo: str = ""
     pr_number: int = 0
     head_sha: str = ""
@@ -641,6 +649,9 @@ class Score(Frozen):
 ```
 
 ## Validation rules outside the type system
+
+- 28 Dec 2026 (E9, ADR-0060): `reason_code` in `GateResult`, `ProjectResult` and `Evidence`. Files of 0.6 do not have it and are still read. A gate run's ledger ends with an event
+  `github.usage` before its last transition.
 
 - 26 Dec 2026 (E6, ADR-0052 to ADR-0054): `RunInputs` (`inputs.json`) and `Evidence` (`evidence.json`) added. The ledger's table has two more columns, `previous` and `hash`:
   the hash of a row covers its content and the hash of the row before, and the first `previous` is made from the run's id. `metrics.load` events now carry `sha256`.

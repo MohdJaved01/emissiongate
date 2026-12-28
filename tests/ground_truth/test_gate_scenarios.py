@@ -7,6 +7,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -115,7 +116,10 @@ def _gate(tmp: Path, estate, repo: Path, head: str, config: str | None = None):
         runs_dir=tmp / "runs",
         org_config=tmp / "config.yml" if config is not None else None,
     )
-    return Gate(settings, repo, "main", head).run()
+    run = Gate(settings, repo, "main", head).run()
+    seconds = json.loads((run.run_dir / "evaluation.json").read_text(encoding="utf-8"))["runtime_s"]
+    assert seconds < 60  # the budget of ADR-0062, for every scenario here
+    return run
 
 
 def test_new_gpu_fleet_requires_acknowledgement(tmp_path, estate, pr_repo) -> None:
@@ -304,10 +308,23 @@ projects:
     return repo
 
 
+@pytest.mark.parametrize(
+    "ci",
+    [
+        False,
+        pytest.param(
+            True,
+            marks=pytest.mark.skipif(
+                sys.platform == "win32", reason="there each plan would copy the provider"
+            ),
+        ),
+    ],
+)
 def test_a_monorepo_gets_one_comment_with_a_section_for_each_changed_project(
-    tmp_path, monorepo
+    tmp_path, monorepo, ci: bool
 ) -> None:
-    settings = dataclasses.replace(load_settings(ROOT), cwd=ROOT, runs_dir=tmp_path / "runs")
+    """In CI the plans are made at the same time (ADR-0062)."""
+    settings = dataclasses.replace(load_settings(ROOT), cwd=ROOT, runs_dir=tmp_path / "runs", ci=ci)
     run = Gate(settings, monorepo, "main", "change", config_from_base=True).run()
     r = run.result
     assert [p.name for p in r.projects] == ["app", "data (prod)", "network"], run.comment

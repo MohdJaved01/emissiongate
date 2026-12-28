@@ -4,6 +4,39 @@ What changes for people who use EmissionGate. Versions follow [semantic versioni
 before 1.0 a minor version may break things, and says so here. A release cannot be made without a section
 in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
+## [Unreleased]
+
+### Security
+
+- **A pull request that rewrote its own evaluate workflow could avoid the refusal** by naming another pull request in its result. The publish job then took it for a run that is stale and was green. No false result was
+  published, and a required `EmissionGate / carbon` check stayed missing, so such a pull request could not be merged. With `report: comment`, an older comment could stay. The publish job now asks GitHub which pull requests are at the
+  commit before it reads the result.
+- A small evaluation file with millions of values could use up the memory of the publish job. It is refused, and the container has a limit of 3 GB.
+
+### Added
+
+- **A code for every reason** why there is no result: in the comment, the check, the evidence and the Action's new output `reason`. [What each one means](docs/OPERATIONS.md#reasons).
+- **[Running EmissionGate](docs/OPERATIONS.md)** and **[runbooks](docs/RUNBOOKS.md)**: the check is red for everyone, GitHub is down, a result is wrong, a version has to be taken back.
+- `EG_LOG=json`: each step as a line of JSON on standard error, without names, reasons or error texts.
+- `evidence export` has metrics for each run, and `--format otlp` writes OpenTelemetry spans.
+- A key of the configuration that gets a new name will go on working for a minor version, with a warning. There is none so far.
+
+### Changed
+
+- **The publish job ends with exit code 2 if GitHub did not take the result**, whatever the result is. Before, it was green if the check could not be written.
+- **The gate waits when GitHub limits it**, as long as GitHub says and at most four minutes in a run. Before, a limit was an error at once.
+- An unforeseen error is exit code 2. Before it was 1, which also means that the check fails.
+- **Faster with several projects.** In CI, up to four projects are planned at the same time.
+- **The suggestions that save most come first**, over all projects of a pull request. Before, each project was asked in turn, so a better one could be missing.
+- A plan file may have 256 MiB (before: 64). A plan with 10,000 resources is read in seconds ([ADR-0062](docs/adr/0062-speed-and-size.md)).
+
+### Fixed
+
+- A comment or a check whose answer got lost was sent twice.
+- An outage of GitHub while the pull request was read looked like a newer push: nothing was published, and the job was green.
+- An error of the program could show the values of its variables in the log. Never seen with a token in it.
+- The publish step refused the evaluation of a pull request with some thousand changed resources as too large.
+
 ## [0.6.2]
 
 ### Security

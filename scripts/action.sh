@@ -64,18 +64,25 @@ said() {  # run a command whose output is untrusted: `::set-output::` and the li
 
 report() {  # $1: image, $2: status when the run left no result
   "$here/collect.sh" "$work/out/runs" "$evidence"
-  local result comment
+  local result comment record reason status="$2"
+  record="$(find "$evidence" -mindepth 2 -maxdepth 2 -name evidence.json)"
   result="$(find "$evidence" -mindepth 2 -maxdepth 2 -name gate_result.json)"
   comment="$(find "$evidence" -mindepth 2 -maxdepth 2 -name comment.md -size -1024k)"
   if [ -n "$comment" ]; then cat "$comment" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; fi
-  if [ -z "$result" ]; then
-    echo "status=$2" >> "${GITHUB_OUTPUT:-/dev/null}"
-    return
+  : > "$work/outputs"
+  if [ -z "$result" ]; then echo "status=$status" >> "${GITHUB_OUTPUT:-/dev/null}"; fi
+  if [ -n "$record$result" ]; then
+    docker run "${locked[@]}" --network none -v "$(dirname "${result:-$record}"):/in:ro" "$1" \
+      gate-outputs --result /in/gate_result.json 2> /dev/null \
+      | grep -xE 'status=[a-z_]+|net_kg_co2e_yr=-?[0-9]+\.[0-9]|net_kg_co2e_yr=|coverage=[0-9]+/[0-9]+|reason=[a-z_]*' \
+      | tee -a "${GITHUB_OUTPUT:-/dev/null}" > "$work/outputs"
+    cat "$work/outputs"
   fi
-  docker run "${locked[@]}" --network none -v "$(dirname "$result"):/in:ro" "$1" \
-    gate-outputs --result /in/gate_result.json 2> /dev/null \
-    | grep -xE 'status=[a-z_]+|net_kg_co2e_yr=-?[0-9]+\.[0-9]|net_kg_co2e_yr=|coverage=[0-9]+/[0-9]+' \
-    | tee -a "${GITHUB_OUTPUT:-/dev/null}"
+  if [ -z "$comment" ]; then  # the run's page says something also when there is no comment
+    status="$(sed -n 's/^status=//p' "$work/outputs")"
+    reason="$(sed -n 's/^reason=//p' "$work/outputs")"
+    echo "EmissionGate: **${status:-$2}**${reason:+ (\`$reason\`)}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  fi
 }
 
 plan_file() {  # $1: name, $2: path. Checked here: inside the container every path looks right.
@@ -130,7 +137,7 @@ evaluate() {
   fresh "$evidence"
   said docker run "${locked[@]}" --network none -v "$estate:/estate:ro" -v "$work/out:/work" \
     ${telemetry[@]+"${telemetry[@]}"} ${org[@]+"${org[@]}"} ${plans[@]+"${plans[@]}"} \
-    -e EG_DATA_ORIGIN -e EG_COUNTRY_ISO -e "EG_IMAGE=$img" "$img" \
+    -e EG_DATA_ORIGIN -e EG_COUNTRY_ISO -e EG_LOG -e "EG_IMAGE=$img" "$img" \
     gate --ci --config-from-base --estate-dir /estate --base "$BASE_SHA" --head "$HEAD_SHA" \
     --pr "$PR_NUMBER" --repo "${GITHUB_REPOSITORY:?}" ${options[@]+"${options[@]}"} || code=$?
   report "$img" refused  # the ledger is kept also when the run failed
@@ -305,9 +312,9 @@ publish() {
     probe "$img"
     [ "$(refusals)" -gt 0 ] || fail "the firewall rules did not take effect"
   fi
-  said docker run "${locked[@]}" ${network[@]+"${network[@]}"} -v "$trusted:/estate:ro" \
+  said docker run "${locked[@]}" --memory 3g ${network[@]+"${network[@]}"} -v "$trusted:/estate:ro" \
     -v "$evaluation:/evaluation:ro" -v "$work/out:/work" ${ca[@]+"${ca[@]}"} ${org[@]+"${org[@]}"} \
-    -e GITHUB_TOKEN -e EG_MEMBERS_TOKEN -e "GITHUB_API_URL=$api_url" -e EG_DATA_ORIGIN \
+    -e GITHUB_TOKEN -e EG_MEMBERS_TOKEN -e "GITHUB_API_URL=$api_url" -e EG_DATA_ORIGIN -e EG_LOG \
     -e "EG_IMAGE=$img" "$img" \
     gate-publish --evaluation /evaluation --repo "${GITHUB_REPOSITORY:?}" --head-sha "$HEAD_SHA" \
     --base-branch "$BASE_BRANCH" --report "$REPORT" --config-repo /estate || code=$?

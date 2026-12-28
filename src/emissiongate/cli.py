@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import sys
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -32,6 +33,7 @@ app = typer.Typer(
     help="EmissionGate: carbon at merge time. All data is synthetic.",
     no_args_is_help=True,
     add_completion=False,
+    pretty_exceptions_enable=False,  # its box can show the values of variables, and so a token
 )
 
 
@@ -40,6 +42,13 @@ def _start() -> None:
     # Windows looks for a program in the current directory before PATH, and that may be someone
     # else's branch with a git.exe in it (THREAT_MODEL B2.8).
     os.environ["NODEFAULTCURRENTDIRECTORYINEXEPATH"] = "1"  # case does not matter there
+    from emissiongate import logs
+
+    try:
+        logs.setup(sys.stderr)
+    except ValueError as exc:
+        console.print(str(exc), markup=False)
+        raise typer.Exit(2) from exc
 
 
 config_app = typer.Typer(help="A repository's or an organisation's configuration.")
@@ -54,7 +63,7 @@ ORG = typer.Option(None, help="The organisation's config.yml, or the directory i
 
 def _own_config(path: Path) -> ConsumerConfig:
     """The repository's `config.yml`, refused where the gate would refuse it."""
-    from emissiongate.core.consumer import ConfigError, parse
+    from emissiongate.core.consumer import ConfigError, read
     from emissiongate.orchestrator.configuration import WHOLE
 
     if path.is_symlink() or path.parent.is_symlink():
@@ -66,7 +75,14 @@ def _own_config(path: Path) -> ConsumerConfig:
     beside = [n for n in ("config.yaml", *WHOLE.values()) if (path.parent / n).exists()]
     if beside:
         raise ConfigError(f"the gate refuses it together with {', '.join(beside)} beside it")
-    return parse(path.read_bytes())
+    found, old = read(path.read_bytes())
+    _show_outdated(old)
+    return found
+
+
+def _show_outdated(old: Iterable[str]) -> None:
+    for x in old:
+        console.print(f"  to change: {x}", markup=False)
 
 
 def _in_force(config: Path | None, org_config: Path | None) -> Policy:
@@ -74,7 +90,10 @@ def _in_force(config: Path | None, org_config: Path | None) -> Policy:
     from emissiongate.core.policy import Policy
     from emissiongate.orchestrator.configuration import effective, organisation
 
-    org = organisation(org_config)[0] if org_config else None
+    org = None
+    if org_config:
+        org, _, old = organisation(org_config)
+        _show_outdated(old)
     own = _own_config(config) if config else None
     return Policy.from_docs(*effective(load_settings(ci=True), org, own))
 
@@ -255,12 +274,19 @@ def evidence_verify(run: Path = RUN) -> None:
 def evidence_export(
     runs: list[Path] = typer.Argument(..., help="Directories of runs, with evidence.json."),
     out: Path | None = typer.Option(None, "--out", help="A file. [default: standard output]"),
+    form: str = typer.Option(
+        "jsonl", "--format", help="jsonl: all of it. otlp: OpenTelemetry spans, without names."
+    ),
 ) -> None:
-    """The runs and their events as JSON Lines, for a log system."""
-    from emissiongate.orchestrator import evidence
+    """The runs and their events as JSON Lines, for a log system or an OpenTelemetry collector."""
+    from emissiongate.orchestrator import evidence, export
 
+    if form not in ("jsonl", "otlp"):
+        console.print("--format must be jsonl or otlp")
+        raise typer.Exit(2)
     try:
-        text = "".join(f"{x}\n" for run in runs for x in evidence.lines(run))
+        each = export.otlp if form == "otlp" else export.lines
+        text = "".join(f"{x}\n" for run in runs for x in each(run))
     except evidence.EvidenceError as exc:
         raise _unreadable(exc) from None
     if out:
@@ -573,6 +599,19 @@ def score(
         raise typer.Exit(1)
 
 
+def _broke(exc: Exception) -> typer.Exit:
+    """Something nobody foresaw. Exit 2: 1 is a result, and this is none (docs/OPERATIONS.md)."""
+    import logging
+    import traceback
+
+    from emissiongate.logs import redacted
+
+    where = "".join(traceback.format_tb(exc.__traceback__))
+    _print_untrusted(redacted(f"{where}the check could not run: {type(exc).__name__}: {exc}"))
+    logging.getLogger("emissiongate").error("the check could not run: %s", type(exc).__name__)
+    return typer.Exit(2)
+
+
 def _print_untrusted(body: str) -> None:
     """Print text that holds PR-controlled strings (THREAT_MODEL B5).
 
@@ -591,7 +630,23 @@ def _print_untrusted(body: str) -> None:
     print(f"::{token}::", flush=True)
 
 
+def _or_exit_2[**P, T](command: Callable[P, T]) -> Callable[P, T]:
+    """1 is a result of the gate, so an error that nobody foresaw must not be that."""
+
+    @functools.wraps(command)
+    def run(*args: P.args, **kwargs: P.kwargs) -> T:
+        try:
+            return command(*args, **kwargs)
+        except (typer.Exit, typer.Abort):
+            raise
+        except Exception as exc:
+            raise _broke(exc) from exc
+
+    return run
+
+
 @app.command()
+@_or_exit_2
 def gate(
     estate_dir: Path | None = typer.Option(
         None,
@@ -797,6 +852,7 @@ def _gate_local(start: Path, base: str, head: str, strict: bool) -> None:
 
 
 @app.command("gate-publish")
+@_or_exit_2
 def gate_publish(
     evaluation: Path = typer.Option(
         ..., help="The evaluate job's downloaded artefact: a directory, or evaluation.json."
@@ -839,7 +895,7 @@ def gate_publish(
         console.print("--report must be both, comment or check-run")
         raise typer.Exit(2)
     scm = connect(repo)
-    run = Publisher(
+    publisher = Publisher(
         settings,
         evaluation.resolve(),
         repo,
@@ -850,12 +906,15 @@ def gate_publish(
         config_repo.resolve() if config_repo else None,
         config_ref,
         report,  # type: ignore[arg-type]
-    ).run()
+    )
+    run = publisher.run()
     if run.problem:
-        console.print(f"evaluation refused: {text(run.problem)}", markup=False)
+        console.print(f"nothing published: {text(run.problem)}", markup=False)
     if run.comment:
         _print_untrusted(run.comment)
     console.print(f"[bold]gate status: {run.status}[/bold] check: {run.conclusion}")
+    if run.code:
+        console.print(f"reason: {run.code} (docs/OPERATIONS.md)", markup=False)
     for label, url in (("comment", run.url), ("check", run.check_url)):
         if url:
             console.print(f"{label}: {url}")
@@ -866,9 +925,16 @@ def gate_publish(
 def gate_outputs(
     result: Path = typer.Option(..., help="gate_result.json of a gate or gate-publish run."),
 ) -> None:
-    """Print a result as `name=value` lines, for a CI step's outputs (action.yml)."""
-    from emissiongate.contracts import GateResult
+    """Print a result as `name=value` lines, for a CI step's outputs (action.yml). The reason is
+    that of the run, so it is there also for a run that has no result."""
+    from emissiongate.contracts import Evidence, GateResult
 
+    beside = result.with_name("evidence.json")
+    if beside.is_file():
+        found = Evidence.model_validate_json(beside.read_bytes())
+        typer.echo(f"reason={found.reason_code or ''}")
+    if not result.is_file():
+        return
     r = GateResult.model_validate_json(result.read_bytes())
     seen = sum(1 for c in r.changes if c.change != "unchanged")
     quantified = sum(1 for p in r.projections if p.quantified)

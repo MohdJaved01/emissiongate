@@ -85,6 +85,7 @@ class Settings:
     grid_snapshot_dir: Path
     predictions_dir: Path
     projects: tuple[Project, ...] = ()  # the repository's own list (ADR-0039); () finds them
+    outdated: tuple[str, ...] = ()  # what a later version will refuse in the configuration files
     org_config: Path | None = None  # a file, or a directory with config.yml (ADR-0033)
     ci: bool = False
     data_origin: DataOrigin | None = None  # None: not declared, and reported as such

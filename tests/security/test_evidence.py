@@ -473,7 +473,7 @@ def test_a_file_that_cannot_be_opened_is_not_called_changed(runs, monkeypatch) -
     def refuse(path: Path) -> str:
         raise FileNotFoundError(2, "The system cannot find the path specified")
 
-    monkeypatch.setattr(evidence, "_sha", refuse)
+    monkeypatch.setattr(evidence, "sha256", refuse)
     for args in (("evidence", "verify"), ("gate", "--replay")):
         shown = _cli(*args, runs[0])
         assert shown.exit_code == 2 and "cannot be read" in shown.output

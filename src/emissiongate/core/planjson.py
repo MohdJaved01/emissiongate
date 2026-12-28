@@ -20,7 +20,8 @@ from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import Any
 
-MAX_BYTES = 64 * 1024 * 1024
+MAX_BYTES = 256 * 1024 * 1024
+MAX_LOOKED_AT = 3_000_000  # resources that references lead to: some seconds (ADR-0062)
 FORMAT = re.compile(r"1\.[0-9]{1,4}")
 TOOL_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]{0,30}")
 MODULE_STEP = re.compile(r'module\.([^.\[\]"]+)(?:\[(?:[0-9]+|"(?:[^"\\]|\\.)*")\])?(?:\.|\Z)')
@@ -73,8 +74,69 @@ class Side:
     instances: tuple[Instance, ...]
     config: Config | None = field(default=None, repr=False)
 
+    # A large plan asks these for every resource, so each is worked out once (ADR-0062).
+
+    @cached_property
+    def _types(self) -> dict[str, list[Instance]]:
+        out: dict[str, list[Instance]] = {}
+        for i in self.instances:
+            out.setdefault(i.type, []).append(i)
+        return out
+
+    @cached_property
+    def _names(self) -> dict[tuple[str, str], dict[str, dict[Key, Instance]]]:
+        """Instances by key, by name, by (type, module)."""
+        out: dict[tuple[str, str], dict[str, dict[Key, Instance]]] = {}
+        for i in self.instances:
+            out.setdefault((i.type, i.module), {}).setdefault(i.name, {})[i.key] = i
+        return out
+
+    @cached_property
+    def _said(self) -> dict[tuple[str, str], dict[str, list[Instance]]]:
+        return {}
+
+    @cached_property
+    def _looked_at(self) -> list[int]:
+        return [0]
+
+    def looked_at(self, found: int) -> None:
+        """Count what references lead to. With an index that a plan does not say, each of many
+        resources can mean each of many others."""
+        self._looked_at[0] += found
+        if self._looked_at[0] > MAX_LOOKED_AT:
+            raise PlanError("its resources refer to too many others by an index it does not say")
+
+    @cached_property
+    def modules(self) -> dict[tuple[str, str], set[str]]:
+        """The addresses of the modules that have a resource, by (their parent, their name)."""
+        out: dict[tuple[str, str], set[str]] = {}
+        for module in {i.module for i in self.instances if i.module}:
+            if steps := list(MODULE_STEP.finditer(module)):
+                out.setdefault((_parent(module), steps[-1].group(1)), set()).add(module)
+        return out
+
+    @cached_property
+    def scheduled(self) -> tuple[dict[str, list[Instance]], set[str]]:
+        return _schedules(self)
+
     def of(self, tf_type: str) -> list[Instance]:
-        return [i for i in self.instances if i.type == tf_type]
+        return self._types.get(tf_type, [])
+
+    def named(self, tf_type: str, module: str) -> dict[str, dict[Key, Instance]]:
+        """The resources of a type in a module: by name, then by count or for_each key."""
+        return self._names.get((tf_type, module), {})
+
+    def saying(self, tf_type: str, attribute: str, value: Any) -> list[Instance]:
+        """The instances of a type with this value, which is not null, in an attribute."""
+        if not isinstance(value, str):
+            return [t for t in self.of(tf_type) if t.values.get(attribute) == value]
+        if (tf_type, attribute) not in self._said:
+            found: dict[str, list[Instance]] = {}
+            for t in self.of(tf_type):
+                if isinstance(said := t.values.get(attribute), str):
+                    found.setdefault(said, []).append(t)
+            self._said[tf_type, attribute] = found
+        return self._said[tf_type, attribute].get(value, [])
 
     @cached_property
     def provider_regions(self) -> dict[str, set[str]]:
@@ -196,7 +258,9 @@ def _managed(entry: dict) -> bool:
 
 
 def _side(found: list[Instance], config: Config | None) -> Side:
-    if len({i.address for i in found}) != len(found):
+    if len({i.address for i in found}) != len(found) or (
+        len({(i.group, i.key) for i in found}) != len(found)
+    ):
         raise PlanError("it lists the same resource twice")
     return Side(tuple(sorted(found, key=lambda i: i.address)), config)
 
@@ -340,7 +404,13 @@ class Config:
         values = {k: v.get("value") for k, v in given.items() if isinstance(v, dict)}
         return cls(resources, providers, sources, written, values)
 
-    @property
+    @cached_property
+    def _looked_up(self) -> set[tuple[tuple[str, ...] | None, str]]:
+        """(module, type) of every data source."""
+        found = ((path, name.split(".")) for path, name in self.resources)
+        return {(path, name[1]) for path, name in found if name[0] == "data"}
+
+    @cached_property
     def default_tags(self) -> bool:
         """Whether a provider gives tags of its own to what it makes, or may do so."""
         for p in self.providers.values():
@@ -393,8 +463,7 @@ class Config:
 
     def reads(self, module: str, tf_type: str) -> bool:
         """Whether a module looks up an existing resource of this type (a data source)."""
-        path = self._path(module)
-        return any(p == path and n.startswith(f"data.{tf_type}.") for p, n in self.resources)
+        return (self._path(module), tf_type) in self._looked_up
 
     def directory(self, module: str, root: str) -> str | None:
         """Where a module's files are, from the local paths it is called with; None for a module
@@ -490,21 +559,24 @@ def _referenced(i: Instance, expression: Any, tf_type: str, side: Side) -> list[
     pattern = re.compile(re.escape(tf_type) + r'\.([^.\[\]"]+)(?:\[([0-9]+|"[^"\\]*")\])?(?:\.|\Z)')
     names = _references(expression)
     found = [m for n in names if (m := pattern.match(n))]
-    made = {t.name for t in side.of(tf_type) if t.module == i.module}
+    made = side.named(tf_type, i.module)
     if len({m.group(1) for m in found}) > 1:  # `a ? x.one.id : x.two.id`, of which one is not made
         found = [m for m in found if m.group(1) in made]
     if len({m.group(1) for m in found}) != 1:
         return []
     name = found[0].group(1)
     keys = {json.loads(m.group(2)) for m in found if m.group(2)}
-    group = [t for t in side.of(tf_type) if (t.module, t.name) == (i.module, name)]
-    if len(group) == 1:
-        return group
-    alike = {t.key for t in group} == {s.key for s in side.of(i.type) if s.group == i.group}
-    if not keys and alike and {n for n in names if not pattern.match(n)} == {"each.key"}:
-        keys = {i.key}
-    exact = [t for t in group if t.key in keys]
-    return exact if len(exact) == 1 else group
+    group = made.get(name, {})
+    if len(group) > 1:
+        own = side.named(i.type, i.module).get(i.name, {})
+        others = {n for n in names if not pattern.match(n)}
+        if not keys and others == {"each.key"} and group.keys() == own.keys():
+            keys = {i.key}
+        exact = [group[k] for k in keys if k in group]
+        if len(exact) == 1:
+            return exact
+    side.looked_at(len(group))
+    return list(group.values())
 
 
 STEP = re.compile(
@@ -536,9 +608,7 @@ def _children(module: str, name: str, side: Side) -> set[str]:
     """The addresses of a module called in `module`: one for each of its keys, or the one without a
     key for a module that makes nothing."""
     here = f"{module}." if module else ""
-    child = re.compile(re.escape(here) + rf"module\.{re.escape(name)}(?:\[[^\]]*\])?")
-    found = {t.module for t in side.instances if child.fullmatch(t.module)}
-    return found or {f"{here}module.{name}"}
+    return side.modules.get((module, name)) or {f"{here}module.{name}"}
 
 
 def _led_to(i: Instance, names: list[str], tf_type: str, side: Side) -> list[Instance] | None:
@@ -587,7 +657,8 @@ def _led_to(i: Instance, names: list[str], tf_type: str, side: Side) -> list[Ins
         hidden = not refs or any(r.startswith("local.") for r in refs)
         if hidden and config.reads(here, tf_type):
             return None
-        made = [t for t in side.of(tf_type) if t.module == here]
+        made = [t for keys in side.named(tf_type, here).values() for t in keys.values()]
+        side.looked_at(len(made))
         wanted = {r.split(".")[1].split("[")[0] for r in refs if r.startswith(f"{tf_type}.")}
         found |= {t.address: t for t in made if hidden or t.name in wanted}
         given = config.arguments(here)
@@ -667,9 +738,8 @@ def _named(i: Instance, side: Side, argument: str, tf_type: str) -> list[Instanc
     """The instances of `tf_type` that an argument of `i` names, by name, id or ARN."""
     value = i.values.get(argument)
     if isinstance(value, str) and value:
-        return [
-            t for t in side.of(tf_type) if value in [t.values.get(k) for k in ("name", "id", "arn")]
-        ]
+        found = [t for k in ("name", "id", "arn") for t in side.saying(tf_type, k, value)]
+        return sorted({t.address: t for t in found}.values(), key=lambda t: t.address)
     if argument in i.values or side.config is None:  # null or sensitive
         return []
     return _made(i, side, tf_type, side.config.expression(i, argument))
@@ -742,9 +812,7 @@ def _templates_named(i: Instance, side: Side) -> tuple[list[Instance], dict]:
         ((k, name) for k, name in zip(keys, ("id", "name"), strict=True) if block.get(k)), None
     )
     if known:
-        found = [
-            t for t in side.of("aws_launch_template") if t.values.get(known[1]) == block[known[0]]
-        ]
+        found = side.saying("aws_launch_template", known[1], block[known[0]])
     else:
         source = nested(written)
         named = [source.get(k) for k in keys] if source else written
@@ -774,7 +842,7 @@ def _version(block: dict, template: dict) -> str | None:
     return "newest" if newest is not None and str(newest) == str(version) else None
 
 
-def schedules(side: Side) -> tuple[dict[str, list[Instance]], set[str]]:
+def _schedules(side: Side) -> tuple[dict[str, list[Instance]], set[str]]:
     """Scheduled actions per Auto Scaling group address, and the groups where that is not known."""
     groups = side.of("aws_autoscaling_group")
     known: dict[str, list[Instance]] = {}
@@ -782,7 +850,7 @@ def schedules(side: Side) -> tuple[dict[str, list[Instance]], set[str]]:
     for s in side.of("aws_autoscaling_schedule"):
         name = s.values.get("autoscaling_group_name")
         named = isinstance(name, str) and name
-        found = [g for g in groups if g.values.get("name") == name] if named else []
+        found = side.saying("aws_autoscaling_group", "name", name) if named else []
         if not found and side.config:
             written = side.config.expression(s, "autoscaling_group_name")
             found = _referenced(s, written, "aws_autoscaling_group", side)

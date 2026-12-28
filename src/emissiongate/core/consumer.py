@@ -12,7 +12,7 @@ import copy
 import json
 import posixpath
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Annotated, Any
 
 import yaml
@@ -182,13 +182,52 @@ def document(raw: bytes) -> dict:
     return doc
 
 
-def parse(raw: bytes) -> ConsumerConfig:
-    """The configuration in a file, or `ConfigError` with every problem in it."""
+@dataclass(frozen=True)
+class Renamed:
+    """A key that has another name now. The old one is read, with a warning, until a version."""
+
+    old: str  # with its place: `gate.max_suggestions`
+    new: str
+    until: str
+
+
+RENAMED: tuple[Renamed, ...] = ()  # none so far (ADR-0063)
+
+
+def _rename(doc: dict, table: tuple[Renamed, ...]) -> tuple[str, ...]:
+    """Put each value under its new name, in `doc`, and say so. Both names at once are an error:
+    which of them someone meant is not ours to guess."""
+    out = []
+    for x in table:
+        (*where, old), (*to, new) = x.old.split("."), x.new.split(".")
+        at: Any = doc
+        for key in where:
+            at = at.get(key) if isinstance(at, dict) else None
+        if not isinstance(at, dict) or old not in at:
+            continue
+        there: Any = doc
+        for key in to:
+            there = there.setdefault(key, {}) if isinstance(there, dict) else None
+        if not isinstance(there, dict) or new in there:
+            raise ConfigError(f"{x.old} is now {x.new}; the file cannot have both")
+        there[new] = at.pop(old)
+        out.append(f"{x.old} is now {x.new}; version {x.until} will refuse the old name")
+    return tuple(out)
+
+
+def read(raw: bytes) -> tuple[ConsumerConfig, tuple[str, ...]]:
+    """(the configuration in a file, what will have to change in it), or `ConfigError` with every
+    problem in it."""
     doc = document(raw)
+    old = _rename(doc, RENAMED)
     try:
-        return ConsumerConfig.model_validate(doc)
+        return ConsumerConfig.model_validate(doc), old
     except ValidationError as exc:
         raise ConfigError(told(exc)) from None
+
+
+def parse(raw: bytes) -> ConsumerConfig:
+    return read(raw)[0]
 
 
 def _said(model: Strict) -> dict:

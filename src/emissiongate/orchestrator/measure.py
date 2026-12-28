@@ -7,6 +7,7 @@ models RAM power, so on most machines the total is `estimated`, with the measure
 from __future__ import annotations
 
 import logging
+import warnings
 from dataclasses import dataclass
 
 MEASURED_CPU_MODES = {"intel_rapl", "intel_power_gadget", "apple_powermetrics", "windows_emi"}
@@ -61,13 +62,15 @@ class Tracker:
             read_settings = emissions_tracker.get_hierarchical_config
             emissions_tracker.get_hierarchical_config = dict
             try:
-                self._tracker = emissions_tracker.OfflineEmissionsTracker(
-                    country_iso_code=self.country_iso,
-                    tracking_mode="machine",
-                    save_to_file=False,
-                    log_level="error",
-                    measure_power_secs=1,
-                )
+                with warnings.catch_warnings():  # about its next version, to its developers
+                    warnings.simplefilter("ignore", FutureWarning)
+                    self._tracker = emissions_tracker.OfflineEmissionsTracker(
+                        country_iso_code=self.country_iso,
+                        tracking_mode="machine",
+                        save_to_file=False,
+                        log_level="error",
+                        measure_power_secs=1,
+                    )
             finally:
                 emissions_tracker.get_hierarchical_config = read_settings
             self._tracker.start()

@@ -119,8 +119,9 @@ def test_a_list_without_an_end_is_an_error(monkeypatch: pytest.MonkeyPatch) -> N
 def test_the_api_address_comes_from_the_runner(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GITHUB_TOKEN", "test-token-not-real")
     monkeypatch.setenv("GITHUB_API_URL", "https://ghe.example.com/api/v3")
+    doc = {"number": 7, "state": "open", "head": {"sha": "a" * 40}, "base": {"ref": "main"}}
     route = respx.get(f"https://ghe.example.com/api/v3/repos/{REPO}/pulls/7").mock(
-        return_value=httpx.Response(200, json={"number": 7, "state": "open", "base": None})
+        return_value=httpx.Response(200, json=doc)
     )
     pull = connect(REPO).pull(7)
-    assert route.called and pull.open and pull.head_sha == "" and pull.base_ref == ""
+    assert route.called and pull.open and pull.changed_files is None and pull.author == ""

@@ -17,6 +17,7 @@ from emissiongate.config import UntrustedInput, load_settings
 from emissiongate.core.ledger import Ledger
 from emissiongate.orchestrator.gate import Gate, GateRun, PlanFiles
 from emissiongate.orchestrator.publish import load_evaluation
+from emissiongate.tools.scm import ScmError
 
 BASE, HEAD = "b" * 40, "a" * 40
 SECRET = "hunter2-secret"
@@ -404,3 +405,59 @@ def test_the_token_warning_is_only_for_a_run_that_plans(
     common = ["--ci", "--post", "--pr", "7", "--repo", "o/r", "--estate-dir", str(tmp_path)]
     assert "holds the token in the process" in cli(*common)[1]
     assert "holds the token" not in cli(*common, "--plan-json", "p")[1]
+
+
+@pytest.mark.parametrize(
+    ("raw", "code"),
+    [
+        (b"", "plan_unusable"),
+        (b"{", "plan_unusable"),
+        (b"\xff\xfe\x00", "plan_unusable"),
+        (b"[" * 100_000, "plan_unusable"),
+        (b'{"format_version": "1.2"}', "plan_unusable"),
+        (b'{"version": 4, "resources": []}', "plan_unusable"),  # a state file
+        (None, "plan_unusable"),  # the plan job wrote nothing
+    ],
+)
+def test_a_malformed_plan_is_a_reason_and_no_crash(settings, tmp_path, raw, code) -> None:
+    plans = write(tmp_path, plan=raw or b"")
+    if raw is None:
+        plans.plan.unlink()
+    run = gate(settings, tmp_path, plans)
+    r = run.result
+    assert (r.status, r.reason_code) == ("not_evaluated", code) and run.failing
+    assert f"(`{code}`)" in run.comment
+    evidence = json.loads((run.run_dir / "evidence.json").read_text(encoding="utf-8"))
+    assert evidence["reason_code"] == code
+
+
+def test_a_change_without_a_figure_has_its_own_code(settings, tmp_path: Path) -> None:
+    odd = {"region": "eu-west-1", "instance_type": "x9.mega"}
+    doc = d.plan([d.change("aws_instance.x", "create", None, odd)])
+    r = gate(settings, tmp_path, write(tmp_path, plan=doc)).result
+    assert (r.status, r.reason_code) == ("not_evaluated", "nothing_quantifiable")
+    settings = dataclasses.replace(settings, runs_dir=tmp_path / "again")
+    r = gate(settings, tmp_path, write(tmp_path, plan=fleet(6, 7))).result
+    assert r.status != "not_evaluated" and r.reason_code is None
+
+
+def test_a_crash_of_the_check_is_exit_2(settings, tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(Gate, "_run", lambda self, tmp: 1 / 0)
+    write(tmp_path, plan=fleet(6, 10))
+    done = CliRunner().invoke(app, ["gate", "--plan-json", str(tmp_path / "plans" / "plan.json")])
+    assert done.exit_code == 2 and "could not run" in done.output
+
+
+def test_a_comment_that_could_not_be_posted_is_exit_2(settings, tmp_path: Path) -> None:
+    """With `--post` nothing else tells the pull request (ADR-0060)."""
+
+    class Down:
+        kind, usage = "github", {}
+
+        def upsert_comment(self, pr: int, body: str) -> str:
+            raise ScmError("HTTP 503", 503, "unavailable")
+
+    plans = write(tmp_path, plan=fleet(6, 7))
+    run = Gate(settings, tmp_path / "estate", BASE, HEAD, 7, "o/r", Down(), plans=plans).run()
+    evidence = json.loads((run.run_dir / "evidence.json").read_text(encoding="utf-8"))
+    assert run.exit_code == 2 and evidence["reason_code"] == "comment_not_written"

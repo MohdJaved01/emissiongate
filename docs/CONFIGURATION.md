@@ -213,6 +213,11 @@ protection: whoever can change the policy can change what it asks. In the workfl
 a private configuration repository: a pull request can change that workflow. A public or internal
 repository needs none.
 
+## Updates
+
+A later version reads the files of the minor version before. If a key gets a new name, the old one goes on working for at least one minor version, and the comment and `emissiongate config validate` say what to
+change ([OPERATIONS.md](OPERATIONS.md#updates)).
+
 ## Replacing every default
 
 `.emissiongate/policy.yaml` and `suppressions.yaml`, the older way, still replace the whole default file. They

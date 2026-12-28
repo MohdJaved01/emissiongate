@@ -404,7 +404,8 @@ def check_output(
     net = result.net_kg_co2e_yr
     if result.status == "not_evaluated":
         title = "not evaluated"
-        lines = [f"Not evaluated: {text(reason or 'no reason recorded')}."]
+        code_of = f" (`{result.reason_code}`)" if result.reason_code else ""
+        lines = [f"Not evaluated: {text(reason or 'no reason recorded')}{code_of}."]
     else:
         title = f"{label}: {net:+.1f} kgCO2e/yr"
         lines = [
@@ -425,6 +426,8 @@ def check_output(
     if result.projects:
         failed = sum(1 for p in result.projects if p.reason)
         lines.append(f"Projects: {len(result.projects)} changed, {failed} not evaluated.")
+    if result.reason_code and result.status != "not_evaluated":
+        lines.append(f"Not all of it was evaluated (`{result.reason_code}`).")
     lines += [
         f"Rule {code(x.rule)}: {x.net_kg_co2e_yr:+.1f} kgCO2e/yr, at or above its threshold of "
         f"{x.threshold_kg_co2e_yr:,.0f}."
@@ -525,6 +528,14 @@ def check_configuration(problem: str) -> tuple[str, str]:
         f"The gate's configuration cannot be used: {text(problem, 1000)}. "
         "Nothing is evaluated with a default in its place, so this check fails until it is fixed. "
         "`emissiongate config validate` checks the file.",
+    )
+
+
+def check_unconfirmed(problem: str) -> tuple[str, str]:
+    return (
+        "GitHub did not answer",
+        f"The gate {text(problem)}, so it cannot tell whether this evaluation may be trusted. The "
+        "check fails until a run can confirm it: run the publish workflow again.",
     )
 
 
