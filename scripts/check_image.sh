@@ -37,6 +37,7 @@ docker run "${locked[@]}" --entrypoint bash "$image" -euc '
       || fail "$python can still install packages"
   done
   for licence in /usr/share/doc/opentofu/LICENSE /usr/share/doc/git/copyright \
+    /usr/share/doc/emissiongate/go-notices.txt /usr/local/lib/python3.13/LICENSE.txt \
     "$(find /opt/tofu-providers -name LICENSE)"; do
     [ -s "$licence" ] || fail "a licence is missing: $licence"
   done

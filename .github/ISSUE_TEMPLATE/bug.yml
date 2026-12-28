@@ -1,0 +1,46 @@
+name: Bug, or a figure that looks wrong
+description: Something does not work as the documentation says
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This is public.** Leave out real plans, account ids, resource names, prices, customer names and tokens.
+        Is it a vulnerability? [Report it privately](https://github.com/MohdJaved01/emissiongate/security/advisories/new).
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The version or commit in your workflow, or what `pip show emissiongate` prints
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does it run?
+      options:
+        - GitHub Actions, with the Action
+        - GitHub Actions, with a plan of our own (plan-JSON mode)
+        - Another CI system
+        - On my machine
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: For a figure, name the instance type, the region and the value you expected, with its source
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How can it be made to happen again?
+      description: A few lines of HCL with made-up names are best
+      render: text
+  - type: checkboxes
+    id: clean
+    attributes:
+      label: Before you send it
+      options:
+        - label: There is no real infrastructure, customer or personal data in it
+          required: true

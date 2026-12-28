@@ -9,11 +9,19 @@ and the instance-to-processor mapping, in emissiongate/data/factors/ (upstream c
 README.md there and in THIRD_PARTY.md).
 
 This product includes a snapshot of data from the UK Carbon Intensity API (National Energy System
-Operator), licensed under the Creative Commons Attribution 4.0 International licence (CC BY 4.0), in
-emissiongate/data/grid/.
+Operator, https://carbonintensity.org.uk), licensed under the Creative Commons Attribution 4.0
+International licence (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/), in emissiongate/data/grid/.
+Changes: the answers for one place and time are kept in one file, with the values as they were given.
 
-This product includes yearly grid intensities by country from Ember (ember-energy.org), Yearly Electricity
-Data, licensed under the Creative Commons Attribution 4.0 International licence (CC BY 4.0), in
-emissiongate/data/factors/ember_grid.json: the latest year of each country an AWS region is in.
+This product includes yearly grid intensities by country from Ember (https://ember-energy.org), Yearly
+Electricity Data, licensed under the Creative Commons Attribution 4.0 International licence (CC BY 4.0,
+https://creativecommons.org/licenses/by/4.0/), in emissiongate/data/factors/ember_grid.json. Changes: only
+the latest year of each country an AWS region is in.
+
+None of these organisations has reviewed or endorses EmissionGate.
+
+The container image also contains OpenTofu, the AWS provider, git, Python and Debian packages. Their notices
+are in the image under /usr/share/doc; those of the Go code inside OpenTofu and the provider are in
+/usr/share/doc/emissiongate/go-notices.txt (in the repository: third_party/go-notices.txt).
 
 Other third-party components and their licences are listed in THIRD_PARTY.md.

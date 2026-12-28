@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-import duckdb
+from emissiongate.tools.exports import connect
 
 QUERY = """
 SELECT
@@ -47,7 +47,7 @@ class CurSummary:
 def load(path: Path) -> list[CurSummary]:
     if not path.exists():
         raise FileNotFoundError(f"CUR not found at {path}; run `emissiongate estate` first")
-    con = duckdb.connect(":memory:")
+    con = connect()
     try:
         rows = con.execute(QUERY, [str(path)]).fetchall()
     finally:

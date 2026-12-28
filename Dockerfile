@@ -78,6 +78,8 @@ RUN apt-get update -qq \
  && git config --system --add safe.directory /src
 COPY --from=tools /out/ /
 COPY --from=engine /opt/venv /opt/venv
+# The notices of the Go modules inside the two binaries, which their archives do not carry (ADR-0059).
+COPY third_party/go-notices.txt /usr/share/doc/emissiongate/
 # git refuses a repository owned by another user, so only the mount points for a checkout are named safe:
 # /estate, and /src, where pre-commit mounts it.
 # HOME is a tmpfs: with a read-only root, /tmp and /work are the only places to write.

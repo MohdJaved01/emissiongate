@@ -108,6 +108,7 @@ def test_the_build_context_is_an_allowlist() -> None:
         "!LICENSE",
         "!NOTICE",
         "!THIRD_PARTY.md",
+        "!third_party/",
     }
 
 

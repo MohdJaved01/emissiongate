@@ -89,6 +89,7 @@ action.yml             the GitHub Action: evaluate | publish, in the image (ADR-
                        the workflows that use it are in examples/workflows/
 Dockerfile             the image: engine + pinned OpenTofu and provider (ADR-0028)
 image.lock             the published image and the hash of the files it was built from (ADR-0035)
+third_party/           notices of the Go code in the image (ADR-0059; written by scripts/go_notices.py)
 requirements/          hash-locked dependencies: runtime, dev, build (ADR-0027; written by `make lock`)
 runs/<run_id>/         ledger.sqlite, checkpoint.json, manifest.json, report.html, prs/*.md,
                        evidence.json (written last), inputs.json, prediction.json (gate runs) — all gitignored; predictions return via sync-feedback
@@ -255,7 +256,9 @@ Single test: `.venv/bin/pytest tests/unit/test_energy.py -k gpu -q`
 | Why a decision was made | `docs/adr/` |
 | Scans, exceptions, repository settings, incidents | `docs/MAINTAINING.md` |
 | Versions, the changelog, how a release is made | `CHANGELOG.md`, `docs/RELEASING.md` |
-| Licences and borrowed components | `THIRD_PARTY.md` |
+| Licences and borrowed components | `THIRD_PARTY.md`, `third_party/` |
+| Privacy, legal and procurement pack; what may be claimed | `docs/compliance/` |
+| Contributing, sign-off | `CONTRIBUTING.md` |
 
 ## Code Review Rules
 

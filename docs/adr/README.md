@@ -61,3 +61,5 @@ Short, immutable records. To change a decision, add a new ADR that supersedes th
 | [0055](0055-known-weaknesses-and-exceptions-that-end.md) | Known weaknesses are looked for each week, and an exception ends | accepted |
 | [0056](0056-licences-of-what-we-ship.md) | Which licences the packages we ship may have | accepted |
 | [0057](0057-rules-for-main-and-release-tags.md) | Rules for `main` and for release tags, with one maintainer | accepted |
+| [0058](0058-contributors-sign-off-their-commits.md) | Contributors sign off their commits | accepted |
+| [0059](0059-notices-of-the-go-code-in-the-image.md) | The image carries the notices of the Go code in its binaries | accepted |

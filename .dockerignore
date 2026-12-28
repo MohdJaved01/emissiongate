@@ -7,5 +7,6 @@
 !LICENSE
 !NOTICE
 !THIRD_PARTY.md
+!third_party/
 **/__pycache__
 **/*.egg-info

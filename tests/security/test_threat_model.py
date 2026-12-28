@@ -65,6 +65,7 @@ def test_the_tables_were_read() -> None:
         "B2.8",
         "B2.9",
         "B2.10",
+        "B2.11",
         "B5.13",
         "B5.14",
         "B5.15",
@@ -74,6 +75,7 @@ def test_the_tables_were_read() -> None:
         "B7.9",
         "B8.6",
         "B8.8",
+        "B8.9",
     }
     assert set(BUILT) == built
 

@@ -32,6 +32,7 @@ Humans decide; the agent cannot apply, merge or delete anything.
 | How the PR gate runs, step by step, and how another repo adopts it | [docs/USING_THE_GATE.md](docs/USING_THE_GATE.md) |
 | Using the gate on plans your own pipeline makes | [docs/PLAN_JSON.md](docs/PLAN_JSON.md) |
 | What changed in each version | [CHANGELOG.md](CHANGELOG.md) |
+| Security, privacy, legal and procurement: what they ask | [docs/compliance/](docs/compliance/README.md) |
 | Demo video | link above |
 
 **Built with:** Claude Code (all code in this repository) and Claude (design and documents). Codex licences
@@ -173,7 +174,7 @@ Worked examples from the published coefficients. The test suite reproduces each 
 | Gate: PR adds 2 × g5.2xlarge, 24×7, no history (assumed 50% load, range 10–90%) | 0 → 683.5 (263.1–1,103.9) | **+683.5**, acknowledgement required |
 | Gate: PR scales m5.2xlarge 6 → 10; same work spread over more instances (u 0.60 → 0.36) | 393.6 → 452.8 | **+59.2**, warning; suggestion m7g × 10: **−232.2** |
 
-The four sweep rows are the four PR drafts of today's run; their published deltas add to 608.0, and the
+Every figure is an estimate for a made-up estate. The four sweep rows are the four PR drafts of today's run; their published deltas add to 608.0, and the
 run's own total (608.1) is the sum of the unrounded values.
 
 From today's runs on seed 42 (run ids `20261005T090230Z-offline-s42` and `20261005T091433Z-local-s42`;
@@ -188,7 +189,6 @@ Ultra 9, CPU inference:
 | kgCO2e/yr in proposed fixes (proposed, not merged) | 608.1 | 608.1 |
 | Agent energy per run (CodeCarbon) | 0.000360 kWh, **estimated** | 0.005228 kWh, **estimated** |
 | Agent gCO2e per run (I = 713 g/kWh, CodeCarbon, India) | 0.26 g | 3.73 g |
-| Payback ratio (proposed fixes ÷ run) | ≈ 2.4 million × | ≈ 163,000 × |
 | LLM calls / tokens / fallbacks | 0 / 0 / 0 | 8 / 6,624 / 0 (8 of 8 schema-valid first try) |
 
 Recall is 0.80 because the fifth "act" resource, the nightly ETL, saves only 0.035 kgCO2e/yr by
@@ -235,7 +235,9 @@ This was built in a hackathon. The design covers more than the code does; this t
   them (Windows EMI here) but models RAM power, and hosted CI runners expose no counters at all.
 - See the status table for designed-but-not-built capabilities.
 
-## Agent sustainability choices
+## What limits the agent's own energy use
+
+These are design choices, not a claim that the tool is good for the environment ([what may be said with the figures](docs/compliance/CARBON_CLAIMS.md)).
 
 - Every number comes from deterministic code; the model only chooses among allowed options and writes
   prose, so it runs rarely and briefly.
@@ -265,6 +267,11 @@ More: [Architecture](docs/ARCHITECTURE.md) · [Methodology](docs/METHODOLOGY.md)
 [Build plan](docs/BUILD_PLAN.md) · [Decisions](docs/adr/README.md) · [Demo script](docs/hackathon/DEMO_SCRIPT.md) ·
 [Developing with Codex or Claude Code](docs/DEVELOPING.md) · [Third-party components](THIRD_PARTY.md)
 
+## Contributing and help
+
+[CONTRIBUTING.md](CONTRIBUTING.md) · [SUPPORT.md](SUPPORT.md) · [code of conduct](CODE_OF_CONDUCT.md) · [who decides](GOVERNANCE.md) ·
+[report a vulnerability](SECURITY.md)
+
 ## Licence
 
-Apache-2.0.
+[Apache-2.0](LICENSE), with [NOTICE](NOTICE). Third-party components: [THIRD_PARTY.md](THIRD_PARTY.md).

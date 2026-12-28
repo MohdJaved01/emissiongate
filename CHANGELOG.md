@@ -4,6 +4,23 @@ What changes for people who use EmissionGate. Versions follow [semantic versioni
 before 1.0 a minor version may break things, and says so here. A release cannot be made without a section
 in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
+## [Unreleased]
+
+### Security
+
+- **A file in a repository could make `gate --local` and the pre-push hooks send data away.** CodeCarbon, the library that estimates the program's own energy, obeyed a `.codecarbon.config` in the working
+  or home directory, and `CODECARBON_…` variables. Whoever wrote that file, for example in a branch that you check out, could have it send details of your machine (processor, memory, operating system, energy used) and
+  your login name to an address of their choice, or replace its power figure. Nothing about your infrastructure was in that. All of these settings are now ignored. The sweep and `gate --ci` outside the Action were affected as well; in the Action, the job that uses the
+  library has no network. In versions up to 0.6.1, look for that file before you run EmissionGate on somebody else's branch.
+- DuckDB no longer loads or downloads extensions when the sweep reads billing data. The gate never let it.
+
+### Added
+
+- **The image has the notices of the Go code** inside OpenTofu and the AWS provider, about 600 modules, in `/usr/share/doc/emissiongate/go-notices.txt`.
+- Text by a language model in a pull request draft is marked for programs too, by `<!-- ai-generated:start -->` and `<!-- ai-generated:end -->`.
+- **[A pack for security, privacy, legal and procurement teams](docs/compliance/README.md).** A draft: no lawyer has reviewed it.
+- [How to contribute](CONTRIBUTING.md), with a sign-off on every commit, and [where to get help](SUPPORT.md).
+
 ## [0.6.1]
 
 ### Security

@@ -13,6 +13,8 @@ release: [RELEASING.md](RELEASING.md). Why it works this way: [ADR-0055](adr/005
 | Gitleaks, GitHub's push protection | every commit | every pull request, weekly | [a secret was committed](#a-secret-was-committed) |
 | Grype | the image | before it is pushed; the published one weekly and on `main`, for both architectures | [a vulnerability in the image](#a-vulnerability-in-the-image) |
 | `test_scans.py` | licences of the Python packages we ship | every pull request | choose another package, or change ADR-0056 |
+| `test_notices.py` | the notices of the Go code in the image belong to the versions in the `Dockerfile` | every pull request | `python -I scripts/go_notices.py DIR`, with an empty `DIR`: downloads about 1 GB |
+| `sign-off` | whether contributors signed off their commits | every pull request | they add it: [CONTRIBUTING.md](../CONTRIBUTING.md#sign-off-your-commits) |
 | `test_fuzz.py` | the screen, the plan reader, the comment | every pull request; new examples weekly | fix it, and add the example with `@example` |
 | `tool-versions` | tools pinned by hash in scripts and in the Dockerfile | weekly | it opens an issue: update version and hash together |
 | Dependabot | Python packages, actions, the base image | weekly | review its pull request; nothing merges by itself |
