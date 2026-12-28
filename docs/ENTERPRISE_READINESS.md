@@ -495,7 +495,7 @@ and contributors (one maintainer), for the project's age (under 90 days, until 3
 - [ ] **Name.** Looked for on the web, in package registries, on GitHub and among domains, 28 Dec 2026: nobody else uses it ([result](compliance/LEGAL_QUESTIONS.md#the-name-emissiongate)). The search in the
   trademark registers is the owner's to order, before any commercial use.
 - [x] **Privacy.** [PRIVACY.md](compliance/PRIVACY.md): what data, where it goes, how long it stays; [a template for a DPIA](compliance/DPIA_TEMPLATE.md). Two tests hold the statement that nothing phones home. Writing them
-  found that a file in a branch could make CodeCarbon send details of the machine and the login name away; fixed (THREAT_MODEL B2.11).
+  found that a file in a branch could make CodeCarbon write files with the user's rights, and send details of the machine and the login name away; fixed (THREAT_MODEL B2.11).
 - [x] **Procurement pack** in [`docs/compliance/`](compliance/README.md): security overview with data flow, threats and how to verify a release; vulnerability management policy; a self-assessment against NIST SSDF 1.1 (not
   signed, so not an attestation); answers for questionnaires (the texts of SIG and CAIQ belong to their publishers and are not copied); why SOC 2 does not apply. There is no penetration test to summarise yet, and
   it says so.

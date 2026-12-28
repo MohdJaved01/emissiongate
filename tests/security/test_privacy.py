@@ -92,6 +92,10 @@ print(json.dumps({"tried": tried, "status": gate.result.status, "error": tracker
 # What a repository, a home directory or a shell could hold. Nothing listens on port 9: it is the
 # attempt that counts.
 SETTINGS = {
+    "output_methods": "csv,api",
+    "output_dir": ".",
+    "output_file": "written.csv",
+    "live_output_file": "written-live.csv",
     "save_to_api": "true",
     "api_endpoint": "http://127.0.0.1:9",
     "api_key": "x",
@@ -104,7 +108,8 @@ SETTINGS = {
 
 def test_a_run_connects_to_nothing_whatever_other_settings_say(tmp_path: Path) -> None:
     """CodeCarbon would send the machine's details and the login name to any address that a
-    `.codecarbon.config` names, and take its power figure from there. A branch can bring it."""
+    `.codecarbon.config` names, write any file, and take its power figure from there. A branch
+    can bring it."""
     text = "[codecarbon]\n" + "".join(f"{k}={v}\n" for k, v in SETTINGS.items())
     (tmp_path / "home").mkdir()
     for place in (tmp_path, tmp_path / "home"):
@@ -123,6 +128,7 @@ def test_a_run_connects_to_nothing_whatever_other_settings_say(tmp_path: Path) -
     assert done.returncode == 0, done.stderr[-2000:]
     out = json.loads(done.stdout.splitlines()[-1])
     assert out["tried"] == [] and out["error"] is None and out["status"]
+    assert not list(tmp_path.rglob("written*"))
     assert out["forced"] is None and out["g_per_kwh"] > 100  # India's grid, not the 1 of above
 
 

@@ -8,10 +8,10 @@ in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
 ### Security
 
-- **A file in a repository could make `gate --local` and the pre-push hooks send data away.** CodeCarbon, the library that estimates the program's own energy, obeyed a `.codecarbon.config` in the working
-  or home directory, and `CODECARBON_…` variables. Whoever wrote that file, for example in a branch that you check out, could have it send details of your machine (processor, memory, operating system, energy used) and
-  your login name to an address of their choice, or replace its power figure. Nothing about your infrastructure was in that. All of these settings are now ignored. The sweep and `gate --ci` outside the Action were affected as well; in the Action, the job that uses the
-  library has no network. In versions up to 0.6.1, look for that file before you run EmissionGate on somebody else's branch.
+- **Update if you run EmissionGate outside the Action, on branches that others wrote.** A file in a repository could make `gate --local` and the pre-push hooks **create or replace files with your rights, which can lead to running code**, and send
+  details of your machine (processor, memory, operating system, energy used) and your login name to any address. It could also replace the program's own power figure. The cause: CodeCarbon, the library that estimates the program's own
+  energy, obeyed a `.codecarbon.config` in the working or home directory, and `CODECARBON_…` variables. All of these settings are now ignored. The sweep and `gate --ci` outside the Action were affected as well. The Action was not: its
+  container does not start in the repository. In versions up to 0.6.1, look for that file before you run EmissionGate on somebody else's branch.
 - DuckDB no longer loads or downloads extensions when the sweep reads billing data. The gate never let it.
 
 ### Added

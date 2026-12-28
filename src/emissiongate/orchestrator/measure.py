@@ -54,8 +54,9 @@ class Tracker:
             logging.getLogger("codecarbon").setLevel(logging.ERROR)
 
             # CodeCarbon also takes settings from `.codecarbon.config`, here and in the home folder,
-            # and from CODECARBON_*. They can make it upload the run to any address, or replace the
-            # power it measured (invariants 12 and 15, THREAT_MODEL B2.11). So it finds none.
+            # and from CODECARBON_*. They can make it write any file, upload the run to any
+            # address, or replace the power it measured (invariants 12 and 15, THREAT_MODEL B2.11).
+            # So it finds none.
             # What is left: CUDA_VISIBLE_DEVICES and SLURM_JOB_ID change which hardware it counts.
             read_settings = emissions_tracker.get_hierarchical_config
             emissions_tracker.get_hierarchical_config = dict
