@@ -1,6 +1,6 @@
 # ADR-0055: Known weaknesses are looked for each week, and an exception ends
 
-- Status: proposed
+- Status: accepted (2026-12-28, by the maintainer)
 - Date: 2026-12-28
 - Builds on ADR-0027 (locked dependencies), ADR-0028 (the image) and ADR-0035 (releases)
 - Changes no invariant

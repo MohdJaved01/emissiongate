@@ -1,6 +1,6 @@
 # ADR-0056: Which licences the packages we ship may have
 
-- Status: proposed
+- Status: accepted (2026-12-28, by the maintainer)
 - Date: 2026-12-28
 - Builds on ADR-0006 (OpenTofu) and ADR-0011 (no PyGithub)
 - Changes no invariant

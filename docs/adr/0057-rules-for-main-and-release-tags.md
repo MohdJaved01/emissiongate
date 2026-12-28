@@ -1,6 +1,6 @@
 # ADR-0057: Rules for `main` and for release tags, with one maintainer
 
-- Status: proposed
+- Status: accepted (2026-12-28, by the maintainer)
 - Date: 2026-12-28
 - Builds on ADR-0035 (releases)
 - Changes no invariant
