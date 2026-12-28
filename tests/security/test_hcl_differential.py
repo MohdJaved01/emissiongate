@@ -131,7 +131,9 @@ def test_a_plan_runs_no_provisioner(tofu, tmp_path) -> None:
         f'    command = "echo x > {ran.as_posix()}"\n  }}\n}}\n',
         encoding="utf-8",
     )
-    init = _run(tofu, config, "init", "-backend=false", "-input=false", "-no-color")
+    (tmp_path / "none").mkdir()  # `terraform_data` is built in: no provider, and so no network
+    mirror = f"-plugin-dir={(tmp_path / 'none').as_posix()}"
+    init = _run(tofu, config, "init", mirror, "-backend=false", "-input=false", "-no-color")
     plan = _run(tofu, config, "plan", "-refresh=false", "-no-color", "-out=p.bin")
     assert (init.returncode, plan.returncode) == (0, 0), init.stderr + plan.stderr
     assert "terraform_data.x will be created" in plan.stdout and not ran.exists()
