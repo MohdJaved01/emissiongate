@@ -101,7 +101,10 @@ Useful searches:
 | the login of whoever accepted an increase | result, comment, ledger | to say who decided |
 | the logins of people whose acceptance did not count | comment, ledger | to say why it did not |
 | the reason they wrote | result, comment, ledger | a reason is required |
+| in a sweep: the login, on the computer, of whoever started it | ledger, manifest, report | to say who approved the scope |
 | logins named in the policy; owners and reasons of suppressions | `inputs.json`, evaluation | the rules that applied |
+
+All data, not only that of evidence: [PRIVACY.md](compliance/PRIVACY.md).
 
 EmissionGate sends none of it anywhere but to the pull request. It is in your repository's artefacts and in your store. You decide how long to keep it, and you answer requests about it.
 

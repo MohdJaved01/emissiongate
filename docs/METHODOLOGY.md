@@ -31,7 +31,8 @@ extracted: they are for a whole server, shared out by vCPU, and nobody has revie
 too low as a total. For a comparison it can also point the wrong way, for example where fewer but newer machines are used.
 
 **What it is for.** To compare a change with what was there before, at review time. It is not an inventory: for a
-sustainability report use the provider's own figures (§4). No figure here may be reported as measured.
+sustainability report use the provider's own figures (§4). No figure here may be reported as measured. What may be said with one:
+[CARBON_CLAIMS.md](compliance/CARBON_CLAIMS.md).
 
 ## 1. Energy per resource
 

@@ -127,7 +127,7 @@ Boxes are ticked only when an item is complete. Partial work is listed here.
 | E5 | everything that has something to guard today (ADR-0047 to ADR-0051), 26 Dec, released as 0.5.0 | for E11, with live pull requests: `sync-feedback`, the sweep's opt-in, rate limit, quiet hours and kill switch, an enterprise model endpoint |
 | E6 | everything in the engine and the Action (ADR-0052 to ADR-0054, accepted), 26 Dec, released as 0.6.0: chained ledger, `evidence.json`, replay, export, copies without names, and an example workflow that signs and stores | signing and storing for real: needs a release with E6, and a bucket with Object Lock in the owner's account |
 | E7 | everything that can be built (ADR-0055 to ADR-0057), 28 Dec, released as 0.6.1: scans of code, packages, secrets, licences and the image; fuzzing; rules for `main` and release tags as files; runbook; security reviewer | for the owner: the Best Practices badge, PyPI. The Scorecard is 6.9 of 10, and 8 needs a second maintainer who reviews |
-| E8 | `LICENSE` (Apache-2.0 text), `NOTICE` with the copyright holder, `GOVERNANCE.md` | contribution terms beyond Apache-2.0 §5, privacy statement, procurement pack |
+| E8 | everything that can be built (ADR-0058, ADR-0059), 28 Dec: sign-off, notices of the Go code, `docs/compliance/`, tests that nothing phones home | for the owner: a lawyer's review and the trademark search |
 
 Behaviour changes in E1: a PR whose plan has resource changes but none carbon-relevant now gets a comment
 stating coverage (before, no comment); an acknowledgement is the label plus a pull-request review on the
@@ -486,46 +486,23 @@ and contributors (one maintainer), for the project's age (under 90 days, until 3
 
 ## E8 — Compliance and legal pack  `[ ]`
 
-- [ ] **Licence files.** Add `LICENSE` with the Apache-2.0 text (today only the README and
-  `pyproject.toml` state the licence) and a `NOTICE` file.
-  - Generate third-party notices from the SBOM and carry upstream notices.
-  - The image ships OpenTofu and AWS provider binaries: include their MPL-2.0 licence texts and source
-    locations.
-  - Keep the CC BY 4.0 attribution for grid data.
-- [ ] **Contributions.** A DCO sign-off check, or a CLA if a company will offer other licences. Add
-  `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `GOVERNANCE.md`, `SUPPORT.md` and a maintainers list.
-- [ ] **Name.** Run a trademark search for "EmissionGate" before any enterprise branding.
-- [ ] **Privacy.**
-  - A data inventory: logins, comment text and commit metadata. Billing and telemetry stay with the
-    customer.
-  - Retention defaults, and a statement that nothing phones home.
-  - A DPIA template for customers.
-- [ ] **Procurement pack** in `docs/compliance/`:
-  - architecture and data-flow diagrams, and a threat-model summary;
-  - the SBOM and verification steps;
-  - a vulnerability management policy and a NIST SSDF (SP 800-218) self-attestation;
-  - a summary of the security review or pen test;
-  - answers to common questionnaires (SIG Lite, CAIQ).
-
-  State that v1 is customer-run, so service certifications such as SOC 2 do not apply.
-- [ ] **EU Cyber Resilience Act.** This matters if a company distributes EmissionGate commercially in
-  the EU.
-  - Reporting duties for actively exploited vulnerabilities and severe incidents apply from
-    11 Sep 2026; most other obligations apply from 11 Dec 2027.
-  - Open-source stewards have lighter duties.
-  - Get legal advice on which role applies.
-- [ ] **Carbon claims.**
-  - Publish a methodology statement, and use "estimate" wording and ranges everywhere.
-  - Make no environmental claims about the product itself.
-  - Follow green-claims guidance in any marketing: the UK CMA Green Claims Code and the US FTC Green
-    Guides.
-  - Explain to customers how to use the figures in GHG Protocol or ESRS E1 reporting: as supporting
-    evidence, not an assured disclosure.
-- [ ] **AI governance.**
-  - A model inventory with licences (gpt-oss: Apache-2.0 plus its usage policy).
-  - The human-oversight description (already in AGENT_DESIGN).
-  - An EU AI Act classification note for a developer tool, with AI-written text labelled.
-  - A mapping for customers who use ISO/IEC 42001 or the NIST AI RMF.
+- [x] **Licence files.** `LICENSE` and `NOTICE`, with the CC BY 4.0 attributions for grid data.
+  - Third-party notices (ADR-0059): `third_party/go-notices.txt` has the notices of about 600 Go modules inside OpenTofu and the AWS provider. Made from the modules
+    themselves and not from the SBOM, which has no licence texts.
+  - The image has the MPL-2.0 texts; the source code is published beside it (ADR-0035).
+- [x] **Contributions.** (ADR-0058) DCO sign-off with a required check, no CLA. `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `GOVERNANCE.md` with the maintainers, `SUPPORT.md`, templates
+  for issues and pull requests.
+- [ ] **Name.** Looked for on the web, in package registries, on GitHub and among domains, 28 Dec 2026: nobody else uses it ([result](compliance/LEGAL_QUESTIONS.md#the-name-emissiongate)). The search in the
+  trademark registers is the owner's to order, before any commercial use.
+- [x] **Privacy.** [PRIVACY.md](compliance/PRIVACY.md): what data, where it goes, how long it stays; [a template for a DPIA](compliance/DPIA_TEMPLATE.md). Two tests hold the statement that nothing phones home. Writing them
+  found that a file in a branch could make CodeCarbon send details of the machine and the login name away; fixed (THREAT_MODEL B2.11).
+- [x] **Procurement pack** in [`docs/compliance/`](compliance/README.md): security overview with data flow, threats and how to verify a release; vulnerability management policy; a self-assessment against NIST SSDF 1.1 (not
+  signed, so not an attestation); answers for questionnaires (the texts of SIG and CAIQ belong to their publishers and are not copied); why SOC 2 does not apply. There is no penetration test to summarise yet, and
+  it says so.
+- [x] **EU Cyber Resilience Act.** [Our reading](compliance/CYBER_RESILIENCE_ACT.md), from the Regulation and the Commission's guidance of 2026: outside it today, because a natural person gives the software away; what would change that.
+- [x] **Carbon claims.** [What the figures are and what may be said with them](compliance/CARBON_CLAIMS.md): CMA, FTC, EU rules, GHG Protocol, ESRS E1. The README no longer shows a "payback ratio".
+- [x] **AI governance.** [AI_GOVERNANCE.md](compliance/AI_GOVERNANCE.md): models, oversight, EU AI Act, ISO/IEC 42001 and NIST AI RMF. Text by a model is marked for programs too.
+- [ ] **A lawyer's review.** The [eleven questions](compliance/LEGAL_QUESTIONS.md) are written down, each with what we assume until then.
 
 **Done when:** counsel has reviewed the pack; `LICENSE` and `NOTICE` are in place; `docs/compliance/` is
 published.
