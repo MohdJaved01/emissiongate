@@ -12,6 +12,7 @@ in this file ([docs/RELEASING.md](docs/RELEASING.md)).
   details of your machine (processor, memory, operating system, energy used) and your login name to any address. It could also replace the program's own power figure. The cause: CodeCarbon, the library that estimates the program's own
   energy, obeyed a `.codecarbon.config` in the working or home directory, and `CODECARBON_…` variables. All of these settings are now ignored. The sweep and `gate --ci` outside the Action were affected as well. The Action was not: its
   container does not start in the repository. In versions up to 0.6.1, look for that file before you run EmissionGate on somebody else's branch.
+  [GHSA-p34r-wq29-xwmv](https://github.com/MohdJaved01/emissiongate/security/advisories/GHSA-p34r-wq29-xwmv)
 - DuckDB no longer loads or downloads extensions when the sweep reads billing data. The gate never let it.
 
 ### Added
