@@ -11,7 +11,7 @@
 
 **What changes.** {{ change }}
 
-**Why{% if narrative_source == "llm" %} (written by a language model){% endif %}.** {% if narrative_source == "llm" %}{{ narrative | text(600) }}{% else %}{{ narrative }}{% endif %}
+**Why{% if narrative_source == "llm" %} (written by a language model){% endif %}.** {% if narrative_source == "llm" %}<!-- ai-generated:start -->{{ narrative | text(600) }}<!-- ai-generated:end -->{% else %}{{ narrative }}{% endif %}
 
 **Evidence** ({{ util.window_days }}-day window, {{ util.datapoints }} hourly datapoints)
 {% if util.cpu_avg is not none %}
@@ -31,7 +31,7 @@
 - {{ note }}
 {% endfor %}
 {% for risk in risks %}
-- {{ risk | text }} (written by a language model)
+- (written by a language model) <!-- ai-generated:start -->{{ risk | text }}<!-- ai-generated:end -->
 {% endfor %}
 
 **Validation.** `tofu fmt -check`, `tofu validate` and `tofu plan -refresh=false` passed on attempt {{ attempts }} (offline, providers from the local mirror, dummy credentials — plans never contact AWS).
