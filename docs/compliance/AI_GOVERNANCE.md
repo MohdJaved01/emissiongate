@@ -1,6 +1,6 @@
 # AI in EmissionGate
 
-As of version 0.6.2 and 28 December 2026. Not legal advice.
+As of version 0.7.0 and 28 December 2026. Not legal advice.
 
 ## Short version
 
