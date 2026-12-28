@@ -1,0 +1,14 @@
+name: Idea or question
+description: Something is missing, or not answered by the documentation
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This is public.** Leave out real plans, account ids, resource names, prices, customer names and tokens.
+        What is planned: [ENTERPRISE_READINESS.md](https://github.com/MohdJaved01/emissiongate/blob/main/docs/ENTERPRISE_READINESS.md).
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to do, and what is in the way?
+    validations:
+      required: true
