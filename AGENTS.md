@@ -255,6 +255,7 @@ Single test: `.venv/bin/pytest tests/unit/test_energy.py -k gpu -q`
 | Reviewer instructions | `docs/review/` |
 | Why a decision was made | `docs/adr/` |
 | Scans, exceptions, repository settings, incidents | `docs/MAINTAINING.md` |
+| Reasons, exit codes, limits, logs, metrics · what to do when the check is broken | `docs/OPERATIONS.md` · `docs/RUNBOOKS.md` |
 | Versions, the changelog, how a release is made | `CHANGELOG.md`, `docs/RELEASING.md` |
 | Licences and borrowed components | `THIRD_PARTY.md`, `third_party/` |
 | Privacy, legal and procurement pack; what may be claimed | `docs/compliance/` |

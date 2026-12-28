@@ -313,6 +313,34 @@ class GateSuggestion(Frozen):
 PlanSource = Literal["sandbox", "plan-json", "plan-pair"]
 
 
+# Why something was not evaluated, for programs: the sentence beside it can change, these only like
+# an exit code (ADR-0060, docs/OPERATIONS.md).
+NotEvaluated = Literal[
+    "plan_failed",  # OpenTofu does not plan it
+    "plan_unusable",  # a given plan file is refused
+    "plan_missing",  # a project changed, and there is no plan that is certainly its own
+    "unsafe_configuration",  # not planned, because of what is in the code
+    "no_configuration",  # a listed project has none
+    "unlisted_change",  # changed code that belongs to no listed project
+    "too_many_projects",
+    "ceiling",  # a budget of the policy
+    "low_coverage",  # fewer figures than the policy asks for
+    "nothing_quantifiable",
+    "several",  # projects, for different reasons
+]
+# Why a run has no result, or did not reach the pull request.
+Refused = Literal[
+    "configuration_refused",
+    "untrusted_input",
+    "evaluation_unusable",
+    "workflow_untrusted",
+    "head_moved",
+    "platform_unavailable",
+    "check_not_written",
+    "comment_not_written",
+]
+
+
 class ProjectResult(Frozen):
     """One root module of several that a pull request changes (GATE §3c)."""
 
@@ -320,6 +348,7 @@ class ProjectResult(Frozen):
     dir: str = ""  # from the top of the repository; "" for the top, or a plan made elsewhere
     workspace: str | None = None
     reason: str | None = None  # why it was not evaluated; None if it was
+    reason_code: NotEvaluated | None = None
 
 
 class GateResult(Frozen):
@@ -330,6 +359,7 @@ class GateResult(Frozen):
     net_kg_co2e_yr: float
     net_kg_co2e_yr_low: float
     net_kg_co2e_yr_high: float
+    reason_code: NotEvaluated | None = None  # also if only a part was not evaluated
     changes: list[ResourceChange]
     projections: list[Projection]
     suggestions: list[GateSuggestion]
@@ -488,6 +518,7 @@ class Evidence(Frozen):
     run_id: str
     created_at: datetime
     status: str
+    reason_code: NotEvaluated | Refused | None = None
     repo: str = ""
     pr_number: int = 0
     head_sha: str = ""

@@ -145,20 +145,24 @@ so is a node group without `instance_types`, although AWS has a default. A chang
 
 ## 5. Failure handling
 
+Each of these has a code, in the comment, the check, the evidence and the Action's output `reason`: [OPERATIONS.md](OPERATIONS.md#reasons).
+
 | Failure | Response | Check |
 |---|---|---|
 | a given plan file is missing, refused or incomplete | comment "not evaluated" with the reason; nothing from the plan is quoted | ❌ fail (`gate.not_evaluated_conclusion`) |
 | one of several projects cannot be planned or read | its section says why, the others are shown; an acknowledgement does not cover it | ❌ fail (`gate.not_evaluated_conclusion`), or "acknowledgement required" if the rest needs one |
-| plan fails on base or head | comment "not evaluated: plan failed", stderr tail in the ledger | pass (neutral) |
+| plan fails on base or head | comment "not evaluated" with OpenTofu's `Error:` lines, stderr tail in the ledger | ❌ fail (`gate.not_evaluated_conclusion`) |
 | instance type or region not in the factors file, or an accelerator without power figures (`inf`, `trn`, …) | resource listed as "not quantified"; coverage shown | follows thresholds on what was quantified |
 | no telemetry for a changed resource | treated as new: assumption band | as computed |
 | provider mirror missing in CI | job fails loudly — a configuration error, not a carbon result | fail |
-| GitHub API error posting the comment | 2 retries, then the job log carries the full comment | job result unchanged |
+| GitHub limits the gate, or does not answer | waits as GitHub says and tries again, at most 4 minutes in a run ([OPERATIONS.md](OPERATIONS.md#when-github-is-slow-limits-us-or-fails), ADR-0060) | — |
+| the comment could not be posted | the job log carries the full comment | unaffected; with `report: comment` the job ends with exit code 2 |
 | evaluate artefact missing, malformed, or for another commit or repository | publish refuses it, ledgered; no comment | ❌ fail (fail closed, as a crashed job did before) |
-| PR's current head is not the evaluated commit, or the PR lookup fails | nothing published (the newer push has its own run); ledgered | a required check stays pending |
+| PR's current head is not the evaluated commit | nothing published (the newer push has its own run); ledgered | a required check stays pending |
+| the PR cannot be looked up | nothing published; ledgered; exit code 2 | a required check stays pending |
 | PR changes anything under `.github/` | evaluation not trusted (the PR's own workflow files ran it); ledgered; no comment | ❌ fail — a maintainer merges workflow changes on their own |
 | PR targets a branch other than the default, or another open PR on the same commit does, or changes `.github/` | the check is per commit, so it cannot be trusted; ledgered; no comment | ❌ fail (ADR-0022) |
-| GitHub API error creating the check run | ledgered; a required check stays pending, so merge stays blocked | — |
+| the check could not be written | ledgered; the job ends with exit code 2, whatever the result is | an older check of this commit stays, or a required check stays pending |
 | the platform does not say who accepted, or whether they may | ledgered; nobody has accepted, and the comment says so | ❌ fail |
 | resource protected, or without a required tag | no suggestion, noted in the comment; it is still measured (ADR-0033) | unaffected |
 | suggestion fails its plan, or its plan does not have the effect the figure is for | suggestion dropped, noted in the ledger (ADR-0040); the next one is tried, at most 12 in a run (ADR-0062) | unaffected |

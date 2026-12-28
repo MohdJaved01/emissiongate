@@ -37,11 +37,13 @@ from emissiongate.contracts import (
     GateSuggestion,
     Load,
     NodeGroup,
+    NotEvaluated,
     PlanResult,
     PlanSource,
     PredictedMachine,
     Projection,
     ProjectResult,
+    Refused,
     Resource,
     ResourceChange,
     RunInputs,
@@ -196,6 +198,7 @@ class Outcome:
     options: list[Option] = field(default_factory=list)
     machines: list[PredictedMachine] = field(default_factory=list)  # to compare after deploy
     reason: str | None = None
+    code: NotEvaluated | None = None  # the same, for programs
     nothing: bool = False  # nothing changed at all, and nothing could have changed unseen
 
 
@@ -454,6 +457,14 @@ def _solve_u(factors: Factors, state: pj.UnitState, kg_target: float, u_gpu: flo
     return max(0.0, min(1.0, (kg_target - e0) / (e1 - e0)))
 
 
+def record_usage(ledger: Ledger, scm: Scm, state: str) -> None:
+    """How often the platform was asked, and how long its limits made the run wait (ADR-0060)."""
+    detail = {k: round(v, 1) for k, v in scm.usage.items()}
+    ledger.append(
+        state=state, kind="decision", agent="reporter", tool=f"{scm.kind}.usage", detail=detail
+    )
+
+
 def upsert(ledger: Ledger, scm: Scm, pr: int, comment: str, state: str) -> str | None:
     """The one sticky comment; an API error is ledgered and the comment stays in the job log."""
     try:
@@ -558,13 +569,18 @@ class Gate:
                 payload={"problem": str(exc)},
                 detail={"configuration_refused": True},
             )
-            self._seal(ledger, "refused")
+            self._seal(ledger, "refused", code="configuration_refused")
             raise
 
     def _seal(
-        self, ledger: Ledger, status: str, factors: Factors | None = None, head_sha: str = ""
+        self,
+        ledger: Ledger,
+        status: str,
+        factors: Factors | None = None,
+        head_sha: str = "",
+        code: NotEvaluated | Refused | None = None,
     ) -> None:
-        about = About(status, self.repo or "local", self.pr, head_sha)
+        about = About(status, self.repo or "local", self.pr, head_sha, code)
         evidence.seal(ledger, "evaluate", self.s, self.clock(), about, factors)
 
     def run(self) -> GateRun:
@@ -594,7 +610,7 @@ class Gate:
                 payload={"untrusted_inputs": untrusted},
                 detail={"untrusted_inputs": len(untrusted), "ci": True},
             )
-            self._seal(ledger, "refused")
+            self._seal(ledger, "refused", code="untrusted_input")
             raise UntrustedInput("; ".join(untrusted))
         return run_dir, ledger
 
@@ -618,6 +634,7 @@ class Gate:
             suppressions=s.suppressions(),
             config_sources=config_sources,
         )
+        c.notes += s.outdated
         if price_problem:
             c.notes.append(price_problem)
         if self.estate_dir is not None and not self.config_from_base:
@@ -704,7 +721,9 @@ class Gate:
         )
         trees = {"base": (base_dir, base_tree), "head": (head_dir, head_tree)}
         if len(selection.projects) > MAX_PLANS:
-            return finish([], reason=f"it changes more than {MAX_PLANS} projects")
+            return finish(
+                [], reason=f"it changes more than {MAX_PLANS} projects", code="too_many_projects"
+            )
         workers = min(WORKERS, os.cpu_count() or 1) if per_run else 1
         outcomes = []
         for some in batched(selection.projects, workers):
@@ -713,7 +732,9 @@ class Gate:
         if not reason:
             c.notes += _left_out(selection)
         suggestions = self._checked(c, cfg, outcomes, trees["head"][0], texts["head"])
-        return finish(outcomes, suggestions, reason=reason, told=bool(selection.orphans))
+        return finish(
+            outcomes, suggestions, reason, "unlisted_change", told=bool(selection.orphans)
+        )
 
     def _planned(
         self,
@@ -767,8 +788,8 @@ class Gate:
     ) -> Outcome | dict[str, tf.Workspace]:
         """A workspace for each side that has the project; an outcome if it must not be planned."""
 
-        def refuse(reason: str) -> Outcome:
-            return Outcome(project, reason=reason)
+        def refuse(code: NotEvaluated, reason: str) -> Outcome:
+            return Outcome(project, reason=reason, code=code)
 
         # Refused tree entries (symlinks, submodules) and every file OpenTofu loads, in every
         # directory the project uses, go through the screen (THREAT_MODEL B1). The other files are
@@ -790,9 +811,10 @@ class Gate:
         try:
             c.budget.check()  # each project copies the code and plans twice
         except BudgetExceeded as exc:
-            return refuse(f"ceiling {exc.ceiling}")
+            return refuse("ceiling", f"ceiling {exc.ceiling}")
         if not sides and not unsafe:
-            return refuse(f"there is no configuration in {project.dir or 'the top directory'}")
+            where = project.dir or "the top directory"
+            return refuse("no_configuration", f"there is no configuration in {where}")
         if unsafe:
             c.ledger.append(
                 state=STATE,
@@ -801,7 +823,8 @@ class Gate:
                 payload={"problems": unsafe},
                 detail={"not_planned": True, "problems": len(unsafe), **named},
             )
-            return refuse("configuration not planned for safety: " + "; ".join(unsafe[:3]))
+            why = "configuration not planned for safety: " + "; ".join(unsafe[:3])
+            return refuse("unsafe_configuration", why)
 
         spaces = {
             side: stack.enter_context(self._workspace(cfg, trees[side][0], project, own_data))
@@ -820,7 +843,8 @@ class Gate:
                     payload={"side": side, "error": str(exc)},
                     detail={"side": side, "offline_override_failed": True, **named},
                 )
-                return refuse(f"the {side} configuration cannot be planned offline")
+                why = f"the {side} configuration cannot be planned offline"
+                return refuse("unsafe_configuration", why)
             c.ledger.append(
                 state=STATE,
                 kind="tool_call",
@@ -844,7 +868,7 @@ class Gate:
         plans: dict[str, tuple[tf.Workspace, Future]],
     ) -> Outcome:
         named = {"project": project.name} if project.name else {}
-        failed: dict[str, str] = {}
+        failed: list[tuple[str, NotEvaluated]] = []
         found: dict[str, dict] = {}
         for side, (ws, job) in plans.items():  # both ran, so both are recorded
             error, plan = "plan failed", None
@@ -854,7 +878,7 @@ class Gate:
             except tf.TofuError as exc:
                 error = str(exc)
             except BudgetExceeded as exc:
-                failed[side] = f"ceiling {exc.ceiling}"
+                failed.append((f"ceiling {exc.ceiling}", "ceiling"))
                 continue
             finally:
                 _ledger_history(c, ws, 0, "diff_collector", side=side, **named)
@@ -866,11 +890,11 @@ class Gate:
                     payload={"side": side, "stderr_tail": error},
                     detail={"side": side, "plan_failed": True, **named},
                 )
-                failed[side] = _short(side, error)
+                failed.append((_short(side, error), "plan_failed"))
             else:
                 found[side] = plan
         if failed:
-            return Outcome(project, reason=next(iter(failed.values())))
+            return Outcome(project, reason=failed[0][0], code=failed[0][1])
         views = {side: diff_collector.view(planjson.Side(())) for side in ("base", "head")}
         for side, plan in found.items():
             try:
@@ -942,7 +966,8 @@ class Gate:
             detail={"side": side, "plan_refused": True, "reason": why, "project": project.name},
         )
         name = "plan" if side == "plan" else f"{side} plan"
-        return Outcome(project, reason=f"the {name} cannot be used: {why}")
+        reason = f"the {name} cannot be used: {why}"
+        return Outcome(project, reason=reason, code="plan_unusable")
 
     def _from_plans(
         self, c: _Ctx, s: Settings, plans: PlanFiles, finish: Callable[..., GateRun]
@@ -963,7 +988,8 @@ class Gate:
         if not several and len(need) > 1:
             names = ", ".join(p.name for p in need[:5]) + (", ..." if len(need) > 5 else "")
             why = f"there is one plan, and {len(need)} projects changed ({names})"
-            return finish([], reason=f"{why}; give a directory with a plan for each")
+            why = f"{why}; give a directory with a plan for each"
+            return finish([], reason=why, code="plan_missing")
         if not several:
             listed = {"": need[0]} if need else {}
         else:
@@ -978,8 +1004,10 @@ class Gate:
         if several:
             given = {n for n, _ in sets}
             missing = [p for p in need if p.stem not in given]
-            outcomes += [Outcome(p, reason="there is no plan for it") for p in missing]
-        return finish(outcomes, reason=c.unseen, told=c.left_out)
+            outcomes += [
+                Outcome(p, reason="there is no plan for it", code="plan_missing") for p in missing
+            ]
+        return finish(outcomes, reason=c.unseen, code="unlisted_change", told=c.left_out)
 
     def _is_of(self, c: _Ctx, found: diff_collector.Comparison, folder: str) -> bool:
         return any(locate.declares(f, found.config, folder) for f in (c.head_files, c.base_files))
@@ -1039,7 +1067,7 @@ class Gate:
                     state = locate.with_regions(planjson.planned(doc), code, planned)
                     views.append(diff_collector.view(state))
             except BudgetExceeded as exc:
-                return Outcome(project, reason=f"ceiling {exc.ceiling}")
+                return Outcome(project, reason=f"ceiling {exc.ceiling}", code="ceiling")
             except (planjson.PlanError, OSError, RecursionError) as exc:
                 return self._unreadable(c, project, side, exc)
         try:
@@ -1050,7 +1078,8 @@ class Gate:
             fits = [d for d in (project.dir, *others) if self._is_of(c, found, d)]
             if fits != [project.dir]:
                 why = "it is not certain that this is its plan"
-                return Outcome(project, reason=f"{why}; give a directory with {project.stem}.json")
+                why = f"{why}; give a directory with {project.stem}.json"
+                return Outcome(project, reason=why, code="plan_missing")
         units = found.before | found.after
         moved = {units[ch.address].group for ch in found.changes if ch.carbon_relevant} & drifted
         if moved:
@@ -1527,9 +1556,11 @@ class Gate:
             outcomes: list[Outcome],
             suggestions: Sequence[GateSuggestion] = (),
             reason: str | None = None,
+            code: NotEvaluated | None = None,
             told: bool = False,
         ) -> GateRun:
-            """`reason`: why the whole result is not evaluated. `told`: there is a note to show."""
+            """`reason`: why the whole result is not evaluated, and `code` is what it then is.
+            `told`: there is a note to show."""
             return self._finish(
                 c,
                 run_dir,
@@ -1541,6 +1572,7 @@ class Gate:
                 outcomes,
                 list(suggestions),
                 reason,
+                code if reason else None,
                 told,
             )
 
@@ -1558,6 +1590,7 @@ class Gate:
         outcomes: list[Outcome],
         suggestions: list[GateSuggestion],
         reason: str | None,
+        code: NotEvaluated | None,
         told: bool,
     ) -> GateRun:
         gate_cfg = c.policy.gate
@@ -1570,7 +1603,8 @@ class Gate:
             machines += [x.model_copy(update=name) for x in o.machines]
         failed = [o for o in outcomes if o.reason]
         if failed and not reason:
-            reason = failed[0].reason
+            reason, codes = failed[0].reason, {o.code for o in failed}
+            code = failed[0].code if len(codes) == 1 else "several"
             if failed[0].project.name:
                 reason = f"{len(failed)} of {len(outcomes)} projects could not be evaluated"
         no_comment = not reason and not told and all(o.nothing for o in outcomes)
@@ -1582,6 +1616,7 @@ class Gate:
             base_sha=base_sha,
             head_sha=head_sha,
             status="not_evaluated",  # until the verdict below
+            reason_code=code,
             net_kg_co2e_yr=0.0,
             net_kg_co2e_yr_low=0.0,
             net_kg_co2e_yr_high=0.0,
@@ -1594,6 +1629,7 @@ class Gate:
                     dir=o.project.dir,
                     workspace=o.project.workspace,
                     reason=o.reason,
+                    reason_code=o.code,
                 )
                 for o in outcomes
                 if o.project.name
@@ -1671,6 +1707,8 @@ class Gate:
         url = None
         if comment and self.scm is not None and self.pr:
             url = upsert(c.ledger, self.scm, self.pr, comment, status.upper())
+        if self.scm is not None:
+            record_usage(c.ledger, self.scm, status.upper())
         c.ledger.append(
             state=status.upper(),
             kind="transition",
@@ -1681,7 +1719,7 @@ class Gate:
                 "high": result.net_kg_co2e_yr_high,
             },
         )
-        self._seal(c.ledger, status, c.factors, head_sha)
+        self._seal(c.ledger, status, c.factors, head_sha, result.reason_code)
         failing = conclusion(status, gate_cfg) == "failure"
         exit_code = 1 if failing and self.scm is not None else 0
         return GateRun(result, comment, run_dir, exit_code, url, c.notes, failing)

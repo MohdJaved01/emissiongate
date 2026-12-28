@@ -9,11 +9,9 @@ parsed, never run, and no path in them leaves the directory.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 import shutil
-from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -32,6 +30,8 @@ from emissiongate.contracts import (
     GateEvaluation,
     GatePrediction,
     GateResult,
+    NotEvaluated,
+    Refused,
     RunInputs,
 )
 from emissiongate.core import ledger as ledgers
@@ -67,6 +67,7 @@ class About:
     repo: str = ""
     pr: int = 0
     head_sha: str = ""
+    code: NotEvaluated | Refused | None = None
 
 
 def write(path: Path, model: BaseModel) -> None:
@@ -78,13 +79,13 @@ def files(folder: Path, names: tuple[str, ...] | None = None) -> list[EvidenceFi
     tops = sorted(folder.iterdir()) if names is None else [folder / n for n in names]
     found = [f for top in tops for f in (sorted(top.rglob("*")) if top.is_dir() else [top])]
     return [
-        EvidenceFile(path=name, sha256=_sha(f), bytes=f.stat().st_size)
+        EvidenceFile(path=name, sha256=sha256(f), bytes=f.stat().st_size)
         for f in found
         if f.is_file() and (name := f.relative_to(folder).as_posix()) != EVIDENCE
     ]
 
 
-def _sha(path: Path) -> str:
+def sha256(path: Path) -> str:
     whole = hashlib.sha256()
     with path.open("rb") as fh:
         while chunk := fh.read(1 << 20):
@@ -122,6 +123,7 @@ def seal(
         run_id=ledger.run_id,
         created_at=now,
         status=about.status,
+        reason_code=about.code,
         repo=about.repo,
         pr_number=about.pr,
         head_sha=about.head_sha,
@@ -169,11 +171,11 @@ def keep_evaluation(run_dir: Path, evaluation: Path) -> str | None:
         of = checked.evidence
         if of.kind != "evaluate" or of.pseudonymised_from is not None:
             raise EvidenceError("its record is not that of an evaluate run")
-        _events(kept)
-        models = {INPUTS: RunInputs, RESULT: GateResult, "prediction.json": GatePrediction}
-        for name, model in models.items():
+        events(kept)
+        schemas = {INPUTS: RunInputs, RESULT: GateResult, "prediction.json": GatePrediction}
+        for name, schema in schemas.items():
             if name != "prediction.json" or (kept / name).exists():
-                _model(kept / name, model)
+                model(kept / name, schema)
     except (EvidenceError, OSError, RecursionError) as exc:
         # All of it was made here a moment ago.
         shutil.rmtree(kept)
@@ -212,7 +214,7 @@ def _json(path: Path) -> bytes:
     return path.read_bytes()
 
 
-def _model[M: BaseModel](path: Path, model: type[M]) -> M:
+def model[M: BaseModel](path: Path, model: type[M]) -> M:
     try:
         return model.model_validate_json(_json(path))
     except ValidationError as exc:
@@ -224,7 +226,7 @@ def _model[M: BaseModel](path: Path, model: type[M]) -> M:
 
 
 def read(folder: Path) -> Evidence:
-    return _model(folder / EVIDENCE, Evidence)
+    return model(folder / EVIDENCE, Evidence)
 
 
 @dataclass(frozen=True)
@@ -247,7 +249,7 @@ def _unreadable(here: Path, name: str, exc: OSError, windows: bool = os.name == 
 
 def _same(here: Path, listed: EvidenceFile) -> bool:
     try:
-        return here.stat().st_size == listed.bytes and _sha(here) == listed.sha256
+        return here.stat().st_size == listed.bytes and sha256(here) == listed.sha256
     except OSError as exc:  # it is there, but cannot be opened: that says nothing about an edit
         raise EvidenceError(_unreadable(here, listed.path, exc)) from None
 
@@ -288,7 +290,7 @@ def check(folder: Path) -> Checked:
     if f"{KEPT}/{EVIDENCE}" in there:
         inner = check(folder / KEPT)
         problems += [f"the evaluation: {x}" for x in inner.problems]
-    return Checked(found, _sha(folder / EVIDENCE), tuple(problems), inner)
+    return Checked(found, sha256(folder / EVIDENCE), tuple(problems), inner)
 
 
 @dataclass
@@ -316,7 +318,7 @@ def _replay(folder: Path, factors: Factors) -> Replayed:
         raise EvidenceError(f"this run published no result ({found.status})")
     if found.kind not in ("evaluate", "publish"):
         raise EvidenceError(f"only a run of the gate can be replayed, and this is a {found.kind}")
-    inputs, result = _model(folder / INPUTS, RunInputs), _model(folder / RESULT, GateResult)
+    inputs, result = model(folder / INPUTS, RunInputs), model(folder / RESULT, GateResult)
     for run in (inputs, found.engine):
         same = (run.methodology_version, run.factors_sha256)
         if same != (METHODOLOGY_VERSION, factors.sha256):
@@ -335,18 +337,16 @@ def _replay(folder: Path, factors: Factors) -> Replayed:
         raise EvidenceError(found.without_evaluation)
     if not (of / EVALUATION).is_file():
         raise EvidenceError("the evaluation is not beside it")
-    ev = _model(of / EVALUATION, GateEvaluation)
+    ev = model(of / EVALUATION, GateEvaluation)
     out = Replayed(result.status, result.net_kg_co2e_yr)
-    events = _events(folder)
+    told = events(folder)
     published = found.kind == "publish"
-    out.differences += replay.publication(
-        inputs, ev, result, events, policy.gate, published, copied
-    )
+    out.differences += replay.publication(inputs, ev, result, told, policy.gate, published, copied)
     if copied and (result.accepted_by or result.not_accepted):
         out.notes.append("the reasons are not in this copy, so they were not judged again")
     if found.kind == "publish":
-        used = [e["detail"] for e in events if e["tool"] == "artefact.read_evaluation"]
-        if not copied and [d.get("sha256") for d in used] != [_sha(of / EVALUATION)]:
+        used = [e["detail"] for e in told if e["tool"] == "artefact.read_evaluation"]
+        if not copied and [d.get("sha256") for d in used] != [sha256(of / EVALUATION)]:
             out.differences.append("the evaluation is not the one that was read")
         if not (of / INPUTS).is_file():
             if out.differences:
@@ -354,7 +354,7 @@ def _replay(folder: Path, factors: Factors) -> Replayed:
             raise EvidenceError(
                 "the evaluate run left no usable record, so its figures cannot be made again"
             )
-        inputs = _model(of / INPUTS, RunInputs)
+        inputs = model(of / INPUTS, RunInputs)
         try:
             theirs = Policy.from_docs(inputs.policy, inputs.suppressions).gate
         except PolicyError as exc:
@@ -386,37 +386,8 @@ def _replay(folder: Path, factors: Factors) -> Replayed:
     return out
 
 
-def _events(folder: Path) -> list[dict]:
+def events(folder: Path) -> list[dict]:
     try:
         return ledgers.rows(folder / LEDGER)
     except LedgerReadError as exc:
         raise EvidenceError(str(exc)) from None
-
-
-def lines(folder: Path) -> Iterator[str]:
-    """One JSON object per line, for a log system: the run first, then every event of its ledger."""
-    found = read(folder)
-    run = {
-        "type": "emissiongate.run",
-        "evidence_sha256": _sha(folder / EVIDENCE),
-        **found.model_dump(mode="json", exclude={"files", "inputs"}),
-    }
-    if (folder / RESULT).is_file():
-        r = _model(folder / RESULT, GateResult)
-        run |= {
-            "net_kg_co2e_yr": r.net_kg_co2e_yr,
-            "accepted_by": r.accepted_by,
-            "accepted_how": r.accepted_how,
-            "accepted_reason": r.accepted_reason,
-        }
-    yield json.dumps(run, sort_keys=True)
-    for event in _events(folder):
-        yield json.dumps(
-            {
-                "type": "emissiongate.event",
-                "repo": found.repo,
-                "pr_number": found.pr_number,
-                **event,
-            },
-            sort_keys=True,
-        )

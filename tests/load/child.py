@@ -7,6 +7,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from typing import ClassVar
 
 from emissiongate.config import load_settings
 from emissiongate.orchestrator.gate import Gate, PlanFiles
@@ -18,6 +19,7 @@ BASE, HEAD, REPO = "b" * 40, "a" * 40, "owner/large"
 
 class Platform:
     kind = "stand-in"
+    usage: ClassVar[dict[str, float]] = {}
 
     def __init__(self) -> None:
         self.comment = self.summary = ""
@@ -38,7 +40,7 @@ class Platform:
         self.comment = body
         return "https://example.invalid/comment"
 
-    def set_check(self, head_sha, name, conclusion, title, summary, annotations=()) -> str:
+    def set_check(self, sha, name, conclusion, title, summary, annotations=(), run_id="") -> str:
         self.summary = summary
         return "https://example.invalid/check"
 

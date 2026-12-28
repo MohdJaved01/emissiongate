@@ -24,7 +24,8 @@ For maintainers. Why it works this way: [ADR-0035](adr/0035-release-pipeline.md)
 
    The `release` workflow refuses the tag if the version, changelog, image and commit do not agree, if CI has
    not passed, or if the image is not public or not from the `image` workflow. Otherwise it publishes the release.
-5. **Examples.** In a third pull request, put the release's commit SHA and version in `examples/workflows/`, `LOCAL.md`,
+5. **Compatibility.** For a new minor version, add its folder to `tests/compat/`, as the text in `tests/compat/make.py` says ([ADR-0063](adr/0063-upgrades.md)).
+6. **Examples.** In a third pull request, put the release's commit SHA and version in `examples/workflows/`, `LOCAL.md`,
    `PLAN_JSON.md` and `CONFIGURATION.md`.
 
 If a step fails, fix it on `main` and start again from step 1 with the next version. A published release and its

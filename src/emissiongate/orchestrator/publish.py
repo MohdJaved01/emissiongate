@@ -28,6 +28,7 @@ import dataclasses
 import hashlib
 import json
 import math
+import secrets
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -39,7 +40,7 @@ from pydantic import ValidationError
 
 from emissiongate.agents import reporter
 from emissiongate.config import Settings
-from emissiongate.contracts import GateEvaluation, RunInputs
+from emissiongate.contracts import GateEvaluation, NotEvaluated, Refused, RunInputs
 from emissiongate.core import approval, locate, replay
 from emissiongate.core.consumer import ConfigError
 from emissiongate.core.factors import FACTORS_FILE, Factors
@@ -51,7 +52,7 @@ from emissiongate.orchestrator import evidence
 from emissiongate.orchestrator.acceptance import accept
 from emissiongate.orchestrator.configuration import trusted_settings
 from emissiongate.orchestrator.evidence import About
-from emissiongate.orchestrator.gate import upsert
+from emissiongate.orchestrator.gate import record_usage, upsert
 from emissiongate.tools.scm import MARKER, Annotation, ChangedFile, PullRequest, Scm, ScmError
 
 STATE = "PUBLISHING"
@@ -109,6 +110,7 @@ class PublishRun:
     url: str | None = None
     check_url: str | None = None
     problem: str | None = None
+    code: NotEvaluated | Refused | None = None
 
 
 def find_evaluation(artefact: Path) -> Path:
@@ -208,6 +210,8 @@ class Publisher:
         self.report = report
         self._pr_pull: PullRequest | None = None
         self._files: dict[int, list[ChangedFile]] = {}
+        self._nonce = secrets.token_hex(8)  # finds this run's own check again, and no other
+        self._unwritten: Refused | None = None  # what the platform did not take
         self.config_repo, self.config_ref = config_repo, config_ref
         self.clock = clock
 
@@ -216,10 +220,39 @@ class Publisher:
             return self._run(Path(tmp))
 
     def _seal(
-        self, ledger: Ledger, status: str, factors: Factors | None = None, pr: int = 0
+        self,
+        ledger: Ledger,
+        status: str,
+        factors: Factors | None = None,
+        pr: int = 0,
+        code: NotEvaluated | Refused | None = None,
     ) -> None:
-        about = About(status, self.repo, pr or self.pr, self.head_sha)
+        code = self._unwritten or code
+        about = About(status, self.repo, pr or self.pr, self.head_sha, code)
         evidence.seal(ledger, "publish", self.s, self.clock(), about, factors)
+
+    def _exit(self, code: int) -> int:
+        """2 when the platform did not take the result: the check then says nothing, or something
+        old, and only this job's own result can tell (ADR-0060)."""
+        return 2 if self._unwritten else code
+
+    def _refuse(
+        self,
+        ledger: Ledger,
+        run_dir: Path,
+        code: Refused,
+        problem: str,
+        shown: tuple[str, str],
+        factors: Factors | None = None,
+        pr: int = 0,
+    ) -> PublishRun:
+        """A check that fails and says why, with no figure and no verdict."""
+        check_url = self._check(ledger, "failure", *shown, "REFUSED")
+        record_usage(ledger, self.scm, "REFUSED")
+        self._seal(ledger, "refused", factors, pr, code)
+        return PublishRun(
+            None, "failure", None, run_dir, self._exit(1), None, check_url, problem, code
+        )
 
     def _bind(self, ev: GateEvaluation) -> None:
         r = ev.result
@@ -247,16 +280,23 @@ class Publisher:
             return None
         try:
             url = self.scm.set_check(
-                self.head_sha, CHECK_NAME, outcome, title, summary, annotations
+                self.head_sha,
+                CHECK_NAME,
+                outcome,
+                title,
+                summary,
+                annotations,
+                run_id=f"{ledger.run_id}-{self._nonce}",
             )
         except ScmError as exc:
+            self._unwritten = "check_not_written"
             # No check run: a required check stays pending, so the PR stays blocked (fail closed).
             ledger.append(
                 state=state,
                 kind="fallback",
                 agent="reporter",
                 tool=f"{self.scm.kind}.set_check",
-                detail={"reason": str(exc)[:300], "conclusion": outcome},
+                detail={"reason": str(exc)[:300], "code": exc.code, "conclusion": outcome},
             )
             return None
         ledger.append(
@@ -283,17 +323,19 @@ class Publisher:
                 if p.open and p.head_sha == self.head_sha
             ]
         except ScmError as exc:
+            self._unwritten = "comment_not_written"
             ledger.append(
                 state="REFUSED",
                 kind="fallback",
                 agent="reporter",
                 tool=f"{self.scm.kind}.commit_pulls",
-                detail={"reason": str(exc)[:300]},
+                detail={"reason": str(exc)[:300], "code": exc.code},
             )
             return
         for p in pulls:
             body = f"{MARKER}\n## ❌ EmissionGate: {title}\n\n{summary}\n"
-            upsert(ledger, self.scm, p.number, body, "REFUSED")
+            if upsert(ledger, self.scm, p.number, body, "REFUSED") is None:
+                self._unwritten = "comment_not_written"
 
     def _pull(self, ledger: Ledger, pr: int) -> PullRequest | None:
         """The pull request, or None when the API call fails (ledgered either way)."""
@@ -305,7 +347,7 @@ class Publisher:
                 kind="fallback",
                 agent="reporter",
                 tool=f"{self.scm.kind}.pull",
-                detail={"pr": pr, "reason": str(exc)[:300]},
+                detail={"pr": pr, "reason": str(exc)[:300], "code": exc.code},
             )
             return None
         ledger.append(
@@ -321,7 +363,7 @@ class Publisher:
         )
         return pull
 
-    def _files_problem(self, ledger: Ledger, pull: PullRequest) -> str | None:
+    def _files_problem(self, ledger: Ledger, pull: PullRequest) -> tuple[Refused, str] | None:
         """Why this PR could have rewritten its evaluate job (it changes `.github/`), or None."""
         pr = pull.number
         try:
@@ -332,9 +374,11 @@ class Publisher:
                 kind="fallback",
                 agent="reporter",
                 tool=f"{self.scm.kind}.pull_files",
-                detail={"pr": pr, "reason": str(exc)[:300]},
+                detail={"pr": pr, "reason": str(exc)[:300], "code": exc.code},
             )
-            return f"could not list the files of #{pr} to confirm its workflows are unchanged"
+            why = f"could not list the files of #{pr} to confirm its workflows are unchanged"
+            # Too many files to list is the pull request's doing, not the platform's.
+            return "workflow_untrusted" if exc.code == "incomplete" else "platform_unavailable", why
         names = {n for f in files for n in (f.path, f.previous_path) if n}
         hits = sorted(n for n in names if n.startswith(TRUSTED_ONLY))
         ledger.append(
@@ -345,13 +389,14 @@ class Publisher:
             detail={"pr": pr, "files": len(files), "trusted_paths_changed": len(hits)},
         )
         if pull.changed_files is not None and len(files) < pull.changed_files:
-            return f"#{pr} changes {pull.changed_files} files and only {len(files)} are listed"
+            why = f"#{pr} changes {pull.changed_files} files and only {len(files)} are listed"
+            return "workflow_untrusted", why
         self._files[pr] = files
         if hits:
-            return f"#{pr} changes " + ", ".join(hits[:5])
+            return "workflow_untrusted", f"#{pr} changes " + ", ".join(hits[:5])
         return None
 
-    def _untrusted(self, ledger: Ledger, pr: int) -> str | None:
+    def _untrusted(self, ledger: Ledger, pr: int) -> tuple[Refused, str] | None:
         """Why the check on this commit cannot be trusted, or None (THREAT_MODEL B5).
 
         A check run belongs to a commit, not a pull request, so every open PR whose head is this
@@ -367,9 +412,9 @@ class Publisher:
                 kind="fallback",
                 agent="reporter",
                 tool=f"{self.scm.kind}.commit_pulls",
-                detail={"reason": str(exc)[:300]},
+                detail={"reason": str(exc)[:300], "code": exc.code},
             )
-            return "could not list the pull requests on this commit"
+            return "platform_unavailable", "could not list the pull requests on this commit"
         for item in listed:
             if item.number != pr and item.open and item.head_sha == self.head_sha:
                 others.append(item.number)
@@ -383,9 +428,10 @@ class Publisher:
         for number in [pr, *sorted(others)]:
             pull = self._pr_pull if number == pr else self._pull(ledger, number)
             if pull is None:
-                return f"could not read #{number}"
+                return "platform_unavailable", f"could not read #{number}"
             if pull.base_ref != self.base_branch:
-                return f"#{number} targets {pull.base_ref[:100]!r}, not the default branch"
+                why = f"#{number} targets {pull.base_ref[:100]!r}, not the default branch"
+                return "workflow_untrusted", why
             problem = self._files_problem(ledger, pull)
             if problem:
                 return problem
@@ -409,10 +455,8 @@ class Publisher:
                 payload={"problem": str(exc)},
                 detail={"configuration_refused": True},
             )
-            title, summary = reporter.check_configuration(str(exc))
-            check_url = self._check(ledger, "failure", title, summary, "REFUSED")
-            self._seal(ledger, "refused")
-            return PublishRun(None, "failure", None, run_dir, 1, None, check_url, str(exc))
+            shown = reporter.check_configuration(str(exc))
+            return self._refuse(ledger, run_dir, "configuration_refused", str(exc), shown)
         ledger.append(
             state=STATE,
             kind="transition",
@@ -438,10 +482,8 @@ class Publisher:
                 payload={"problem": str(exc)},
                 detail={"invalid_evaluation": True, "problem": str(exc)[:300]},
             )
-            title, summary = reporter.check_unusable()
-            check_url = self._check(ledger, "failure", title, summary, "REFUSED")
-            self._seal(ledger, "refused", factors)
-            return PublishRun(None, "failure", None, run_dir, 1, None, check_url, str(exc))
+            shown = reporter.check_unusable()
+            return self._refuse(ledger, run_dir, "evaluation_unusable", str(exc), shown, factors)
         read = ledger.append(
             state=STATE,
             kind="tool_call",
@@ -480,28 +522,41 @@ class Publisher:
         if self._pr_pull is None or self._pr_pull.head_sha != self.head_sha:
             # Stale (a newer push has its own run) or unconfirmable: publish nothing, so a required
             # check stays pending rather than trusting an evaluation tied to no confirmed PR.
+            record_usage(ledger, self.scm, STATE)
             ledger.append(
                 state="STALE",
                 kind="transition",
                 detail={"pr": pr, "published": False},
             )
-            self._seal(ledger, "stale", factors, pr)
+            if self._pr_pull is None:  # not the same as a newer push, which has its own run
+                self._unwritten = "platform_unavailable"
+                self._seal(ledger, "refused", factors, pr)
+            else:
+                self._seal(ledger, "stale", factors, pr, "head_moved")
             return PublishRun(
-                None, "none", None, run_dir, 0, problem="pull request head not confirmed"
+                None,
+                "none",
+                None,
+                run_dir,
+                self._exit(0),
+                problem="pull request head not confirmed",
+                code=self._unwritten or "head_moved",
             )
         touched = self._untrusted(ledger, pr)
         if touched:
+            code, why = touched
             # A pull_request run uses the PR's own workflow files (and the check is per commit).
             ledger.append(
                 state="REFUSED",
                 kind="error",
                 agent="reporter",
-                detail={"untrusted_workflow": True, "problem": touched[:300]},
+                detail={"untrusted_workflow": True, "problem": why[:300], "code": code},
             )
-            title, summary = reporter.check_untrusted_workflow(touched)
-            check_url = self._check(ledger, "failure", title, summary, "REFUSED")
-            self._seal(ledger, "refused", factors, pr)
-            return PublishRun(None, "failure", None, run_dir, 1, None, check_url, touched)
+            unknown = code == "platform_unavailable"
+            shown = (reporter.check_unconfirmed if unknown else reporter.check_untrusted_workflow)(
+                why
+            )
+            return self._refuse(ledger, run_dir, code, why, shown, factors, pr)
         gate_cfg = policy.gate
         try:
             judged = replay.judged(ev, gate_cfg)
@@ -512,10 +567,10 @@ class Publisher:
                 agent="reporter",
                 detail={"verdict_error": True, "problem": str(exc)[:300]},
             )
-            title, summary = reporter.check_unusable()
-            check_url = self._check(ledger, "failure", title, summary, "REFUSED")
-            self._seal(ledger, "refused", factors, pr)
-            return PublishRun(None, "failure", None, run_dir, 1, None, check_url, str(exc))
+            shown = reporter.check_unusable()
+            return self._refuse(
+                ledger, run_dir, "evaluation_unusable", str(exc), shown, factors, pr
+            )
         reason = judged.reason
         notes = replay.notes(ev, reporter.assumptions_differ(ev.result, gate_cfg))
         # This job's own setting, never the artefact's.
@@ -549,6 +604,8 @@ class Publisher:
         url = None
         if comment and self.report != "check-run":
             url = upsert(ledger, self.scm, pr, comment, status.upper())
+            if url is None and self.report == "comment":  # then nothing else says it
+                self._unwritten = "comment_not_written"
         outcome = conclusion(status, gate_cfg)
         title, summary = reporter.check_output(
             result,
@@ -565,6 +622,7 @@ class Publisher:
             result, ev.sources, added, outcome, gate_cfg, factors, run_id
         )
         check_url = self._check(ledger, outcome, title, summary, status.upper(), annotations)
+        record_usage(ledger, self.scm, status.upper())
         ledger.append(
             state=status.upper(),
             kind="transition",
@@ -576,6 +634,7 @@ class Publisher:
                 "high": result.net_kg_co2e_yr_high,
             },
         )
-        self._seal(ledger, status, factors, pr)
-        exit_code = 1 if outcome == "failure" else 0
-        return PublishRun(status, outcome, comment, run_dir, exit_code, url, check_url)
+        self._seal(ledger, status, factors, pr, result.reason_code)
+        exit_code = self._exit(1 if outcome == "failure" else 0)
+        code = self._unwritten or result.reason_code
+        return PublishRun(status, outcome, comment, run_dir, exit_code, url, check_url, code=code)

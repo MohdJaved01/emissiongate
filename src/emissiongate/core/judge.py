@@ -23,12 +23,15 @@ def judge(result: GateResult, gate_cfg: dict, reason: str | None, whole: bool = 
     was not, whatever the reason says. Raises `ValueError` like `verdict`."""
     projections = list(result.projections)
     dirs = approval.directories(result)
-    reason = reason or coverage_gap(projections, gate_cfg)
+    code = result.reason_code if reason else None
+    if not reason and (reason := coverage_gap(projections, gate_cfg)):
+        code = "low_coverage"
     prior = "pass" if whole and not reason else "not_evaluated"
     status, why, totals = verdict(prior, projections, gate_cfg, dirs)
     judged = result.model_copy(
         update={
             "status": status,
+            "reason_code": "nothing_quantifiable" if why else code,
             "net_kg_co2e_yr": totals.net,
             "net_kg_co2e_yr_low": totals.low,
             "net_kg_co2e_yr_high": totals.high,

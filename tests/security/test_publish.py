@@ -15,7 +15,9 @@ from pathlib import Path
 import httpx
 import pytest
 import respx
+from typer.testing import CliRunner
 
+from emissiongate.cli import app
 from emissiongate.config import PACKAGE_DATA, load_settings
 from emissiongate.contracts import GateEvaluation, GateResult, Projection, ResourceChange
 from emissiongate.core.ledger import Ledger
@@ -1190,3 +1192,88 @@ def test_a_forged_rule_is_not_shown(tmp_path: Path) -> None:
     ]
     _publish(tmp_path, _artefact(tmp_path, doc))
     assert "<img" not in api.comments[0] and "that the rule" not in api.comments[0]
+
+
+def _reason(run) -> str | None:
+    """As the Action reads it."""
+    out = CliRunner().invoke(
+        app, ["gate-outputs", "--result", str(run.run_dir / "gate_result.json")]
+    )
+    assert out.exit_code == 0, out.output
+    return next(ln[7:] for ln in out.stdout.splitlines() if ln.startswith("reason="))
+
+
+@pytest.fixture
+def no_wait(monkeypatch) -> None:
+    monkeypatch.setattr("emissiongate.tools.scm.github.time.sleep", lambda s: None)
+
+
+@respx.mock
+@pytest.mark.parametrize("after", [1.0, 150.0])
+def test_a_check_that_could_not_be_written_is_never_a_pass(tmp_path: Path, no_wait, after) -> None:
+    """The commit may still show an older check, so the job itself has to fail (ADR-0060)."""
+    Api(check_status=503)
+    respx.get(f"{BASE}/commits/{HEAD}/check-runs").mock(return_value=httpx.Response(503))
+    run = _publish(tmp_path, _artefact(tmp_path, _evaluation(after=after)))
+    assert (run.exit_code, run.check_url, run.code) == (2, None, "check_not_written")
+    assert _reason(run) == "check_not_written"
+
+
+@respx.mock
+def test_when_github_is_down_nothing_is_published_and_the_job_fails(tmp_path, no_wait) -> None:
+    api = Api()
+    respx.get(f"{BASE}/pulls/7").mock(return_value=httpx.Response(503))
+    run = _publish(tmp_path, _artefact(tmp_path, _evaluation(after=1.0)))
+    assert (run.status, run.exit_code) == (None, 2) and not api.checks and not api.comments
+    assert _reason(run) == "platform_unavailable"
+
+
+@respx.mock
+def test_a_newer_push_is_no_failure(tmp_path: Path) -> None:
+    api = Api(pr_head="c" * 40)
+    run = _publish(tmp_path, _artefact(tmp_path, _evaluation()))
+    assert run.exit_code == 0 and not api.checks and _reason(run) == "head_moved"
+
+
+@respx.mock
+def test_what_cannot_be_confirmed_fails_the_check_and_says_so(tmp_path: Path, no_wait) -> None:
+    api = Api()
+    respx.get(f"{BASE}/pulls/7/files").mock(side_effect=httpx.ReadTimeout("x"))
+    run = _publish(tmp_path, _artefact(tmp_path, _evaluation(after=1.0)))
+    assert api.checks[0]["conclusion"] == "failure" and run.exit_code == 1
+    assert api.checks[0]["output"]["title"] == "GitHub did not answer"
+    assert _reason(run) == "platform_unavailable"
+
+
+@respx.mock
+def test_a_lost_comment_fails_the_job_only_where_nothing_else_speaks(tmp_path, no_wait) -> None:
+    api = Api()
+    respx.get(f"{BASE}/issues/7/comments").mock(return_value=httpx.Response(503))
+    artefact = _artefact(tmp_path, _evaluation(after=1.0))
+    run = _publish(tmp_path, artefact)
+    assert run.exit_code == 0 and api.checks[0]["conclusion"] == "success"
+    later = dataclasses.replace(_settings(tmp_path), runs_dir=tmp_path / "runs2")
+    gh = GitHub("test-token-not-real", REPO)
+    run = Publisher(later, artefact, REPO, HEAD, gh, "main", report="comment").run()
+    assert (run.exit_code, run.code) == (2, "comment_not_written")
+
+
+@respx.mock
+def test_the_ledger_has_what_the_platform_cost(tmp_path: Path) -> None:
+    Api()
+    run = _publish(tmp_path, _artefact(tmp_path, _evaluation()))
+    events = Ledger(run.run_dir / "ledger.sqlite", "read", lambda: None).events()  # type: ignore[arg-type,return-value]
+    (usage,) = [e for e in events if e.tool == "github.usage"]
+    assert usage.detail["requests"] >= 7 and usage.detail["waited_s"] == 0
+
+
+@respx.mock
+def test_a_crash_is_exit_2_without_a_token(tmp_path: Path, monkeypatch) -> None:
+    """1 would say that the check fails for its carbon."""
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token-not-real")
+    monkeypatch.setenv("EG_RUNS_DIR", str(tmp_path / "runs"))
+    monkeypatch.setattr(Publisher, "_run", lambda self, tmp: 1 / 0)
+    args = ["--evaluation", str(tmp_path), "--repo", REPO, "--head-sha", HEAD]
+    out = CliRunner().invoke(app, ["gate-publish", *args, "--base-branch", "main"])
+    assert out.exit_code == 2 and "ZeroDivisionError" in out.output
+    assert "test-token-not-real" not in out.output

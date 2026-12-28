@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import sqlite3
 from collections import Counter
 from collections.abc import Callable
@@ -56,6 +57,7 @@ COLUMNS = (
 MAX_VALUE = 4 * 1024 * 1024
 MAX_READ = 128 * 1024 * 1024
 Scalar = str | int | float | bool | None
+log = logging.getLogger(__name__)
 
 
 class LedgerWriteError(RuntimeError):
@@ -170,7 +172,7 @@ class Ledger:
         except sqlite3.Error as exc:
             raise LedgerWriteError(f"ledger write failed: {exc}") from exc
         self._seq, self.head = seq, own
-        return LedgerEvent(
+        event = LedgerEvent(
             run_id=self.run_id,
             seq=seq,
             ts=ts,
@@ -186,6 +188,8 @@ class Ledger:
             payload_sha256=payload_sha,
             detail=detail,
         )
+        log.info("ledger event", extra={"event": event})  # shown by `logs.py`, by a list of fields
+        return event
 
     def events(self) -> list[LedgerEvent]:
         query = f"SELECT {COLUMNS} FROM events ORDER BY seq"  # noqa: S608 our constant

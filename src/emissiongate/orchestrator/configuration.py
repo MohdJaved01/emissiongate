@@ -28,16 +28,18 @@ FOLDER = ".emissiongate"
 WHOLE = {"policy": "policy.yaml", "suppressions": "suppressions.yaml"}  # each replaces the default
 
 
-def organisation(path: Path) -> tuple[ConsumerConfig, str]:
-    """(the organisation's defaults, SHA-256 of the file). A path that was given must be right."""
+def organisation(path: Path) -> tuple[ConsumerConfig, str, tuple[str, ...]]:
+    """(the organisation's defaults, SHA-256 of the file, what will have to change in it). A path
+    that was given must be right."""
     file = path / consumer.NAMES[0] if path.is_dir() else path
     if not file.is_file():
         raise ConfigError(f"the organisation's configuration: there is no {consumer.NAMES[0]}")
     raw = file.read_bytes()
     try:
-        return consumer.parse(raw), hashlib.sha256(raw).hexdigest()
+        found, old = consumer.read(raw)
     except ConfigError as exc:
         raise ConfigError(f"the organisation's configuration: {exc}") from None
+    return found, hashlib.sha256(raw).hexdigest(), old
 
 
 def effective(
@@ -117,9 +119,11 @@ def _read(
     """
     sources = {"policy": str(s.policy_path), "suppressions": str(s.suppressions_path)}
     org = own = None
+    old: list[str] = []
     names: list[str] = []
     if s.org_config is not None:
-        org, digest = organisation(s.org_config)
+        org, digest, changed = organisation(s.org_config)
+        old += [f"the organisation's configuration: {x}" for x in changed]
         if org.projects:
             raise ConfigError("`projects` belongs in a repository's own configuration")
         names.append(f"organisation:sha256:{digest}")
@@ -174,9 +178,10 @@ def _read(
     if consumer.NAMES[0] in blobs:
         where = f"{FOLDER}/{consumer.NAMES[0]}"
         try:
-            own = consumer.parse(blobs[consumer.NAMES[0]])
+            own, changed = consumer.read(blobs[consumer.NAMES[0]])
         except ConfigError as exc:
             raise ConfigError(f"{where}: {exc}") from None
+        old += [f"{where}: {x}" for x in changed]
         projects = tuple(p.project() for p in own.projects)
         names.append(f"commit:{sha}:{where}")
     if org or own:
@@ -184,4 +189,4 @@ def _read(
             (trusted / name).write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
             paths[f"{key}_path"] = trusted / name
             sources[key] = " + ".join([sources[key], *names])
-    return dataclasses.replace(s, projects=projects, **paths), sources
+    return dataclasses.replace(s, projects=projects, outdated=tuple(old), **paths), sources

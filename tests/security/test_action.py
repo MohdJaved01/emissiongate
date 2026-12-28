@@ -475,7 +475,15 @@ def test_outputs_are_only_what_matches(tmp_path: Path) -> None:
     pattern = re.search(r"grep -xE '([^']+)'", _function("report")).group(1)  # type: ignore[union-attr]
     for line in out.stdout.split():
         assert re.fullmatch(pattern, line)
-    for bad in ("status=pass\nx=y", "evidence-path=/", "status=PASS", "net_kg_co2e_yr=nan"):
+    assert re.fullmatch(pattern, "reason=plan_failed") and re.fullmatch(pattern, "reason=")
+    for bad in (
+        "reason=`x`",
+        "reason=a b",
+        "status=pass\nx=y",
+        "evidence-path=/",
+        "status=PASS",
+        "net_kg_co2e_yr=nan",
+    ):
         assert not re.fullmatch(pattern, bad)
 
 

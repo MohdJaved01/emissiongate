@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 
 from emissiongate.cli import app
 from emissiongate.config import PACKAGE_DATA, load_yaml
+from emissiongate.core import consumer
 from emissiongate.core.consumer import MAX_BYTES, ConfigError, Gate, merge, parse, schema
 from emissiongate.core.projects import Project
 
@@ -330,3 +331,44 @@ def test_projects_are_read() -> None:
 def test_a_project_that_is_unclear_is_refused(body: str, why: str) -> None:
     with pytest.raises(ConfigError, match=why):
         config(f"projects: {body}")
+
+
+RENAMES = (
+    consumer.Renamed("gate.suggestions", "gate.max_suggestions", "0.9"),
+    consumer.Renamed("tags_required", "required_tags", "0.9"),
+)
+
+
+def test_a_key_with_a_new_name_is_read_and_reported(monkeypatch, tmp_path: Path) -> None:
+    """ADR-0021: one minor release warns before a name goes."""
+    monkeypatch.setattr(consumer, "RENAMED", RENAMES)
+    raw = b"version: 1\ngate: {suggestions: 5, warn_kg_co2e_yr: 7}\ntags_required: [owner]\n"
+    found, old = consumer.read(raw)
+    assert found.gate.max_suggestions == 5 and found.gate.warn_kg_co2e_yr == 7
+    assert found.required_tags == ["owner"]
+    assert old == (
+        "gate.suggestions is now gate.max_suggestions; version 0.9 will refuse the old name",
+        "tags_required is now required_tags; version 0.9 will refuse the old name",
+    )
+    file = tmp_path / "config.yml"
+    file.write_bytes(raw)
+    done = CliRunner().invoke(app, ["config", "validate", str(file)])
+    assert done.exit_code == 0 and "to change: gate.suggestions" in done.output
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "gate: {suggestions: 5, max_suggestions: 1}",  # which one is meant?
+        "gate: {suggestions: 500}",  # as strict as with the new name
+        "gate: [suggestions]",
+    ],
+)
+def test_an_old_name_hides_no_mistake(monkeypatch, body: str) -> None:
+    monkeypatch.setattr(consumer, "RENAMED", RENAMES)
+    with pytest.raises(ConfigError):
+        consumer.read(f"version: 1\n{body}\n".encode())
+
+
+def test_a_file_with_the_present_names_has_nothing_to_change() -> None:
+    assert consumer.read(b"version: 1\ngate: {max_suggestions: 5}\n")[1] == ()

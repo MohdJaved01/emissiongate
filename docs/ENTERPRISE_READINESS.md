@@ -128,6 +128,7 @@ Boxes are ticked only when an item is complete. Partial work is listed here.
 | E6 | everything in the engine and the Action (ADR-0052 to ADR-0054, accepted), 26 Dec, released as 0.6.0: chained ledger, `evidence.json`, replay, export, copies without names, and an example workflow that signs and stores | signing and storing for real: needs a release with E6, and a bucket with Object Lock in the owner's account |
 | E7 | everything that can be built (ADR-0055 to ADR-0057), 28 Dec, released as 0.6.1: scans of code, packages, secrets, licences and the image; fuzzing; rules for `main` and release tags as files; runbook; security reviewer | for the owner: the Best Practices badge, PyPI. The Scorecard is 6.9 of 10, and 8 needs a second maintainer who reviews |
 | E8 | everything that can be built (ADR-0058, ADR-0059), 28 Dec, released as 0.6.2: sign-off, notices of the Go code, `docs/compliance/`, tests that nothing phones home | for the owner: a lawyer's review and the trademark search |
+| E9 | everything (ADR-0060 to ADR-0063), 28 Dec, not yet released: budgets with load tests, GitHub's limits and failures, codes for reasons, logs, OpenTelemetry spans as a file, runbooks, files of the version before | runbooks not yet tried in a real incident; the pilot (E10) will show |
 
 Behaviour changes in E1: a PR whose plan has resource changes but none carbon-relevant now gets a comment
 stating coverage (before, no comment); an acknowledgement is the label plus a pull-request review on the
@@ -507,25 +508,25 @@ and contributors (one maintainer), for the project's age (under 90 days, until 3
 **Done when:** counsel has reviewed the pack; `LICENSE` and `NOTICE` are in place; `docs/compliance/` is
 published.
 
-## E9 — Reliability, scale and operations  `[ ]`
+## E9 — Reliability, scale and operations  `[x]`
 
-- [ ] **Budgets.** Gate p95 runtime meets the E0 target on the reference repository (*proposed* 60 s). A
+- [x] **Budgets** (ADR-0062). Gate p95 runtime meets the E0 target on the reference repository (*proposed* 60 s). A
   10,000-resource plan stays within a memory budget. Projects are evaluated in parallel.
-- [ ] **SCM API behaviour.** Handle primary and secondary rate limits and `Retry-After`; back off with
+- [x] **SCM API behaviour** (ADR-0060). Handle primary and secondary rate limits and `Retry-After`; back off with
   jitter; use conditional requests; make comment and check updates idempotent; use concurrency groups.
-- [ ] **Errors.** A documented error taxonomy and exit codes, machine-readable `not_evaluated` reasons,
+- [x] **Errors** ([OPERATIONS.md](OPERATIONS.md)). A documented error taxonomy and exit codes, machine-readable `not_evaluated` reasons,
   and a job summary.
-- [ ] **Observability.** Structured JSON logs without payloads or tokens, with a redaction filter and a
+- [x] **Observability** (ADR-0061). Structured JSON logs without payloads or tokens, with a redaction filter and a
   test for it. Optional OpenTelemetry. Run metrics go in the evidence export; there is no dashboard in
   v1 (ADR-0009).
-- [ ] **Runbooks.** Write runbooks for:
+- [x] **Runbooks** ([RUNBOOKS.md](RUNBOOKS.md)). Write runbooks for:
   - the check is red for everyone;
   - a factor update;
   - a broken image or provider mirror;
   - an SCM outage;
   - a false positive;
   - a release rollback.
-- [ ] **Upgrades.** Config migrations, deprecation warnings, and support for the previous minor version.
+- [x] **Upgrades** (ADR-0063). Config migrations, deprecation warnings, and support for the previous minor version.
 
 **Done when:** load tests meet the budgets; fault-injection tests (API 5xx, timeouts, malformed plan JSON)
 behave as documented; the runbooks are reviewed.

@@ -115,6 +115,9 @@ outputs:
   status:
     description: "pass, pass_with_warning, ack_required, accepted, not_evaluated, refused, or stale (publish: the pull request has moved on, nothing published)."
     value: ${{ steps.run.outputs.status }}
+  reason:
+    description: "Why there is no result, or only a part of one, as a code: see docs/OPERATIONS.md. Empty when there is nothing to say."
+    value: ${{ steps.run.outputs.reason }}
   net_kg_co2e_yr:
     description: Net change in kgCO2e per year, or empty when not evaluated.
     value: ${{ steps.run.outputs.net_kg_co2e_yr }}

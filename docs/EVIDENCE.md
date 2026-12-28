@@ -92,6 +92,8 @@ Useful searches:
 | Which increases were accepted? | `status` is `accepted` |
 | What went wrong or was refused, and why? | `kind` is `error` or `fallback`; the reason is in `detail` |
 
+`--format otlp` writes OpenTelemetry spans instead, without names. The first line of a run has its `metrics`. What to watch, and logs while a run goes on: [OPERATIONS.md](OPERATIONS.md#logs).
+
 `export` does not check anything. Run `evidence verify` first if that matters.
 
 ## Personal data
