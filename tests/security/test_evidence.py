@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import shutil
 import sqlite3
 from datetime import UTC, datetime, timedelta
@@ -26,6 +27,9 @@ from emissiongate.orchestrator import evidence, pseudonyms
 from emissiongate.orchestrator.gate import Gate, PlanFiles
 from emissiongate.orchestrator.publish import Publisher
 from emissiongate.tools.scm.github import GitHub
+
+if os.name == "nt":
+    import winreg
 
 BASE_SHA = "b" * 40
 KEY = "a key for tests only, made up here"
@@ -465,6 +469,33 @@ def test_a_link_is_never_followed(runs, tmp_path: Path) -> None:
     found = evidence.check(runs[0]).problems
     assert any("is a link, or behind one" in p for p in found) and "'blobs' was added" in found
     assert _cli("evidence", "verify", runs[0]).exit_code == 1
+
+
+def test_a_file_that_cannot_be_opened_is_not_called_changed(runs, monkeypatch) -> None:
+    """Exit 1 says that somebody edited the run. A path too long for Windows says no such thing."""
+
+    def refuse(path: Path) -> str:
+        raise FileNotFoundError(2, "The system cannot find the path specified")
+
+    monkeypatch.setattr(evidence, "_sha", refuse)
+    for args in (("evidence", "verify"), ("gate", "--replay")):
+        shown = _cli(*args, runs[0])
+        assert shown.exit_code == 2 and "cannot be read" in shown.output
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows has this limit")
+def test_a_path_too_long_for_windows_says_what_to_do(runs, tmp_path: Path) -> None:
+    longest = max(len(f.path) for f in evidence.read(runs[0]).files)
+    room = evidence.WINDOWS_MAX_PATH - len(str(tmp_path / "x")) - longest
+    deep = tmp_path / ("x" * max(room, 1))
+    shutil.copytree(f"\\\\?\\{runs[0]}", f"\\\\?\\{deep}")
+    shown = _cli("evidence", "verify", deep)
+    with winreg.OpenKey(
+        winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\FileSystem"
+    ) as key:
+        allowed = winreg.QueryValueEx(key, "LongPathsEnabled")[0]
+    assert shown.exit_code == (0 if allowed else 2)
+    assert allowed or "copy the run to a folder with a shorter path" in shown.output
 
 
 def test_damage_is_reported_and_never_a_crash(runs, tmp_path: Path) -> None:
