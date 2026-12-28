@@ -49,17 +49,26 @@ class Tracker:
 
     def start(self) -> None:
         try:
-            from codecarbon import OfflineEmissionsTracker
+            from codecarbon import emissions_tracker
 
             logging.getLogger("codecarbon").setLevel(logging.ERROR)
 
-            self._tracker = OfflineEmissionsTracker(
-                country_iso_code=self.country_iso,
-                tracking_mode="machine",
-                save_to_file=False,
-                log_level="error",
-                measure_power_secs=1,
-            )
+            # CodeCarbon also takes settings from `.codecarbon.config`, here and in the home folder,
+            # and from CODECARBON_*. They can make it upload the run to any address, or replace the
+            # power it measured (invariants 12 and 15, THREAT_MODEL B2.11). So it finds none.
+            # What is left: CUDA_VISIBLE_DEVICES and SLURM_JOB_ID change which hardware it counts.
+            read_settings = emissions_tracker.get_hierarchical_config
+            emissions_tracker.get_hierarchical_config = dict
+            try:
+                self._tracker = emissions_tracker.OfflineEmissionsTracker(
+                    country_iso_code=self.country_iso,
+                    tracking_mode="machine",
+                    save_to_file=False,
+                    log_level="error",
+                    measure_power_secs=1,
+                )
+            finally:
+                emissions_tracker.get_hierarchical_config = read_settings
             self._tracker.start()
         except Exception as exc:  # measurement must not break the run; it is reported as absent
             self.error = f"{type(exc).__name__}: {exc}"
