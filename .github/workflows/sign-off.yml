@@ -1,0 +1,32 @@
+# Has every contributor said that they may give us their commits (ADR-0058, CONTRIBUTING.md)?
+name: sign-off
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited] # edited: it can get another base, and so other commits
+
+permissions: {}
+
+jobs:
+  sign-off:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # the list of commits
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }} # the script of main, not of the pull request
+      - name: Every commit is signed off by its author
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          COUNT: ${{ github.event.pull_request.commits }}
+          OPENED_BY: ${{ github.event.pull_request.user.login }}
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/commits?per_page=100" > "$RUNNER_TEMP/commits.json"
+          python3 -I scripts/check_sign_off.py "$RUNNER_TEMP/commits.json" \
+            --count "$COUNT" --head "$HEAD" --opened-by "$OPENED_BY" --owner "$GITHUB_REPOSITORY_OWNER"

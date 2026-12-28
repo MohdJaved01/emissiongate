@@ -43,7 +43,8 @@ def test_every_check_of_a_pull_request_is_required_and_exists() -> None:
     wanted = _rules(_ruleset("main"))["required_status_checks"]["required_status_checks"]
     assert {c["integration_id"] for c in wanted} == {GITHUB_ACTIONS}
     there = set()
-    for name in ("ci.yml", "security.yml"):  # the others run only for the paths they are about
+    # The other workflows run only for the paths they are about.
+    for name in ("ci.yml", "security.yml", "sign-off.yml"):
         wf = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
         assert "pull_request" in wf[True] and not (wf[True]["pull_request"] or {}).get("paths")
         for job_id, job in wf["jobs"].items():
