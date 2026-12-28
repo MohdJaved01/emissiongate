@@ -444,7 +444,7 @@ def check_output(
             why = "; ".join(text(x) for x in result.not_accepted)
             lines.append(f"The acceptance on this commit does not count: {why}.")
     projections = (
-        f", projections #{result.projection_event_id}" if result.projection_event_id else ""
+        f", projections `#{result.projection_event_id}`" if result.projection_event_id else ""
     )
     lines.append(
         f"Provenance: methodology {METHODOLOGY_VERSION}, Cloud Carbon Footprint coefficients "

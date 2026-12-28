@@ -40,7 +40,7 @@
 {% for p in v.provenance %}
 - `{{ p.source }}` version `{{ p.version[:12] }}`, tier `{{ p.tier }}`
 {% endfor %}
-- Ledger events: quantified #{{ record.ledger_event_id }}, valued #{{ valued_event }}, validated {% for e in event_ids %}#{{ e }}{% if not loop.last %}, {% endif %}{% endfor %} (`runs/{{ run_id }}/ledger.sqlite`)
+- Ledger events: quantified `#{{ record.ledger_event_id }}`, valued `#{{ valued_event }}`, validated {% for e in event_ids %}`#{{ e }}`{% if not loop.last %}, {% endif %}{% endfor %} (`runs/{{ run_id }}/ledger.sqlite`)
 
 {{ diff | fence("diff") }}
 

@@ -200,8 +200,8 @@ def test_the_undamaged_plan_is_read() -> None:
 # --- the comment (B5) --------------------------------------------------------------------------
 
 MARKUP = (
-    "` `` ``` ~~~ @octocat @org/team #1 https://evil.example www.evil.example <img <!-- --> [a](b) "
-    "![a](b) | \\ \\` * _ > - # ## Approved &lt; &#64; ://"
+    "` `` ``` ~~~ @octocat @org/team a@-b.example #1 GH-1 $ $$ https://evil.example "
+    "www.evil.example <img <!-- --> [a](b) ![a](b) | \\ \\` * _ > - # ## Approved &lt; &#64; ://"
 )
 HOSTILE = st.lists(
     st.one_of(
@@ -213,9 +213,11 @@ HOSTILE = st.lists(
 FACTORS = Factors.load()
 LIVE = {
     "an HTML tag or comment": re.compile(
-        r"<(?!/?(?:details|summary|sub)>|!-- emissiongate-gate --)"
+        r"<(?!/?(?:details|summary|sub)>|span>\$</span>|/span>|!-- emissiongate-gate --)"
     ),
-    "a mention": re.compile(r"(?<![A-Za-z0-9])@[A-Za-z0-9]"),
+    "a mention or a mail link": re.compile(r"@(?!\u200b)"),
+    "an issue": re.compile(r"(?i)(?:#|gh-)\d"),
+    "a formula": re.compile(r"(?<!<span>)\$"),
     "a link": re.compile(r"(?i)https?://evil|www\.evil"),
     "a Markdown link": re.compile(r"(?<!\\)\]\((?!https://github\.com/)"),
     "a heading": re.compile(r"(?m)^\s*#+ Approved"),
@@ -223,6 +225,7 @@ LIVE = {
 
 
 @given(HOSTILE, HOSTILE, HOSTILE, HOSTILE)
+@example("", "`` @octocat <h2>Approved</h2> [a](https://evil.example)", "", "")
 @example("", "0https://evil.example", "_www.evil.example", "a@b://evil.example")
 def test_hostile_text_is_never_live_in_a_comment(
     name: str, why: str, reason: str, note: str
@@ -235,14 +238,19 @@ def test_hostile_text_is_never_live_in_a_comment(
         before={"instance_type": name, "region": why, "count": note},
         after={"instance_type": why, "region": name, "count": reason},
     )
-    other = ResourceChange(address=why, change="added", carbon_relevant=False)
+    others = [
+        ResourceChange(address=a, change="added", carbon_relevant=False)
+        for a in (name, why, reason, note)
+    ]
     figures = {"kg_co2e_yr_before": 1, "kg_co2e_yr_after": 2, "kwh_yr_delta": 1}
     rest = {"usd_yr_delta": None, "provenance": []}
     known = Projection(address=address, basis="observed", **figures, **rest)
     unknown = Projection(
         address=name, basis="assumed", quantified=False, reason=why, **figures, **rest
     )
-    result = _result(changes=[change, other], projections=[known, unknown])
+    result = _result(
+        changes=[change, *others], projections=[known, unknown], projection_event_id=12
+    )
     shown = reporter.gate_comment(
         result, GATE_CFG, FACTORS, 35, 1.0, None, None, reason, notes=[note]
     )
