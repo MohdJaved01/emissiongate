@@ -28,7 +28,7 @@ jobs:
           path: estate
           fetch-depth: 0
           persist-credentials: false # the Action refuses a checkout that holds a token
-      - uses: MohdJaved01/emissiongate@ccfdf3231173a9a61cbc6da5d9f5ef8494785c6d # v0.6.0
+      - uses: MohdJaved01/emissiongate@a8b3a1d96ea74050409ff31460f5c4b543f0091b # v0.6.1
         with:
           command: evaluate
           path: estate

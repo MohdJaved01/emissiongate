@@ -190,7 +190,7 @@ workflows, pinned like any other dependency:
           path: org
           persist-credentials: false
           # a private repository also needs `token`, read-only, from a GitHub App
-      - uses: MohdJaved01/emissiongate@ccfdf3231173a9a61cbc6da5d9f5ef8494785c6d # v0.6.0
+      - uses: MohdJaved01/emissiongate@a8b3a1d96ea74050409ff31460f5c4b543f0091b # v0.6.1
         with:
           org-config: org
           # the other inputs stay as they are
