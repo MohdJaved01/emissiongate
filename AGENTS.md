@@ -253,6 +253,7 @@ Single test: `.venv/bin/pytest tests/unit/test_energy.py -k gpu -q`
 | Tool setup: Codex, Claude Code, sandbox, cloud, reviews | `docs/DEVELOPING.md` |
 | Reviewer instructions | `docs/review/` |
 | Why a decision was made | `docs/adr/` |
+| Scans, exceptions, repository settings, incidents | `docs/MAINTAINING.md` |
 | Versions, the changelog, how a release is made | `CHANGELOG.md`, `docs/RELEASING.md` |
 | Licences and borrowed components | `THIRD_PARTY.md` |
 

@@ -1,0 +1,91 @@
+# Keeping the project secure
+
+For maintainers. How to report a vulnerability and how to check a release: [SECURITY.md](../SECURITY.md). How to make a
+release: [RELEASING.md](RELEASING.md). Why it works this way: [ADR-0055](adr/0055-known-weaknesses-and-exceptions-that-end.md),
+[ADR-0056](adr/0056-licences-of-what-we-ship.md) and [ADR-0057](adr/0057-rules-for-main-and-release-tags.md).
+
+## What looks for problems
+
+| What | Looks at | When | If it finds something |
+|---|---|---|---|
+| CodeQL, ruff's security rules | our code and workflows | every pull request | the check fails; findings are under *Security → Code scanning* |
+| OSV-Scanner | every locked Python package | every pull request, weekly | update the lock: `make lock UPGRADE=--upgrade` |
+| Gitleaks, GitHub's push protection | every commit | every pull request, weekly | [a secret was committed](#a-secret-was-committed) |
+| Grype | the image | before it is pushed; the published one weekly and on `main` | [a vulnerability in the image](#a-vulnerability-in-the-image) |
+| `test_scans.py` | licences of the Python packages we ship | every pull request | choose another package, or change ADR-0056 |
+| `test_fuzz.py` | the screen, the plan reader, the comment | every pull request; new examples weekly | fix it, and add the example with `@example` |
+| `tool-versions` | tools pinned by hash in scripts and in the Dockerfile | weekly | it opens an issue: update version and hash together |
+| Dependabot | Python packages, actions, the base image | weekly | review its pull request; nothing merges by itself |
+| Scorecard | how the project is run | weekly, on `main` | the score is in the run's summary |
+
+A failed weekly run sends an e-mail to whoever last changed its schedule. Have a look at *Actions → security* now and then all
+the same: GitHub switches schedules off after 60 days without a commit.
+
+## Settings of the repository
+
+These are not in the code, so nothing here can prove them. Look at them at every release.
+
+| Setting | Value |
+|---|---|
+| Rulesets | the three files in [.github/rulesets](../.github/rulesets): *Settings → Rules → New ruleset → Import* |
+| Dependabot alerts | on |
+| Secret scanning and push protection | on |
+| Private vulnerability reporting | on |
+| Immutable releases | on |
+| Workflow permissions | read only; Actions may not approve pull requests |
+| Actions | must be pinned to a full commit SHA |
+| Maintainers' accounts | a passkey or an authenticator app, not SMS |
+
+If a second maintainer joins, set `required_approving_review_count` to 1 and `require_code_owner_review` to `true` in `main.json`, and
+import it again.
+
+## A vulnerability in the image
+
+1. Is there a new version? Python: the lock. Debian: run the `image` workflow, which installs what is current. OpenTofu or the
+   provider: version and hash in the `Dockerfile`. Then release.
+2. If the newest version still has it, read what it needs to do harm. The gate runs OpenTofu with no network, with no credentials,
+   on code that passed the screen, and a process that stops fails the check.
+3. Add it to [.github/accepted-vulnerabilities.json](../.github/accepted-vulnerabilities.json), in a pull request:
+   - `contained`: it cannot do harm here, and the reason says why. At most 90 days.
+   - `fix`: it can, and a fix is on its way. At most 30 days for a high one and 7 for a critical one, as [SECURITY.md](../SECURITY.md) promises.
+
+When the date has passed, the scan fails again. To extend it, change both dates after looking at the reason again. A Python package has
+its own file: add `[[IgnoredVulns]]` with `id`, `ignoreUntil` and `reason` to `requirements/osv-scanner.toml`.
+
+## When something has happened
+
+Write down the time of each step. Do not delete anything before you have a copy: runs, logs and tags are evidence.
+
+### Someone reports a vulnerability
+
+1. Acknowledge it within 3 working days, in the private report.
+2. Reproduce it in the draft advisory's private fork. Is a released version affected? Which ones?
+3. Write the test first, in `tests/security/`, and the fix. Add the threat to [THREAT_MODEL.md](THREAT_MODEL.md).
+4. Release it for each supported version ([RELEASING.md](RELEASING.md)). The changelog says that it is a security fix, not how to use it.
+5. Publish the advisory with the affected versions, and ask GitHub for a CVE there. Thank the reporter.
+
+### A release is bad
+
+A release and its tag cannot be changed, and must not be: people pin its commit.
+
+1. Release the next version with the fix, or with the bad change taken out.
+2. Publish an advisory that names the bad version. GitHub alerts only those who use the Action by a version; those who pin a commit,
+   as we advise, learn of it from the next update they are offered, so the changelog must say it too.
+3. Say so at the top of the bad release's notes, and in the changelog.
+4. If the image is dangerous and not just wrong, delete that version of the package. Everyone who pins it then builds the image
+   from source, or stops. That is a last resort.
+
+### A secret was committed
+
+1. Revoke it first, where it was made. Everything else can wait.
+2. Look at what was done with it: the audit log of the service, and *Settings → Security log* on GitHub.
+3. Remove it in a new commit. The history stays: a secret that was public is known, and rewriting does not change that.
+4. This project needs no long-lived secret (invariant 13). Ask why there was one.
+
+### An account, an action or a package was taken over
+
+1. Stop it: *Settings → Actions → Disable actions*. Withdraw the account's sessions, tokens and keys, and its access.
+2. What ran since? *Actions* lists every run. `image` and `release` are the two workflows that can publish; compare each published
+   image and release with a run that you started.
+3. `gh attestation verify` says which workflow, branch and commit made a file. Something that has no such statement is not ours.
+4. For an action or a package: pin the last good version, make a new image, and go on with *A release is bad*.

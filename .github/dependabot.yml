@@ -1,4 +1,5 @@
-# Update proposals for review by a human (ENTERPRISE_READINESS E7). No auto-merge.
+# Update proposals for review by a human (ENTERPRISE_READINESS E7). No auto-merge. What it cannot see,
+# the job `tool-versions` in security.yml looks at (docs/MAINTAINING.md).
 version: 2
 updates:
   # requirements/*.txt are compiled by uv (scripts/lock.sh). A proposal must update them together;
@@ -8,6 +9,11 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+  - package-ecosystem: pip         # zizmor, for the workflow-lint job
+    directory: /.github
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
   - package-ecosystem: docker      # the base image digest; OpenTofu and the provider are by hand
     directory: /
     schedule:
@@ -18,13 +24,16 @@ updates:
       # paths, the lock and the CI matrix move together.
       - dependency-name: python
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  # One pull request for all: the workflows, the reference workflows and the examples must agree.
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - /estate-repo/.github/workflows   # outside the root it must name the folder itself
+      - /examples/workflows
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
-  - package-ecosystem: github-actions
-    directory: /estate-repo/.github/workflows   # outside the root it must name the folder itself
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+    groups:
+      actions:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: MohdJaved01/emissiongate   # changed by a release (docs/RELEASING.md)

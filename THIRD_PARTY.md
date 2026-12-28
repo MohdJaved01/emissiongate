@@ -51,9 +51,18 @@ its tag. It holds the source code of OpenTofu, the AWS provider and every Debian
 | Jinja2 | BSD-3-Clause |
 | python-dotenv | BSD-3-Clause |
 | codecarbon | MIT |
+| pycountry (codecarbon needs it) | LGPL-2.1-only; unmodified and only imported; its wheel is its source code (ADR-0056) |
+| certifi (httpx and requests need it) | MPL-2.0 |
 | pytest, pytest-cov (dev) | MIT |
 | respx (dev) | BSD-3-Clause |
 | ruff (dev) | MIT |
+| hypothesis (dev) | MPL-2.0 |
+
+Every other package that these bring with them is in `requirements/runtime.txt`, and `tests/security/test_scans.py` checks its licence against a list.
+
+## Scanners, in CI only
+
+Gitleaks (MIT), OSV-Scanner, Grype and the OpenSSF Scorecard (Apache-2.0), CodeQL (free for public repositories), zizmor and actionlint (MIT).
 
 ## Deliberately not used
 

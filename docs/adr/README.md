@@ -58,3 +58,6 @@ Short, immutable records. To change a decision, add a new ADR that supersedes th
 | [0052](0052-evidence-of-a-run.md) | The evidence of a run: a chained ledger and one file to sign | accepted |
 | [0053](0053-a-result-can-be-made-again.md) | A result can be made again from what the run recorded | accepted |
 | [0054](0054-names-in-evidence.md) | Names in evidence, and how long it is kept | accepted |
+| [0055](0055-known-weaknesses-and-exceptions-that-end.md) | Known weaknesses are looked for each week, and an exception ends | proposed |
+| [0056](0056-licences-of-what-we-ship.md) | Which licences the packages we ship may have | proposed |
+| [0057](0057-rules-for-main-and-release-tags.md) | Rules for `main` and for release tags, with one maintainer | proposed |

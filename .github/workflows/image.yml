@@ -41,6 +41,8 @@ jobs:
         run: docker build --label "$LABEL=$(scripts/image_inputs.sh)" --tag emissiongate:ci .
       - name: Test what will be pushed
         run: scripts/check_image.sh emissiongate:ci
+      - name: No known high or critical vulnerability that has a fix, unless accepted (ADR-0055)
+        run: scripts/scan_image.sh docker:emissiongate:ci
       - name: Software bill of materials (CycloneDX)
         run: |
           scripts/release_tools.sh "$RUNNER_TEMP/tools"

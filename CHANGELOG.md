@@ -4,6 +4,18 @@ What changes for people who use EmissionGate. Versions follow [semantic versioni
 before 1.0 a minor version may break things, and says so here. A release cannot be made without a section
 in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
+## [Unreleased]
+
+### Security
+
+- **A link in a gate comment.** An address with a character before its scheme, such as `0https://…`, stayed a link that a pull request's author could put into the comment. Found by the new fuzz tests.
+- The image is scanned before it is published, and each week after. Known vulnerabilities that are accepted for now are listed with a reason and a last day.
+- The Action uses the newest versions of GitHub's artefact actions. The download now stops if a file's hash is not the one GitHub has. **Self-hosted runners need version 2.327.1 or later.**
+
+### Fixed
+
+- `evidence verify` and `gate --replay` say that a file cannot be read, with exit 2, when a path is too long for Windows. They ended in a traceback, with the exit code for "changed".
+
 ## [0.6.0]
 
 What a run leaves behind can be checked, made again, signed and kept ([EVIDENCE.md](docs/EVIDENCE.md)). Evaluate and publish must be the same version.

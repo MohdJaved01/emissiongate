@@ -1,6 +1,6 @@
 # Security policy
 
-EmissionGate is a pre-1.0 project built for a hackathon. **It is a demo, not for production use**, until
+EmissionGate is a pre-1.0 project. **It is a demo, not for production use**, until
 the 1.0 exit criteria in [docs/ENTERPRISE_READINESS.md](docs/ENTERPRISE_READINESS.md) are met. The PR
 gate in particular reads code from pull requests; see [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for
 what it defends against today and what is still open.
@@ -31,10 +31,15 @@ security advisory, with a CVE where one applies. Reporters are credited unless t
 | Version | Supported |
 |---|---|
 | `main` | yes — fixes land here first |
-| [0.2.x](https://github.com/MohdJaved01/emissiongate/releases) | yes |
-| 0.1.x (hackathon build, never released) | no |
+| [0.6.x](https://github.com/MohdJaved01/emissiongate/releases), 0.5.x | yes |
+| older | no |
 
 The latest minor release and the one before it receive security fixes.
+
+## What we do ourselves
+
+Our code, the packages we lock, every commit and the image are scanned for known weaknesses, each week and before anything is published. A vulnerability in the image that has a fix stops the release, unless it is
+listed with a reason and a last day in [accepted-vulnerabilities.json](.github/accepted-vulnerabilities.json). How it works, and what we do when something has happened: [MAINTAINING.md](docs/MAINTAINING.md).
 
 ## Verifying a release
 
