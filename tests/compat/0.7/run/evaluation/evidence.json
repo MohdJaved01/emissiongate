@@ -1,0 +1,66 @@
+{
+ "schema_version": 1,
+ "kind": "evaluate",
+ "run_id": "20261228T120000Z-gate-pr7",
+ "created_at": "2026-12-28T12:00:00Z",
+ "status": "ack_required",
+ "reason_code": null,
+ "repo": "example/estate",
+ "pr_number": 7,
+ "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+ "engine": {
+  "version": "0.7.0",
+  "image": null,
+  "methodology_version": "1.1",
+  "factors_version": "f584c549ee358d5980d36513267d007ecd3ee716",
+  "factors_sha256": "0e3c93191c727b38d76f1c4652895f7c09f3cc6269a70c670dea38cee3ea3bee"
+ },
+ "inputs": [
+  {
+   "read_by": "plan.read",
+   "name": "plan",
+   "sha256": "3df579d9c51afea8d53e0b49b245633d8cc4b9e2f1bd6b3b984490e70d15958a"
+  }
+ ],
+ "ledger_events": 8,
+ "ledger_head": "548ebd897b392d7dc5ec9b36c2176f504f2d6f295cfda6f0d718ff30b082e99f",
+ "files": [
+  {
+   "path": "blobs/411f704fd080f85c5268c01aa886485abc26a3b4991f48f4bf7796fc2ee0a42b.json",
+   "sha256": "411f704fd080f85c5268c01aa886485abc26a3b4991f48f4bf7796fc2ee0a42b",
+   "bytes": 1452
+  },
+  {
+   "path": "comment.md",
+   "sha256": "4d7fdb72a927b77d8f05ca325f1c2720a336f7bbb990a134f3a24c4212a2258d",
+   "bytes": 2471
+  },
+  {
+   "path": "evaluation.json",
+   "sha256": "13c4b4e95182761647963586e8fb4e23dbd85aad3b09e6addfc494cf1f57c1f8",
+   "bytes": 3750
+  },
+  {
+   "path": "gate_result.json",
+   "sha256": "91e2125eef1d954cbaad920bfb0b48a45d8af6c1401a723bd871d3fd0336b30e",
+   "bytes": 3296
+  },
+  {
+   "path": "inputs.json",
+   "sha256": "8413f5457a676bc46d3339ef3762e48da9a78670f200e4b44edc1010d8ce13de",
+   "bytes": 3719
+  },
+  {
+   "path": "ledger.sqlite",
+   "sha256": "1e37f4aad1c094a65fb753d3ef796b3af36630e2526656cabc9c5ec131d81ed0",
+   "bytes": 12288
+  },
+  {
+   "path": "prediction.json",
+   "sha256": "c2a22b5b1e6b52517dc4f7fd37d8fc1dafa554d1feb9a7ad0a05eec64ffaed13",
+   "bytes": 2621
+  }
+ ],
+ "pseudonymised_from": null,
+ "without_evaluation": null
+}

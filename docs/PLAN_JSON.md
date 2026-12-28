@@ -64,7 +64,7 @@ If you already have a plan job, add two steps to it: write the plan as JSON, and
 
 ```yaml
       - run: tofu show -json plan.bin > "$RUNNER_TEMP/plan.json"
-      - uses: MohdJaved01/emissiongate@e683e50b7780dee57b21ac1fd64ed8f47d8cd88d # v0.6.2
+      - uses: MohdJaved01/emissiongate@6a2403d02f8006a08e1b4b7af3b5a2b9c1e7dedd # v0.7.0
         with:
           command: evaluate
           path: . # the checkout: fetch-depth 0, persist-credentials false

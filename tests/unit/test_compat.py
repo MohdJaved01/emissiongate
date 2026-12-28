@@ -1,5 +1,5 @@
-"""What 0.6 wrote and what was written for it can still be used (ADR-0063). `tests/compat/0.6` was
-made with 0.6.2 and is not made again."""
+"""What a version wrote and what was written for it can still be used (ADR-0063). The folders in
+`tests/compat` were made with 0.6.2 and 0.7.0 and are not made again."""
 
 from __future__ import annotations
 
@@ -16,37 +16,45 @@ from emissiongate.core import consumer
 from emissiongate.core.replay import judged
 from emissiongate.orchestrator.publish import load_evaluation
 
-OLD = Path(__file__).resolve().parents[1] / "compat" / "0.6"
-RUN = OLD / "run"
+COMPAT = Path(__file__).resolve().parents[1] / "compat"
+
+
+@pytest.fixture(params=["0.6", "0.7"])
+def old(request: pytest.FixtureRequest) -> Path:
+    return COMPAT / request.param
+
+
+def test_every_folder_is_tested() -> None:
+    assert sorted(p.name for p in COMPAT.iterdir() if p.name[0].isdigit()) == ["0.6", "0.7"]
 
 
 @pytest.mark.parametrize("command", [["evidence", "verify"], ["gate", "--replay"]])
-def test_an_old_run_is_verified_and_replayed(command: list[str]) -> None:
-    done = CliRunner().invoke(app, [*command, str(RUN)])
+def test_an_old_run_is_verified_and_replayed(command: list[str], old: Path) -> None:
+    done = CliRunner().invoke(app, [*command, str(old / "run")])
     assert done.exit_code == 0, done.output
 
 
-def test_an_old_run_is_exported() -> None:
-    done = CliRunner().invoke(app, ["evidence", "export", str(RUN)])
+def test_an_old_run_is_exported(old: Path) -> None:
+    done = CliRunner().invoke(app, ["evidence", "export", str(old / "run")])
     assert done.exit_code == 0, done.output
     assert all(json.loads(line) for line in done.output.splitlines())
 
 
-def test_an_old_evaluation_can_be_published() -> None:
+def test_an_old_evaluation_can_be_published(old: Path) -> None:
     """After an update, a pull request evaluated before it still gets its check."""
-    ev = load_evaluation(RUN / "evaluation" / "evaluation.json")[0]
+    ev = load_evaluation(old / "run" / "evaluation" / "evaluation.json")[0]
     gate = load_yaml(PACKAGE_DATA / "policy.yaml")["gate"]
     found = judged(ev, gate)
     assert found.result.status == "ack_required" and found.result.reason_code is None
 
 
-def test_an_old_prediction_can_be_compared() -> None:
-    raw = (RUN / "evaluation" / "prediction.json").read_bytes()
+def test_an_old_prediction_can_be_compared(old: Path) -> None:
+    raw = (old / "run" / "evaluation" / "prediction.json").read_bytes()
     assert GatePrediction.model_validate_json(raw).machines
 
 
-def test_old_configurations_are_read() -> None:
-    own, org = ((OLD / f"{n}.yml").read_bytes() for n in ("config", "organisation"))
+def test_old_configurations_are_read(old: Path) -> None:
+    own, org = ((old / f"{n}.yml").read_bytes() for n in ("config", "organisation"))
     known = {"config": consumer.parse(own), "organisation": consumer.parse(org)}
     said = {k for c in known.values() for k in c.model_dump(exclude_unset=True)}
     assert said == set(consumer.ConsumerConfig.model_fields)  # no key is left out of the files
