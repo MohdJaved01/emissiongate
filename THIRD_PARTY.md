@@ -30,7 +30,7 @@ Beside each published image `ghcr.io/mohdjaved01/emissiongate:build-COMMIT-ARCH`
 its tag. It holds the source code of OpenTofu, the AWS provider and every Debian package at the versions in the image.
 
 OpenTofu and the provider have about 600 Go modules linked into them, under Apache-2.0, MIT, BSD, ISC and MPL-2.0. The list, the address of each
-one's source and all their notices are in [`third_party/go-notices.txt`](third_party/go-notices.txt), and in the image from the release after 0.6.1 on.
+one's source and all their notices are in [`third_party/go-notices.txt`](third_party/go-notices.txt), and in the image from release 0.6.2 on.
 
 ## Test data
 

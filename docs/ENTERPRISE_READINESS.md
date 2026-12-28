@@ -127,7 +127,7 @@ Boxes are ticked only when an item is complete. Partial work is listed here.
 | E5 | everything that has something to guard today (ADR-0047 to ADR-0051), 26 Dec, released as 0.5.0 | for E11, with live pull requests: `sync-feedback`, the sweep's opt-in, rate limit, quiet hours and kill switch, an enterprise model endpoint |
 | E6 | everything in the engine and the Action (ADR-0052 to ADR-0054, accepted), 26 Dec, released as 0.6.0: chained ledger, `evidence.json`, replay, export, copies without names, and an example workflow that signs and stores | signing and storing for real: needs a release with E6, and a bucket with Object Lock in the owner's account |
 | E7 | everything that can be built (ADR-0055 to ADR-0057), 28 Dec, released as 0.6.1: scans of code, packages, secrets, licences and the image; fuzzing; rules for `main` and release tags as files; runbook; security reviewer | for the owner: the Best Practices badge, PyPI. The Scorecard is 6.9 of 10, and 8 needs a second maintainer who reviews |
-| E8 | everything that can be built (ADR-0058, ADR-0059), 28 Dec: sign-off, notices of the Go code, `docs/compliance/`, tests that nothing phones home | for the owner: a lawyer's review and the trademark search |
+| E8 | everything that can be built (ADR-0058, ADR-0059), 28 Dec, released as 0.6.2: sign-off, notices of the Go code, `docs/compliance/`, tests that nothing phones home | for the owner: a lawyer's review and the trademark search |
 
 Behaviour changes in E1: a PR whose plan has resource changes but none carbon-relevant now gets a comment
 stating coverage (before, no comment); an acknowledgement is the label plus a pull-request review on the
