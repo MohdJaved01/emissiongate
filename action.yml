@@ -138,7 +138,7 @@ runs:
       # The artefact actions from v4 on do not support GitHub Enterprise Server (its API is /api/v3).
       if: inputs.command == 'publish' && inputs.evaluation == '' && !endsWith(github.api_url, '/api/v3')
       continue-on-error: true # a missing artefact fails the check closed in the next step
-      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         run-id: ${{ inputs.run-id }}
         github-token: ${{ inputs.github-token }}
@@ -175,7 +175,7 @@ runs:
 
     - name: Keep the result and the ledger
       if: always() && inputs.command != 'evidence' && steps.paths.outputs.evidence != '' && !endsWith(github.api_url, '/api/v3')
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: emissiongate-${{ inputs.command == 'publish' && format('publish-{0}', inputs.run-id) || format('gate-{0}', inputs.pr-number) }}
         path: ${{ steps.paths.outputs.evidence }}
