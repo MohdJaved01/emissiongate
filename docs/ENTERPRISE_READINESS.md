@@ -126,7 +126,7 @@ Boxes are ticked only when an item is complete. Partial work is listed here.
 | E4 | everything that can be built (ADR-0041 to ADR-0046, accepted), 26 Dec, released as 0.4.0; reviewed by the invariant and methodology agents, findings fixed | the methodology review, by a person outside the project; a second grid value for the US (EPA's site could not be reached) |
 | E5 | everything that has something to guard today (ADR-0047 to ADR-0051), 26 Dec, released as 0.5.0 | for E11, with live pull requests: `sync-feedback`, the sweep's opt-in, rate limit, quiet hours and kill switch, an enterprise model endpoint |
 | E6 | everything in the engine and the Action (ADR-0052 to ADR-0054, accepted), 26 Dec, released as 0.6.0: chained ledger, `evidence.json`, replay, export, copies without names, and an example workflow that signs and stores | signing and storing for real: needs a release with E6, and a bucket with Object Lock in the owner's account |
-| E7 | everything that can be built (ADR-0055 to ADR-0057), 28 Dec, released as 0.6.1: scans of code, packages, secrets, licences and the image; fuzzing; rules for `main` and release tags as files; runbook; security reviewer | for the owner: the Best Practices badge, PyPI. The Scorecard is 6.6 of 10, and 8 needs a second maintainer who reviews |
+| E7 | everything that can be built (ADR-0055 to ADR-0057), 28 Dec, released as 0.6.1: scans of code, packages, secrets, licences and the image; fuzzing; rules for `main` and release tags as files; runbook; security reviewer | for the owner: the Best Practices badge, PyPI. The Scorecard is 6.9 of 10, and 8 needs a second maintainer who reviews |
 | E8 | `LICENSE` (Apache-2.0 text), `NOTICE` with the copyright holder, `GOVERNANCE.md` | contribution terms beyond Apache-2.0 §5, privacy statement, procurement pack |
 
 Behaviour changes in E1: a PR whose plan has resource changes but none carbon-relevant now gets a comment
@@ -481,7 +481,7 @@ writes bundles to WORM storage. *(26 Dec: the first two. The third needs a real 
   renderer, with new examples on a schedule. *(It found a link that the comment's escaping let through. The review found what it had missed: an empty value could let HTML in.)*
 
 **Done when:** Scorecard meets the E0 target (*proposed* 8/10); every release verifies; no high or
-critical vulnerability is open past its target fix time. *(28 Dec: the last two hold. The Scorecard was 6.6 before the rules for `main` were on. Nought points were for reviews
+critical vulnerability is open past its target fix time. *(28 Dec: the last two hold. The Scorecard was 6.6 before the rules for `main` were on, and 6.9 after. Nought points were for reviews
 and contributors (one maintainer), for the project's age (under 90 days, until 3 Jan), for the badge, and for fuzzing, where it does not know Hypothesis.)*
 
 ## E8 — Compliance and legal pack  `[ ]`
