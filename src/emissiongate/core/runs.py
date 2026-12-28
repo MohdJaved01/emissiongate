@@ -198,7 +198,7 @@ def _group(i: Instance, side: Side) -> Runs:
 
     sizes: list[str] = []
     desired = _within_bounds(v, sizes)
-    actions, unclear = planjson.schedules(side)
+    actions, unclear = side.scheduled
     applied = actions.get(i.address, [])
     try:
         if i.address in unclear:

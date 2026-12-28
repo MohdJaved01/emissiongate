@@ -43,7 +43,7 @@ tofu plan -out=plan.bin && tofu show -json plan.bin > plan.json
   gate cannot tell: what was left out is missing from the result.
 - With AWS provider 5 or older, a region set by a variable is often not in the plan. New resources are then
   "not quantified". Provider 6 states the region of every resource.
-- It reads `format_version` 1.x, up to 64 MiB. CI tests it on plans from the OpenTofu version in
+- It reads `format_version` 1.x, up to 256 MiB. CI tests it on plans from the OpenTofu version in
   the [Dockerfile](../Dockerfile), and on one from Terraform 1.9.8.
 
 There are no suggestions in this mode: a suggestion is only made after a plan of it has passed.

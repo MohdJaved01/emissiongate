@@ -12,14 +12,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from itertools import batched
 from pathlib import Path
+from typing import Any
 
 from emissiongate.agents import diff_collector, reporter
 from emissiongate.agents.diff_collector import PlanView, Unit
@@ -33,6 +37,7 @@ from emissiongate.contracts import (
     GateSuggestion,
     Load,
     NodeGroup,
+    PlanResult,
     PlanSource,
     PredictedMachine,
     Projection,
@@ -83,6 +88,8 @@ STATE = "EVALUATING"
 SHA = re.compile(r"[0-9a-f]{40}")
 PLAN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._()-]{0,99}")  # shown in the comment
 MAX_PLANS = 200
+WORKERS = 4  # plans at the same time (ADR-0062). Each needs a processor, and memory for a provider.
+MAX_CHECKS = 12  # suggestions planned in one run, about 7 seconds each
 TELEMETRY_ID = re.compile(r"[A-Za-z0-9_-]{1,255}")  # names a file: never a path
 
 
@@ -163,13 +170,30 @@ class GateRun:
 
 
 @dataclass
+class Option:
+    """A suggestion with its figure, before it is known whether it plans."""
+
+    project: Project
+    template: str
+    params: dict[str, str]
+    target: Resource  # what the edit is made on: its file is below the project's directory
+    file: str  # the same file, from the top directory
+    text: str
+    state: pj.UnitState  # what the edit must lead to
+    head: PlanView
+    basis: str
+    fact: SavingFact
+    saving: tuple[float, float, float, float | None, float | None]
+
+
+@dataclass
 class Outcome:
     """What one project of a pull request gives (GATE §3c). `reason`: why it was not evaluated."""
 
     project: Project = field(default_factory=Project)
     changes: list[ResourceChange] = field(default_factory=list)
     projections: list[Projection] = field(default_factory=list)
-    suggestions: list[GateSuggestion] = field(default_factory=list)
+    options: list[Option] = field(default_factory=list)
     machines: list[PredictedMachine] = field(default_factory=list)  # to compare after deploy
     reason: str | None = None
     nothing: bool = False  # nothing changed at all, and nothing could have changed unseen
@@ -681,22 +705,67 @@ class Gate:
         trees = {"base": (base_dir, base_tree), "head": (head_dir, head_tree)}
         if len(selection.projects) > MAX_PLANS:
             return finish([], reason=f"it changes more than {MAX_PLANS} projects")
-        outcomes = [self._planned(c, s, cfg, p, texts, trees) for p in selection.projects]
+        workers = min(WORKERS, os.cpu_count() or 1) if per_run else 1
+        outcomes = []
+        for some in batched(selection.projects, workers):
+            outcomes += self._planned(c, s, cfg, some, texts, trees, workers)
         reason = _unseen(s, selection)
         if not reason:
             c.notes += _left_out(selection)
-        return finish(outcomes, reason=reason, told=bool(selection.orphans))
+        suggestions = self._checked(c, cfg, outcomes, trees["head"][0], texts["head"])
+        return finish(outcomes, suggestions, reason=reason, told=bool(selection.orphans))
 
     def _planned(
         self,
         c: _Ctx,
         s: Settings,
         cfg: tf.TofuConfig,
+        some: Sequence[Project],
+        texts: dict[str, dict[str, str | None]],
+        trees: dict[str, tuple[Path, gitrefs.ExportedTree]],
+        workers: int,
+    ) -> list[Outcome]:
+        """Some projects, planned offline from the base's code and from the pull request's. Only
+        OpenTofu runs at the same time: the ledger is written here, in the order of the projects."""
+
+        def plan(ws: tf.Workspace) -> tuple[PlanResult, dict | None]:
+            c.budget.check()
+            return ws.plan_json()
+
+        with ExitStack() as stack, ThreadPoolExecutor(workers) as pool:
+            ready = [self._ready(c, cfg, p, texts, trees, stack, workers > 1) for p in some]
+            plans = [
+                x
+                if isinstance(x, Outcome)
+                else {k: (w, pool.submit(plan, w)) for k, w in x.items()}
+                for x in ready
+            ]
+            return [
+                x if isinstance(x, Outcome) else self._read_plans(c, s, p, texts, x)
+                for p, x in zip(some, plans, strict=True)
+            ]
+
+    def _workspace(
+        self, cfg: tf.TofuConfig, where: Path, project: Project, own_data: bool
+    ) -> tf.Workspace:
+        """`own_data`: with a data directory of its own. It holds the list of modules, so two plans
+        at the same time must not share one."""
+        ws = tf.Workspace(cfg, where, project.dir, project.workspace, project.var_files)
+        if own_data:
+            ws.cfg = replace(cfg, data_dir=ws.home / "tofu-data")
+        return ws
+
+    def _ready(
+        self,
+        c: _Ctx,
+        cfg: tf.TofuConfig,
         project: Project,
         texts: dict[str, dict[str, str | None]],
         trees: dict[str, tuple[Path, gitrefs.ExportedTree]],
-    ) -> Outcome:
-        """One project, planned offline from the base's code and from the pull request's."""
+        stack: ExitStack,
+        own_data: bool,
+    ) -> Outcome | dict[str, tf.Workspace]:
+        """A workspace for each side that has the project; an outcome if it must not be planned."""
 
         def refuse(reason: str) -> Outcome:
             return Outcome(project, reason=reason)
@@ -734,86 +803,89 @@ class Gate:
             )
             return refuse("configuration not planned for safety: " + "; ".join(unsafe[:3]))
 
-        views = {side: diff_collector.view(planjson.Side(())) for side in ("base", "head")}
-        with ExitStack() as stack:
-            spaces = {
-                side: stack.enter_context(
-                    tf.Workspace(
-                        cfg, trees[side][0], project.dir, project.workspace, project.var_files
-                    )
-                )
-                for side in sides
-            }
-            # The provider settings are the gate's, not the PR's (sandboxed planning, ADR-0024).
-            for side, ws in spaces.items():
-                try:
-                    override = safety.offline_override(texts[side], project.dir)
-                    ws.add_file(safety.OVERRIDE_FILE, override)
-                except (ValueError, tf.TofuError) as exc:  # fails closed, recorded (ADR-0022)
-                    c.ledger.append(
-                        state=STATE,
-                        kind="error",
-                        agent="diff_collector",
-                        payload={"side": side, "error": str(exc)},
-                        detail={"side": side, "offline_override_failed": True, **named},
-                    )
-                    return refuse(f"the {side} configuration cannot be planned offline")
+        spaces = {
+            side: stack.enter_context(self._workspace(cfg, trees[side][0], project, own_data))
+            for side in sides
+        }
+        # The provider settings are the gate's, not the PR's (sandboxed planning, ADR-0024).
+        for side, ws in spaces.items():
+            try:
+                override = safety.offline_override(texts[side], project.dir)
+                ws.add_file(safety.OVERRIDE_FILE, override)
+            except (ValueError, tf.TofuError) as exc:  # fails closed, recorded (ADR-0022)
                 c.ledger.append(
                     state=STATE,
-                    kind="tool_call",
+                    kind="error",
                     agent="diff_collector",
-                    tool="tofu.offline_override",
-                    detail={
-                        "side": side,
-                        "providers": override.count('provider "aws"'),
-                        "sha256": hashlib.sha256(override.encode("utf-8")).hexdigest(),
-                        **named,
-                    },
+                    payload={"side": side, "error": str(exc)},
+                    detail={"side": side, "offline_override_failed": True, **named},
                 )
-            for side, ws in spaces.items():
-                error: str | None = None
-                plan = None
-                try:
-                    c.budget.check()
-                    result, plan = ws.plan_json()
-                    if plan is None:
-                        error = result.stderr_tail
-                except tf.TofuError as exc:
-                    error = str(exc)
-                except BudgetExceeded as exc:
-                    return refuse(f"ceiling {exc.ceiling}")
+                return refuse(f"the {side} configuration cannot be planned offline")
+            c.ledger.append(
+                state=STATE,
+                kind="tool_call",
+                agent="diff_collector",
+                tool="tofu.offline_override",
+                detail={
+                    "side": side,
+                    "providers": override.count('provider "aws"'),
+                    "sha256": hashlib.sha256(override.encode("utf-8")).hexdigest(),
+                    **named,
+                },
+            )
+        return spaces
+
+    def _read_plans(
+        self,
+        c: _Ctx,
+        s: Settings,
+        project: Project,
+        texts: dict[str, dict[str, str | None]],
+        plans: dict[str, tuple[tf.Workspace, Future]],
+    ) -> Outcome:
+        named = {"project": project.name} if project.name else {}
+        failed: dict[str, str] = {}
+        found: dict[str, dict] = {}
+        for side, (ws, job) in plans.items():  # both ran, so both are recorded
+            error, plan = "plan failed", None
+            try:
+                result, plan = job.result()
+                error = result.stderr_tail or error
+            except tf.TofuError as exc:
+                error = str(exc)
+            except BudgetExceeded as exc:
+                failed[side] = f"ceiling {exc.ceiling}"
+                continue
+            finally:
                 _ledger_history(c, ws, 0, "diff_collector", side=side, **named)
-                if plan is None:
-                    c.ledger.append(
-                        state=STATE,
-                        kind="error",
-                        agent="diff_collector",
-                        payload={"side": side, "stderr_tail": error or ""},
-                        detail={"side": side, "plan_failed": True, **named},
-                    )
-                    return refuse(_short(side, error or "plan failed"))
-                try:
-                    state = locate.with_regions(planjson.planned(plan), texts[side], project.dir)
-                    views[side] = diff_collector.view(state)
-                except (planjson.PlanError, RecursionError) as exc:
-                    return self._unreadable(c, project, side, exc)
-            found = diff_collector.compare(views["base"], views["head"])
-            suggest = None
-            if "head" in spaces:
+            if plan is None:
+                c.ledger.append(
+                    state=STATE,
+                    kind="error",
+                    agent="diff_collector",
+                    payload={"side": side, "stderr_tail": error},
+                    detail={"side": side, "plan_failed": True, **named},
+                )
+                failed[side] = _short(side, error)
+            else:
+                found[side] = plan
+        if failed:
+            return Outcome(project, reason=next(iter(failed.values())))
+        views = {side: diff_collector.view(planjson.Side(())) for side in ("base", "head")}
+        for side, plan in found.items():
+            try:
+                state = locate.with_regions(planjson.planned(plan), texts[side], project.dir)
+                views[side] = diff_collector.view(state)
+            except (planjson.PlanError, RecursionError) as exc:
+                return self._unreadable(c, project, side, exc)
+        compared = diff_collector.compare(views["base"], views["head"])
 
-                def suggest(ps: list[Projection], observed: dict) -> list[GateSuggestion]:
-                    return self._suggest(
-                        c,
-                        project,
-                        spaces["head"],
-                        texts["head"],
-                        views["head"],
-                        found,
-                        ps,
-                        observed,
-                    )
+        def options(ps: list[Projection], observed: dict) -> list[Option]:
+            return self._options(c, project, texts["head"], views["head"], compared, ps, observed)
 
-            return self._quantify(c, s, project, found, suggest, project.dir)
+        return self._quantify(
+            c, s, project, compared, options if "head" in plans else None, project.dir
+        )
 
     # ---- plans made elsewhere (ADR-0031) -----------------------------------------------------
 
@@ -1028,7 +1100,7 @@ class Gate:
         s: Settings,
         project: Project,
         found: diff_collector.Comparison,
-        suggest: Callable[..., list[GateSuggestion]] | None,
+        options: Callable[..., list[Option]] | None,
         planned: str | None,
     ) -> Outcome:
         """`planned` is the directory of the plan, if it is known."""
@@ -1093,32 +1165,27 @@ class Gate:
             )
         projections = [figures.figure(f, c.factors, c.policy.gate, c.prices) for f in facts]
         c.facts += facts
-        suggestions: list[GateSuggestion] = []
-        if suggest is not None:
-            try:
-                suggestions = suggest(projections, observed)
-            except BudgetExceeded as exc:
-                c.note(project, f"suggestions stopped at ceiling {exc.ceiling}")
-        return Outcome(project, changes, projections, suggestions, machines)
+        found_options = options(projections, observed) if options is not None else []
+        return Outcome(project, changes, projections, found_options, machines)
 
     # ---- suggestions -----------------------------------------------------------------------
 
-    def _suggest(
+    def _options(
         self,
         c: _Ctx,
         project: Project,
-        ws: tf.Workspace,
         texts: dict[str, str | None],
         view: PlanView,
         found: diff_collector.Comparison,
         projections: list[Projection],
         observed: dict[str, pj.Observed | None],
-    ) -> list[GateSuggestion]:
+    ) -> list[Option]:
+        """What could be suggested, each with its figure. Nothing is planned for it yet."""
         gate_cfg = c.policy.gate
         factors = c.factors
         head = found.after
         on_cron, off_cron = gate_cfg["assumed_schedule"]
-        out: list[GateSuggestion] = []
+        out: list[Option] = []
         limited: list[tuple[str, list[str]]] = []
         if project.dir in c.shared:  # the edit would change another project too
             return []
@@ -1236,50 +1303,8 @@ class Gate:
                 file = target.tf_file
                 if template not in (allowed if template == "schedule" else edits) or not file:
                     continue
-                text = (ws.dir / file).read_bytes().decode("utf-8")  # with its own line endings
-                c.budget.check()
-                try:
-                    files = patches.render(template, target, text, params)  # type: ignore[arg-type]
-                except (patches.PatchError, KeyError, ValueError) as exc:
-                    c.ledger.append(
-                        state=STATE,
-                        kind="fallback",
-                        agent="strategist",
-                        detail={"suggestion": template, "reason": str(exc)[:200]},
-                    )
-                    continue
-                start = len(ws.history)
-                result, plan = ws.check_json(files)
-                _ledger_history(c, ws, start, "validator", suggestion=template)
-                if not result.ok:
-                    c.ledger.append(
-                        state=STATE,
-                        kind="fallback",
-                        agent="validator",
-                        payload={"stderr_tail": result.stderr_tail},
-                        detail={"suggestion": template, "reason": "plan failed; dropped"},
-                    )
-                    continue
-                try:
-                    done = locate.with_regions(
-                        planjson.planned(plan or {}),
-                        texts | {inside + file: files[file]},
-                        project.dir,
-                    )
-                    fits = _does_what_it_says(diff_collector.view(done), view, p.address, state)
-                except (planjson.PlanError, RecursionError):
-                    fits = False
-                if not fits:
-                    c.ledger.append(
-                        state=STATE,
-                        kind="fallback",
-                        agent="validator",
-                        detail={
-                            "address": p.address,
-                            "suggestion": template,
-                            "reason": "its plan does not have the effect it is for; dropped",
-                        },
-                    )
+                text = files_here.get(file)  # with its own line endings
+                if text is None:
                     continue
                 fact = SavingFact(
                     ledger_event_id=0,  # until it is in the ledger
@@ -1291,58 +1316,146 @@ class Gate:
                     cpu_after=u,
                     gpu=u_gpu,
                 )
-                delta, low, high, f_low, f_high = figures.saving(fact, p, factors, gate_cfg)
-                basis = p.basis
-                event = c.ledger.append(
-                    state=STATE,
-                    kind="decision",
-                    agent="strategist",
-                    payload={
-                        "suggestion": template,
-                        "params": params,
-                        "delta": delta,
-                        "low": low,
-                        "high": high,
-                        "factors_low": f_low,
-                        "factors_high": f_high,
-                        "basis": basis,
-                    },
-                    detail={
-                        "address": p.address,
-                        "suggestion": template,
-                        "kg_co2e_yr_delta_vs_head": delta,
-                        "factor_version": factors.version,
-                        "methodology_version": METHODOLOGY_VERSION,
-                        "tier": "annual",
-                        **({"project": project.name} if project.name else {}),
-                    },
-                )
-                c.savings.append(fact.model_copy(update={"ledger_event_id": event.seq}))
-                out.append(
-                    GateSuggestion(
-                        address=p.address,
-                        template=template,  # type: ignore[arg-type]
-                        params=params,
-                        kg_co2e_yr_delta_vs_head=delta,
-                        plan_ok=True,
-                        diff=_diff(inside + file, text, files[file]),
-                        basis=basis,
-                        kg_co2e_yr_delta_low=low,
-                        kg_co2e_yr_delta_high=high,
-                        kg_co2e_yr_factors_low=f_low,
-                        kg_co2e_yr_factors_high=f_high,
-                        ledger_event_id=event.seq,
+                saving = figures.saving(fact, p, factors, gate_cfg)
+                if saving[0] < 0:
+                    out.append(
+                        Option(
+                            project,
+                            template,
+                            params,
+                            target,
+                            inside + file,
+                            text,
+                            state,
+                            view,
+                            p.basis,
+                            fact,
+                            saving,
+                        )
                     )
-                )
         if limited:
             c.note(project, _limited_note(limited))
-        out.sort(key=lambda g: g.kg_co2e_yr_delta_vs_head)
-        keep = int(gate_cfg["max_suggestions"])
-        return [
-            g.model_copy(update={"project": project.name})
-            for g in out
-            if g.kg_co2e_yr_delta_vs_head < 0
-        ][:keep]
+        return out
+
+    def _checked(
+        self,
+        c: _Ctx,
+        cfg: tf.TofuConfig,
+        outcomes: list[Outcome],
+        code: Path,
+        texts: dict[str, str | None],
+    ) -> list[GateSuggestion]:
+        """The suggestions that save most, each planned (invariant 7). The largest saving is tried
+        first, so none is planned that would not be shown."""
+        options = [o for x in outcomes if not x.reason for o in x.options]
+        options.sort(key=lambda o: o.saving[0])
+        out: list[GateSuggestion] = []
+        keep = int(c.policy.gate["max_suggestions"])
+        ws: tf.Workspace | None = None
+        of: Project | None = None
+        with ExitStack() as stack:
+            for tried, o in enumerate(options):
+                if len(out) >= keep:
+                    break
+                if tried == MAX_CHECKS:
+                    c.notes.append(f"suggestions stopped after {MAX_CHECKS} were tried")
+                    break
+                try:
+                    c.budget.check()
+                    if ws is None or o.project != of:  # a new one for each turn of a project,
+                        # because the shared data directory has the modules of the last one only
+                        ws, of = self._workspace(cfg, code, o.project, own_data=False), o.project
+                        stack.enter_context(ws)
+                        ws.add_file(
+                            safety.OVERRIDE_FILE, safety.offline_override(texts, o.project.dir)
+                        )
+                    if (one := self._check(c, ws, o, texts)) is not None:
+                        out.append(one)
+                except BudgetExceeded as exc:
+                    c.notes.append(f"suggestions stopped at ceiling {exc.ceiling}")
+                    break
+        return out
+
+    def _check(
+        self, c: _Ctx, ws: tf.Workspace, o: Option, texts: dict[str, str | None]
+    ) -> GateSuggestion | None:
+        """The suggestion, if its plan passes and does what its figure is for."""
+        named = {"project": o.project.name} if o.project.name else {}
+        address, file = o.fact.address, str(o.target.tf_file)
+
+        def drop(agent: str, reason: str, **more: Any) -> None:
+            c.ledger.append(
+                state=STATE,
+                kind="fallback",
+                agent=agent,
+                detail={"address": address, "suggestion": o.template, "reason": reason, **named},
+                **more,
+            )
+
+        try:
+            files = patches.render(o.template, o.target, o.text, o.params)  # type: ignore[arg-type]
+        except (patches.PatchError, KeyError, ValueError) as exc:
+            drop("strategist", str(exc)[:200])
+            return None
+        start = len(ws.history)
+        try:
+            result, plan = ws.check_json(files)
+        finally:
+            _ledger_history(c, ws, start, "validator", suggestion=o.template, **named)
+        if not result.ok:
+            drop("validator", "plan failed; dropped", payload={"stderr_tail": result.stderr_tail})
+            return None
+        try:
+            done = locate.with_regions(
+                planjson.planned(plan or {}), texts | {o.file: files[file]}, o.project.dir
+            )
+            fits = _does_what_it_says(diff_collector.view(done), o.head, address, o.state)
+        except (planjson.PlanError, RecursionError):
+            fits = False
+        if not fits:
+            drop("validator", "its plan does not have the effect it is for; dropped")
+            return None
+        delta, low, high, f_low, f_high = o.saving
+        event = c.ledger.append(
+            state=STATE,
+            kind="decision",
+            agent="strategist",
+            payload={
+                "suggestion": o.template,
+                "params": o.params,
+                "delta": delta,
+                "low": low,
+                "high": high,
+                "factors_low": f_low,
+                "factors_high": f_high,
+                "basis": o.basis,
+            },
+            detail={
+                "address": address,
+                "suggestion": o.template,
+                "kg_co2e_yr_delta_vs_head": delta,
+                "factor_version": c.factors.version,
+                "methodology_version": METHODOLOGY_VERSION,
+                "tier": "annual",
+                **named,
+            },
+        )
+        c.savings.append(o.fact.model_copy(update={"ledger_event_id": event.seq}))
+        return GateSuggestion(
+            address=address,
+            project=o.project.name,
+            template=o.template,  # type: ignore[arg-type]
+            params=o.params,
+            kg_co2e_yr_delta_vs_head=delta,
+            plan_ok=True,
+            diff=_diff(o.file, o.text, files[file]),
+            basis=o.basis,  # type: ignore[arg-type]
+            kg_co2e_yr_delta_low=low,
+            kg_co2e_yr_delta_high=high,
+            kg_co2e_yr_factors_low=f_low,
+            kg_co2e_yr_factors_high=f_high,
+            ledger_event_id=event.seq,
+        )
 
     def _guardrails(
         self, c: _Ctx, resource: Resource, tags: Sequence[tuple[dict[str, str], frozenset[str]]]
@@ -1411,11 +1524,24 @@ class Gate:
         head_sha: str,
     ) -> Callable[..., GateRun]:
         def finish(
-            outcomes: list[Outcome], reason: str | None = None, told: bool = False
+            outcomes: list[Outcome],
+            suggestions: Sequence[GateSuggestion] = (),
+            reason: str | None = None,
+            told: bool = False,
         ) -> GateRun:
             """`reason`: why the whole result is not evaluated. `told`: there is a note to show."""
             return self._finish(
-                c, run_dir, tracker, t0, started, base_sha, head_sha, outcomes, reason, told
+                c,
+                run_dir,
+                tracker,
+                t0,
+                started,
+                base_sha,
+                head_sha,
+                outcomes,
+                list(suggestions),
+                reason,
+                told,
             )
 
         return finish
@@ -1430,20 +1556,18 @@ class Gate:
         base_sha: str,
         head_sha: str,
         outcomes: list[Outcome],
+        suggestions: list[GateSuggestion],
         reason: str | None,
         told: bool,
     ) -> GateRun:
         gate_cfg = c.policy.gate
-        changes, projections, suggestions = [], [], []
+        changes, projections = [], []
         machines: list[PredictedMachine] = []
         for o in outcomes:
             name = {"project": o.project.name}
             changes += [x.model_copy(update=name) for x in o.changes]
             projections += [x.model_copy(update=name) for x in o.projections]
-            suggestions += o.suggestions
             machines += [x.model_copy(update=name) for x in o.machines]
-        suggestions.sort(key=lambda g: g.kg_co2e_yr_delta_vs_head)
-        suggestions = suggestions[: int(gate_cfg["max_suggestions"])]
         failed = [o for o in outcomes if o.reason]
         if failed and not reason:
             reason = failed[0].reason

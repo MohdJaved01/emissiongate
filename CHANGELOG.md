@@ -4,6 +4,18 @@ What changes for people who use EmissionGate. Versions follow [semantic versioni
 before 1.0 a minor version may break things, and says so here. A release cannot be made without a section
 in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
+## [Unreleased]
+
+### Changed
+
+- **Faster with several projects.** In CI, up to four projects are planned at the same time.
+- **The suggestions that save most come first**, over all projects of a pull request. Before, each project was asked in turn, so a better one could be missing.
+- A plan file may have 256 MiB (before: 64). A plan with 10,000 resources is read in seconds ([ADR-0062](docs/adr/0062-speed-and-size.md)).
+
+### Fixed
+
+- The publish step refused the evaluation of a pull request with some thousand changed resources as too large.
+
 ## [0.6.2]
 
 ### Security

@@ -57,7 +57,7 @@ from emissiongate.tools.scm import MARKER, Annotation, ChangedFile, PullRequest,
 STATE = "PUBLISHING"
 Report = Literal["both", "comment", "check-run"]
 CHECK_NAME = "EmissionGate / carbon"  # part of the compatibility contract (ADR-0021)
-MAX_EVALUATION_BYTES = 2_000_000
+MAX_EVALUATION_BYTES = 32 * 1024 * 1024  # 10,000 changed resources need about 7 MB (ADR-0062)
 TRUSTED_ONLY = (".github/",)  # a PR that touches these could have rewritten the evaluate job
 MAX_FIGURE = 1e15
 KG_FIELDS = (

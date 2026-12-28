@@ -161,7 +161,7 @@ so is a node group without `instance_types`, although AWS has a default. A chang
 | GitHub API error creating the check run | ledgered; a required check stays pending, so merge stays blocked | — |
 | the platform does not say who accepted, or whether they may | ledgered; nobody has accepted, and the comment says so | ❌ fail |
 | resource protected, or without a required tag | no suggestion, noted in the comment; it is still measured (ADR-0033) | unaffected |
-| suggestion fails its plan, or its plan does not have the effect the figure is for | suggestion dropped, noted in the ledger (ADR-0040) | unaffected |
+| suggestion fails its plan, or its plan does not have the effect the figure is for | suggestion dropped, noted in the ledger (ADR-0040); the next one is tried, at most 12 in a run (ADR-0062) | unaffected |
 
 ### On the changed lines
 
@@ -178,7 +178,7 @@ comment, the check or both.
     writes `evaluation.json` (`GateEvaluation`, DATA_CONTRACTS), uploaded as `emissiongate-gate-<PR>`.
   - *Publish* (`emissiongate-publish.yml`, on `workflow_run`): the definition always comes from the
     default branch, and it never checks out or runs PR code. `emissiongate gate-publish` reads the
-    artefact as untrusted data: size cap (2 MB), strict schema with extra fields refused, bound to
+    artefact as untrusted data: size cap (32 MiB), strict schema with extra fields refused, bound to
     the event's `workflow_run.head_sha` and repository; the PR number is used only if the API says
     that PR's head is this commit, and is refused when the PR changes `.github/`, since then its
     evaluate run used the PR's own workflow. Every open PR on the commit must target the default
