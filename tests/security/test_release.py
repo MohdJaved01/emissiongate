@@ -29,9 +29,11 @@ def repo(tmp_path: Path) -> Path:
         shutil.copytree(ROOT / d, root / d)
     (root / "src" / "emissiongate").mkdir(parents=True)
     (root / "docs").mkdir()
+    (root / "third_party").mkdir()
     for f in ("Dockerfile", ".dockerignore", "pyproject.toml", "README.md", "LICENSE", "NOTICE"):
         shutil.copy(ROOT / f, root / f)
     shutil.copy(ROOT / "THIRD_PARTY.md", root)
+    write(root, "third_party/go-notices.txt", "notices\n")
     write(root, "pyproject.toml", 'name = "emissiongate"\nversion = "1.2.3"\n')
     write(root, "src/emissiongate/__init__.py", '__version__ = "1.2.3"\n')
     write(root, "CHANGELOG.md", "# C\n\n## [1.2.3]\n\n- new\n\n## [1.2.2]\n\n- old\n")
