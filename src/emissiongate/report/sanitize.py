@@ -16,8 +16,9 @@ ZWSP = "​"
 ELLIPSIS = "…"
 _MD = re.compile(r"([\\`*_{}\[\]()#+!|~])")
 _MENTION = re.compile(r"@(?=[A-Za-z0-9])")
-_SCHEME = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*):(?=//)")
-_WWW = re.compile(r"(?i)\bwww\.")
+# Whatever stands before them: GitHub links `0https://x`, and `www.` after an underscore.
+_SCHEME = re.compile(r":(?=//)")
+_WWW = re.compile(r"(?i)www\.")
 _ISSUE = re.compile(r"#(?=\d)")
 _FORMATS = {
     "instance_type": re.compile(NODE_TYPE),
@@ -36,7 +37,7 @@ def _one_line(value: object, limit: int) -> str:
 
 def _neutralise(s: str) -> str:
     s = _MENTION.sub("@" + ZWSP, s)
-    s = _SCHEME.sub(lambda m: m.group(1) + ZWSP + ":", s)
+    s = _SCHEME.sub(ZWSP + ":", s)
     s = _WWW.sub(lambda m: m.group(0)[:3] + ZWSP + ".", s)
     return _ISSUE.sub("#" + ZWSP, s)
 

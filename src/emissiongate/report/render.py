@@ -46,7 +46,8 @@ def env(autoescape: bool) -> Environment:
     e = Environment(
         loader=FileSystemLoader(str(TEMPLATES)),
         undefined=StrictUndefined,
-        autoescape=select_autoescape(["html"]) if autoescape else False,
+        # Not for Markdown, which has its own escaping: the filters below.
+        autoescape=select_autoescape(["html"]) if autoescape else False,  # noqa: S701
         trim_blocks=True,
         lstrip_blocks=True,
         keep_trailing_newline=True,

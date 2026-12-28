@@ -223,7 +223,7 @@ class Workspace:
             raise TofuError(f"subcommand {args[:1]} is not allowed (plan-only module)")
         start = time.monotonic()
         try:
-            proc = subprocess.run(
+            proc = subprocess.run(  # noqa: S603 no shell; the subcommand is checked above
                 [self.bin, *args],
                 cwd=self.dir,
                 capture_output=True,
@@ -391,7 +391,7 @@ def version(cfg: TofuConfig) -> str | None:
     if not path:
         return None
     with tempfile.TemporaryDirectory(prefix="eg-tofu-home-") as home:
-        proc = subprocess.run(
+        proc = subprocess.run(  # noqa: S603 no shell, fixed arguments
             [path, "version"],
             capture_output=True,
             text=True,

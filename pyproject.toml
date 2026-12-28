@@ -37,6 +37,7 @@ dev = [
   "pytest-cov>=7.1",
   "respx>=0.23",
   "ruff>=0.16",
+  "hypothesis>=6.100",
 ]
 
 [project.scripts]
@@ -53,7 +54,9 @@ line-length = 100
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+# S: Bandit's security rules (ADR-0055). Each exception is on its line, with the reason.
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "S"]
+ignore = ["S101"]  # `assert` tells the type checker what is known; no check of input uses it
 # Methodology symbols used in docstrings and comments copied from the docs.
 allowed-confusables = ["×", "−", "–"]
 
@@ -63,6 +66,10 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 [tool.ruff.lint.per-file-ignores]
 # Given with the design kit; long diagnostic strings are kept verbatim.
 "scripts/check_agent_files.py" = ["E501"]
+"tests/**" = ["S"]  # made-up keys, plain subprocesses and assert are what tests are made of
+"scripts/extract_factors.py" = ["S105"]  # the tokens of a TypeScript file, not secrets
+"scripts/check_sandbox.py" = ["S108", "S607"]  # it looks at what a sandboxed process can reach
+"src/emissiongate/estate/generator.py" = ["S311"]  # seeded on purpose: the estate is synthetic
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

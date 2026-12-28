@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from hypothesis import settings
 
 from emissiongate.config import PACKAGE_DATA, load_settings
 from emissiongate.core.factors import Factors
@@ -14,6 +15,14 @@ from emissiongate.tools.tf import TofuConfig, TofuError, check_ready
 
 ROOT = Path(__file__).resolve().parents[1]
 SKIPPED: list[str] = []
+
+# The same examples in every run, so that a pull request never fails by chance. `search` is for
+# security.yml, which looks for new ones; it prints how to make a failure again.
+settings.register_profile("same", derandomize=True, database=None, deadline=None, max_examples=150)
+settings.register_profile(
+    "search", database=None, deadline=None, max_examples=20_000, print_blob=True
+)
+settings.load_profile("same")
 
 
 @dataclass(frozen=True)

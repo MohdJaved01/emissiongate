@@ -58,8 +58,8 @@ HARDENED = (
 
 
 def _git(repo: Path, *args: str, stdin: bytes | None = None) -> bytes:
-    proc = subprocess.run(
-        ["git", *HARDENED, "-C", str(repo), *args],
+    proc = subprocess.run(  # noqa: S603 no shell; the callers here choose the arguments
+        ["git", *HARDENED, "-C", str(repo), *args],  # noqa: S607 the user's own git (B2.8)
         input=stdin,
         capture_output=True,
         timeout=60,

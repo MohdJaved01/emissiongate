@@ -120,3 +120,18 @@ def test_harness_sees_a_plain_block(tofu, tmp_path) -> None:
     """Without this, a harness that never sees the block would make the test above vacuous."""
     assert tofu_sees_hidden(tofu, tmp_path / "c", "plain.tf", H)
     assert reader_sees_hidden("plain.tf", H) is True
+
+
+def test_a_plan_runs_no_provisioner(tofu, tmp_path) -> None:
+    """The screen lets them through, because only `apply` runs them, and nothing here can apply."""
+    config, ran = tmp_path / "c", tmp_path / "ran"
+    config.mkdir()
+    (config / "main.tf").write_text(
+        'resource "terraform_data" "x" {\n  provisioner "local-exec" {\n'
+        f'    command = "echo x > {ran.as_posix()}"\n  }}\n}}\n',
+        encoding="utf-8",
+    )
+    init = _run(tofu, config, "init", "-backend=false", "-input=false", "-no-color")
+    plan = _run(tofu, config, "plan", "-refresh=false", "-no-color", "-out=p.bin")
+    assert (init.returncode, plan.returncode) == (0, 0), init.stderr + plan.stderr
+    assert "terraform_data.x will be created" in plan.stdout and not ran.exists()
