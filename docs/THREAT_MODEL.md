@@ -5,7 +5,7 @@ ADR-0018). The sweep runs on a maintainer's machine or scheduler against the cus
 covered by E11, except for what its model may see (B6) and the evidence it leaves (B7). Review this document at every release; a change to a trust boundary needs an
 update here in the same pull request.
 
-Status: first version 25 Oct 2026, last updated 26 Dec 2026, for E1, E5 and E6 in
+Status: first version 25 Oct 2026, last updated 28 Dec 2026, for E1, E5, E6 and E7 in
 [ENTERPRISE_READINESS.md](ENTERPRISE_READINESS.md). **Not yet independently reviewed.**
 
 ## Assets
@@ -117,7 +117,7 @@ proves nothing listed here. CI runs them all inside the sandbox, and a skipped t
 
 | ID | Threat | STRIDE | Control | Status | Tests |
 |---|---|---|---|---|---|
-| B5.1 | Untrusted text (addresses, attribute values, tofu errors, reasons) injects Markdown or HTML, `@mentions` or links into the comment | T, S | Escape for Markdown and HTML, neutralise mentions and autolinks, cap length; code spans and fences sized to their content; attribute values validated before display | built | `test_output_escaping.py::test_unquantified_address_and_reason_are_escaped`<br>`test_output_escaping.py::test_tofu_errors_and_notes_are_escaped`<br>`test_output_escaping.py::test_acceptance_reason_is_escaped_and_capped`<br>`test_output_escaping.py::test_attribute_values_are_validated_before_display` |
+| B5.1 | Untrusted text (addresses, attribute values, tofu errors, reasons) injects Markdown or HTML, `@mentions` or links into the comment | T, S | Escape for Markdown and HTML, neutralise mentions and autolinks, cap length; code spans and fences sized to their content, and never empty; attribute values validated before display | built | `test_fuzz.py::test_hostile_text_is_never_live_in_a_comment`<br>`test_output_escaping.py::test_unquantified_address_and_reason_are_escaped`<br>`test_output_escaping.py::test_tofu_errors_and_notes_are_escaped`<br>`test_output_escaping.py::test_acceptance_reason_is_escaped_and_capped`<br>`test_output_escaping.py::test_attribute_values_are_validated_before_display` |
 | B5.2 | A diff in a suggestion closes its code fence early | T | Fence longer than any backtick run in the diff | built | `test_output_escaping.py::test_diff_cannot_close_its_fence` |
 | B5.3 | Silent partial coverage reads as "all good" | R | Every comment states resources seen, quantified, not quantified and not carbon-relevant | built | `test_output_escaping.py::test_every_comment_states_coverage` |
 | B5.4 | Token with more permission than needed | E | Per-job `permissions`; the evaluate job has `contents: read` only; the publish job has `checks: write`, `pull-requests: write` and reads | built | `test_workflows.py::test_estate_workflows_grant_nothing_by_default`<br>`test_workflows.py::test_publish_job_never_runs_pull_request_code`<br>`test_workflows.py::test_evaluate_job_has_no_token_and_cannot_write` |
@@ -163,7 +163,25 @@ Whoever reads the evidence later has only the files. How to sign and keep them: 
 | B7.8 | Someone rewrites the whole run and all its hashes | T, R | A signature and a store that nobody can delete from, both the customer's; an example workflow | open | — |
 | B7.9 | A pull request that rewrites its evaluate job leaves files that make publish's record of the refusal unusable, or that carry something else into the archive | T, R, I | Publish takes only the files an evaluate run writes, by name, and only if they fit each other; else just the evaluation | built | `test_evidence.py::test_an_evaluation_whose_record_was_changed_is_all_that_is_kept`<br>`test_evidence.py::test_what_lies_beside_an_evaluation_is_not_kept`<br>`test_evidence.py::test_the_evaluate_side_never_stops_the_copy_of_what_published`<br>`test_evidence.py::test_a_large_value_is_not_read_into_memory` |
 
+### B8 — this repository → what people run
+
+Whoever gets code, a dependency or a tool into this repository reaches everyone who uses it. How it is looked after: [MAINTAINING.md](MAINTAINING.md).
+
+| ID | Threat | STRIDE | Control | Status | Tests |
+|---|---|---|---|---|---|
+| B8.1 | Something we ship has a known vulnerability, and nobody notices | E, D | The locked packages are scanned on every pull request and each week, the image before it is pushed and each week, on both architectures. Each scan first finds something planted; an empty report on the image is an error; of two entries for one vulnerability the worst counts. A release needs the scans of its commit (ADR-0055) | built | `test_scans.py::test_every_scan_runs_each_week_and_can_fail`<br>`test_scans.py::test_an_image_is_scanned_before_it_is_pushed`<br>`test_scans.py::test_what_has_a_fix_fails_and_what_has_none_is_listed`<br>`test_scans.py::test_a_report_it_cannot_read_is_no_pass`<br>`test_scans.py::test_the_image_scan_first_finds_something_planted`<br>`test_scans.py::test_the_worst_of_two_entries_for_one_vulnerability_counts`<br>`test_release.py::test_a_release_checks_first_and_each_job_can_do_only_its_part` |
+| B8.2 | A vulnerability is accepted once and forgotten, the exception covers more than was meant, or a pull request brings a file that a scanner obeys | E, R | An exception is for one vulnerability in one package, with a reason and a last day not further away than our targets; an unclear one is an error. Scanners get their settings by name, and files they would find by themselves are refused | built | `test_scans.py::test_an_exception_ends`<br>`test_scans.py::test_an_exception_is_for_one_package_and_not_for_something_worse`<br>`test_scans.py::test_an_unclear_exception_is_refused`<br>`test_scans.py::test_our_own_exceptions_can_be_read`<br>`test_scans.py::test_an_exception_for_a_python_package_ends_too`<br>`test_scans.py::test_no_file_silences_a_scanner_unseen` |
+| B8.3 | A scanner is itself replaced, and runs in our workflows | E | Each is pinned by SHA-256 or by commit and gets no secret. Its token can only read (CodeQL's also writes findings), and none runs in a job that signs or publishes | built | `test_scans.py::test_every_downloaded_tool_is_checked_by_hash`<br>`test_scans.py::test_a_scanner_can_only_read`<br>`test_release.py::test_nothing_from_elsewhere_runs_beside_the_signing_identity`<br>`test_workflows.py::test_every_action_is_pinned_by_full_sha` |
+| B8.4 | Input nobody thought of gets past the screen, the plan reader or the escaping | E, T, S | Properties tested with made-up input, the same in every CI run, and new input each week | built | `test_fuzz.py::test_nothing_around_dangerous_code_hides_it`<br>`test_fuzz.py::test_the_screen_answers_for_any_text`<br>`test_fuzz.py::test_a_damaged_plan_is_read_or_refused`<br>`test_fuzz.py::test_hostile_text_is_never_live_in_a_comment` |
+| B8.5 | A package under a licence that our users cannot accept comes in with another one | R | The licence of every shipped package is on a list, or is a decision by name (ADR-0056) | built | `test_scans.py::test_every_shipped_package_has_an_allowed_licence`<br>`test_scans.py::test_a_licence_that_is_not_on_the_list_is_seen`<br>`test_scans.py::test_a_licence_exception_is_still_needed_and_declared` |
+| B8.6 | Code reaches `main` without its checks, history is rewritten, or a release is made from a tag on another commit, moved or deleted | T, R | Rules for `main` and for `v*` tags, kept as files that match the workflows (ADR-0057). GitHub enforces them only once the owner has imported them | open | — |
+| B8.7 | A maintainer's account is taken over, or the only maintainer makes a mistake that nobody reviews | E, S | A second reviewer. There is one maintainer today; a passkey, the rules of B8.6 and the signed statement of which workflow built a file limit it | open | — |
+| B8.8 | An update that nobody read is merged by a machine, or something pinned is never updated | E, T | No workflow merges or approves. Dependabot proposes updates for everything it can read, and a weekly job names the tools it cannot | built | `test_repository_rules.py::test_no_workflow_merges_by_itself`<br>`test_repository_rules.py::test_updates_are_proposed_for_everything_pinned_by_a_bot`<br>`test_scans.py::test_the_versions_of_pinned_tools_are_found_and_compared` |
+
 ## Residual risks and assumptions
+
+- **Publishing jobs can connect to anywhere (accepted, ADR-0057).** Malicious code in a pinned action, or in cosign, could send away the signing identity while the job runs. What
+  stands against it is that everything in those jobs is pinned by commit or hash and that a person reads each update. The scanners and the downloaded source code are in other jobs.
 
 - **Token in the parent process (closed in the reference workflow, 19 Nov 2026).** Evaluate holds no
   token, and publish runs no PR code. It stays open for anyone using the single-job `gate --ci --post`,
@@ -184,7 +202,7 @@ Whoever reads the evidence later has only the files. How to sign and keep them: 
   edit history shows it), and can create a check run with the gate's name from a workflow on a branch
   they push (B5.12). Until the check has a source of its own, or `.github/**` is protected by a
   ruleset, the gate informs people who can write; it does not constrain them.
-- **OpenTofu and apt packages are not pinned yet.** The evaluate job installs the newest OpenTofu
+- **OpenTofu and apt packages are not pinned in the copied reference workflows.** Their evaluate job installs the newest OpenTofu
   release, `bubblewrap` and `acl`. The E2 image pins OpenTofu by checksum;
   the workflows still have to move to it.
 - **What restricting egress cannot stop (the Action's publish step).** Malicious code in the publish

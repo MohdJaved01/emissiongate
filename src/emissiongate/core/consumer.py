@@ -163,7 +163,7 @@ def document(raw: bytes) -> dict:
     if len(raw) > MAX_BYTES:
         raise ConfigError(f"it is larger than {MAX_BYTES >> 10} KiB")
     try:
-        doc = yaml.load(raw.decode("utf-8"), Loader=_Loader)  # a SafeLoader
+        doc = yaml.load(raw.decode("utf-8"), Loader=_Loader)  # noqa: S506 a SafeLoader
     except UnicodeDecodeError:
         raise ConfigError("it is not UTF-8 text") from None
     except yaml.MarkedYAMLError as exc:

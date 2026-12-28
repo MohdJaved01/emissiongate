@@ -54,6 +54,9 @@ _PATH = re.compile(rf"{_NAME}(/{_NAME}){{0,3}}")
 Kind = Literal["evaluate", "publish", "sweep", "calibrate", "reconcile"]
 
 
+WINDOWS_MAX_PATH = 260  # without LongPathsEnabled in the registry
+
+
 class EvidenceError(ValueError):
     """There is no evidence here that can be read."""
 
@@ -232,6 +235,23 @@ class Checked:
     inner: Checked | None = None  # of the evaluate run that a publish run has beside it
 
 
+def _unreadable(here: Path, name: str, exc: OSError, windows: bool = os.name == "nt") -> str:
+    why = f"{name} cannot be read ({exc.strerror or type(exc).__name__})"
+    if windows and len(str(here.absolute())) >= WINDOWS_MAX_PATH:
+        why += (
+            f". Its full path is longer than Windows allows ({WINDOWS_MAX_PATH} characters): "
+            "copy the run to a folder with a shorter path"
+        )
+    return why
+
+
+def _same(here: Path, listed: EvidenceFile) -> bool:
+    try:
+        return here.stat().st_size == listed.bytes and _sha(here) == listed.sha256
+    except OSError as exc:  # it is there, but cannot be opened: that says nothing about an edit
+        raise EvidenceError(_unreadable(here, listed.path, exc)) from None
+
+
 def check(folder: Path) -> Checked:
     """Whether a run is as it was when it ended. What this cannot say is who wrote it: for that,
     evidence.json is signed (docs/EVIDENCE.md)."""
@@ -247,7 +267,7 @@ def check(folder: Path) -> Checked:
             problems.append(f"{path} is a link, or behind one")
         elif path not in there:
             problems.append(f"{path} is missing")
-        elif here.stat().st_size != f.bytes or _sha(here) != f.sha256:
+        elif not _same(here, f):
             problems.append(f"{path} was changed")
     if LEDGER not in listed:
         problems.append("it lists no ledger")

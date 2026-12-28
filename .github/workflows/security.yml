@@ -1,0 +1,194 @@
+# Looks for weaknesses in this repository and in what it ships (ADR-0055). Each week too, because a
+# vulnerability is published on its own day, not on the day of a commit.
+name: security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: security-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Our own code and workflows. Findings appear under Security > Code scanning.
+  codeql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      security-events: write # the findings
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, actions]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
+
+  # Any known vulnerability of a locked Python package fails.
+  dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/scan_tools.sh "$RUNNER_TEMP/tools" osv-scanner
+      - name: The scan can fail (negative control)
+        run: |
+          echo "jinja2==2.10" > "$RUNNER_TEMP/old.txt"
+          code=0
+          "$RUNNER_TEMP/tools/osv-scanner" scan source -L "requirements.txt:$RUNNER_TEMP/old.txt" || code=$?
+          [ "$code" = 1 ]
+      - name: Every locked Python package
+        run: |
+          files=()
+          for f in requirements/*.txt .github/*requirements*.txt; do files+=(-L "requirements.txt:$f"); done
+          # Always this file: one beside a lock would be obeyed without anybody noticing.
+          "$RUNNER_TEMP/tools/osv-scanner" scan source \
+            --config .github/accepted-python-vulnerabilities.toml "${files[@]}"
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: scripts/scan_tools.sh "$RUNNER_TEMP/tools" gitleaks
+      # Gitleaks also obeys .gitleaks.toml, .gitleaksignore and `gitleaks:allow` in what it scans, and
+      # sees no merge commits and no file that .gitattributes calls binary. All of that is off here.
+      - name: Settings of our own
+        run: |
+          mkdir "$RUNNER_TEMP/none" "$RUNNER_TEMP/planted"
+          printf '[extend]\nuseDefault = true\n' > "$RUNNER_TEMP/gitleaks.toml"
+          echo "STRICT=--redact --no-banner --ignore-gitleaks-allow --config $RUNNER_TEMP/gitleaks.toml --gitleaks-ignore-path $RUNNER_TEMP/none" >> "$GITHUB_ENV"
+      - name: The scan can fail (negative control, with a token made up here)
+        run: |
+          python3 -c 'import secrets, string as s
+          print("token = \"gh" + "p_" + "".join(secrets.choice(s.ascii_letters + s.digits) for _ in range(36)) + "\"")' \
+            > "$RUNNER_TEMP/planted/x.py"
+          code=0
+          # shellcheck disable=SC2086 # several options
+          "$RUNNER_TEMP/tools/gitleaks" dir "$RUNNER_TEMP/planted" $STRICT --verbose \
+            > "$RUNNER_TEMP/found.txt" || code=$?
+          [ "$code" = 1 ] && grep -q github-pat "$RUNNER_TEMP/found.txt"
+      - name: Every commit, merges too
+        run: |
+          # shellcheck disable=SC2086
+          "$RUNNER_TEMP/tools/gitleaks" git . $STRICT --log-opts="--all --full-history -m --text"
+
+  # What people run: the published image that this commit names. Not on pull requests: a vulnerability
+  # published last night would stop all of them, also the one that fixes it.
+  published-image:
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm] # each scans the image for its own architecture
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The published image has nothing open
+        run: scripts/scan_image.sh "registry:$(sed -n 's/^image //p' image.lock)"
+
+  # New examples for tests/security/test_fuzz.py. A failure prints how to make it again.
+  search:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180 # the comment is slow to make: 20,000 took over 15 minutes on a laptop
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: make setup
+      - run: .venv/bin/pytest tests/security/test_fuzz.py --hypothesis-profile=search
+
+  # Tools that Dependabot cannot see: pinned by version and hash in scripts and in the Dockerfile.
+  tool-versions:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # one issue, kept up to date
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Open one issue if a newer version is out, or bring the open one up to date
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: A newer version of a pinned tool is out
+        run: |
+          report="$RUNNER_TEMP/report.md" code=0
+          python3 -I scripts/check_tool_versions.py > "$report" || code=$?
+          cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          [ "$code" != 0 ] || exit 0
+          [ "$code" = 3 ] || exit "$code"
+          open="$(gh issue list --state open --author "app/github-actions" --limit 100 --json number,title \
+            --jq '[.[] | select(.title == env.TITLE)][0].number // empty')"
+          if [ -n "$open" ]; then
+            gh issue edit "$open" --body-file "$report"
+          else
+            gh issue create --title "$TITLE" --body-file "$report"
+          fi
+
+  # The OpenSSF's checks of how a project is run. The score is in the summary, and stays in GitHub.
+  scorecard:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: scorecard.json
+          results_format: json
+          publish_results: false
+      - name: Show the score
+        run: |
+          jq -r '"## Scorecard: \(.score) of 10", "", "| Check | Score | Why |", "|---|---|---|",
+            (.checks | sort_by(.score)[] | "| \(.name) | \(.score) | \(.reason | gsub("[|\\n]"; " ")) |")' \
+            scorecard.json | tee -a "$GITHUB_STEP_SUMMARY"

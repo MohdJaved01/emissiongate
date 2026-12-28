@@ -183,7 +183,7 @@ Keep a `config.yml` with the same format in a repository of your own, and check 
 workflows, pinned like any other dependency:
 
 ```yaml
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: your-org/emissiongate-config # its config.yml is at the top
           ref: 0000000000000000000000000000000000000000 # a full commit SHA

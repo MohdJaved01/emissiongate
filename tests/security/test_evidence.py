@@ -467,6 +467,26 @@ def test_a_link_is_never_followed(runs, tmp_path: Path) -> None:
     assert _cli("evidence", "verify", runs[0]).exit_code == 1
 
 
+def test_a_file_that_cannot_be_opened_is_not_called_changed(runs, monkeypatch) -> None:
+    """Exit 1 says that somebody edited the run. A path too long for Windows says no such thing."""
+
+    def refuse(path: Path) -> str:
+        raise FileNotFoundError(2, "The system cannot find the path specified")
+
+    monkeypatch.setattr(evidence, "_sha", refuse)
+    for args in (("evidence", "verify"), ("gate", "--replay")):
+        shown = _cli(*args, runs[0])
+        assert shown.exit_code == 2 and "cannot be read" in shown.output
+
+
+def test_a_path_too_long_for_windows_says_what_to_do(tmp_path: Path) -> None:
+    gone = FileNotFoundError(2, "The system cannot find the path specified")
+    deep = tmp_path / ("x" * evidence.WINDOWS_MAX_PATH)
+    assert "a folder with a shorter path" in evidence._unreadable(deep, "a.json", gone, True)
+    assert "shorter path" not in evidence._unreadable(deep, "a.json", gone, False)
+    assert "shorter path" not in evidence._unreadable(Path("a.json"), "a.json", gone, True)
+
+
 def test_damage_is_reported_and_never_a_crash(runs, tmp_path: Path) -> None:
     _edit_ledger(runs[0], "UPDATE events SET state = x'00ff' WHERE seq = 2")
     for command in ("ledger", "evidence"):

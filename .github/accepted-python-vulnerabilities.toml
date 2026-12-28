@@ -1,0 +1,9 @@
+# Vulnerabilities of locked Python packages that are accepted for now, read by OSV-Scanner in
+# security.yml (docs/MAINTAINING.md). Each entry has exactly these three, and at most 90 days:
+#
+#   [[IgnoredVulns]]
+#   id = "GHSA-..."
+#   ignoreUntil = 2027-01-31
+#   reason = "One sentence that says why it can do no harm here."
+#
+# tests/security/test_scans.py refuses anything else, and any other file that a scanner would obey.

@@ -163,7 +163,7 @@ class Ledger:
         own = _hash(self.head, row)
         try:  # a second writer would use the same number, and fail
             self._conn.execute(
-                f"INSERT INTO events ({COLUMNS}, previous, hash)"
+                f"INSERT INTO events ({COLUMNS}, previous, hash)"  # noqa: S608 our constant
                 f" VALUES ({', '.join('?' * (len(row) + 2))})",
                 (*row, self.head, own),
             )
@@ -188,7 +188,8 @@ class Ledger:
         )
 
     def events(self) -> list[LedgerEvent]:
-        rows = self._conn.execute(f"SELECT {COLUMNS} FROM events ORDER BY seq").fetchall()
+        query = f"SELECT {COLUMNS} FROM events ORDER BY seq"  # noqa: S608 our constant
+        rows = self._conn.execute(query).fetchall()
         return [
             LedgerEvent(
                 seq=r[0],
@@ -252,7 +253,8 @@ def _stored(path: Path) -> list[tuple]:
                     f"{path.name} has no chain; versions up to 0.5.0 did not write one"
                 )
             found, size = [], 0
-            for row in conn.execute(f"SELECT {COLUMNS}, previous, hash FROM events ORDER BY seq"):
+            query = f"SELECT {COLUMNS}, previous, hash FROM events ORDER BY seq"  # noqa: S608 same
+            for row in conn.execute(query):
                 size += 200 + sum(len(x) for x in row if isinstance(x, str | bytes))
                 if size > MAX_READ:
                     raise LedgerReadError(f"{path.name} is too large")

@@ -27,7 +27,7 @@ _env = Environment(
     undefined=StrictUndefined,
     trim_blocks=True,
     lstrip_blocks=True,
-    autoescape=False,
+    autoescape=False,  # noqa: S701 a prompt, not HTML; what goes in passes facts.py
 )
 
 

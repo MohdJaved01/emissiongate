@@ -2,8 +2,9 @@
 
 Addresses, attribute values, OpenTofu errors, reasons and notes can come from a pull request. Before
 they reach a comment they are collapsed to one line, capped, escaped for Markdown and HTML, and have
-`@mentions`, autolinks and issue references broken with a zero-width space, so they render as plain
-text and notify nobody. Code spans and fences are sized to their content so they cannot close early.
+`@mentions`, autolinks and issue references broken with a zero-width space and `$` kept from
+starting a formula, so they render as plain text and notify nobody. Code spans and fences are sized
+to their content so they cannot close early.
 """
 
 from __future__ import annotations
@@ -15,10 +16,11 @@ from emissiongate.core.fleet import NODE_TYPE
 ZWSP = "​"
 ELLIPSIS = "…"
 _MD = re.compile(r"([\\`*_{}\[\]()#+!|~])")
-_MENTION = re.compile(r"@(?=[A-Za-z0-9])")
-_SCHEME = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*):(?=//)")
-_WWW = re.compile(r"(?i)\bwww\.")
-_ISSUE = re.compile(r"#(?=\d)")
+# Whatever stands before them: GitHub links `0https://x`, and `www.` after an underscore.
+_SCHEME = re.compile(r":(?=//)")
+_WWW = re.compile(r"(?i)www\.")
+# GitHub links `GH-1` like `#1`, also when the `-` is escaped.
+_ISSUE = re.compile(r"(?i)(?:#|GH-)(?=\d)")
 _FORMATS = {
     "instance_type": re.compile(NODE_TYPE),
     "region": re.compile(r"[a-z]{2}(?:-[a-z]+)+-\d{1,2}"),
@@ -27,6 +29,7 @@ _FORMATS = {
     "login": re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}"),
 }
 INVALID = "(invalid value)"
+EMPTY = "(empty)"
 
 
 def _one_line(value: object, limit: int) -> str:
@@ -35,17 +38,18 @@ def _one_line(value: object, limit: int) -> str:
 
 
 def _neutralise(s: str) -> str:
-    s = _MENTION.sub("@" + ZWSP, s)
-    s = _SCHEME.sub(lambda m: m.group(1) + ZWSP + ":", s)
+    s = s.replace("@", "@" + ZWSP)  # every one: `a@-b.example` becomes a mail link
+    s = _SCHEME.sub(ZWSP + ":", s)
     s = _WWW.sub(lambda m: m.group(0)[:3] + ZWSP + ".", s)
-    return _ISSUE.sub("#" + ZWSP, s)
+    return _ISSUE.sub(lambda m: m.group(0) + ZWSP, s)
 
 
 def text(value: object, limit: int = 300) -> str:
     """Plain prose: one line, capped, inert in Markdown and HTML."""
     s = _one_line(value, limit)
     s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    return _neutralise(_MD.sub(r"\\\1", s))
+    # Neither an escape nor an entity stops a formula. This is what GitHub documents.
+    return _neutralise(_MD.sub(r"\\\1", s)).replace("$", "<span>$</span>")
 
 
 def plain(value: object, limit: int = 300) -> str:
@@ -56,7 +60,8 @@ def plain(value: object, limit: int = 300) -> str:
 
 def code(value: object, limit: int = 200) -> str:
     """An inline code span that its content cannot close; `|` escaped for table cells."""
-    s = _one_line(value, limit).replace("|", "\\|")
+    # Two backticks with nothing between them open a span that ends inside a later value.
+    s = _one_line(value, limit).replace("|", "\\|") or EMPTY
     run = max((len(m) for m in re.findall(r"`+", s)), default=0)
     ticks = "`" * (run + 1)
     pad = " " if s.startswith("`") or s.endswith("`") else ""

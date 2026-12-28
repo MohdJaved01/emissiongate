@@ -1,0 +1,32 @@
+{
+  "comment": "Vulnerabilities in the image that are accepted for now. docs/MAINTAINING.md says how; scripts/check_vulnerabilities.py enforces it.",
+  "accepted": [
+    {
+      "id": "GHSA-mgcc-cww5-fp2q",
+      "package": "github.com/go-jose/go-jose/v4",
+      "severity": "High",
+      "status": "contained",
+      "found": "2026-12-28",
+      "until": "2027-01-31",
+      "reason": "Built into OpenTofu 1.13.13, the newest release. It only stops the process, and only for keys read from a network. The Action runs OpenTofu with no network, the pre-commit hook that uses the image does not cut it off, and in both a plan that stops fails the check."
+    },
+    {
+      "id": "GHSA-fpmh-frq8-7rj8",
+      "package": "github.com/klauspost/compress",
+      "severity": "High",
+      "status": "contained",
+      "found": "2026-12-28",
+      "until": "2027-01-31",
+      "reason": "Built into OpenTofu 1.13.13, the newest release. It only stops the process, on a compressed download. The Action runs OpenTofu with no network, the pre-commit hook that uses the image does not cut it off, and in both a plan that stops fails the check."
+    },
+    {
+      "id": "GHSA-2v4p-qf9q-27wj",
+      "package": "google.golang.org/grpc",
+      "severity": "High",
+      "status": "contained",
+      "found": "2026-12-28",
+      "until": "2027-01-31",
+      "reason": "Built into OpenTofu 1.13.13, the newest release. It only stops a server that uses xDS; OpenTofu speaks gRPC only to the provider beside it, with a network or without."
+    }
+  ]
+}

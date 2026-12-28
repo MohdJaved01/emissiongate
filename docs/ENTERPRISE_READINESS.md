@@ -126,7 +126,7 @@ Boxes are ticked only when an item is complete. Partial work is listed here.
 | E4 | everything that can be built (ADR-0041 to ADR-0046, accepted), 26 Dec, released as 0.4.0; reviewed by the invariant and methodology agents, findings fixed | the methodology review, by a person outside the project; a second grid value for the US (EPA's site could not be reached) |
 | E5 | everything that has something to guard today (ADR-0047 to ADR-0051), 26 Dec, released as 0.5.0 | for E11, with live pull requests: `sync-feedback`, the sweep's opt-in, rate limit, quiet hours and kill switch, an enterprise model endpoint |
 | E6 | everything in the engine and the Action (ADR-0052 to ADR-0054, accepted), 26 Dec, released as 0.6.0: chained ledger, `evidence.json`, replay, export, copies without names, and an example workflow that signs and stores | signing and storing for real: needs a release with E6, and a bucket with Object Lock in the owner's account |
-| E7 | read-only default `permissions` in `ci.yml`; `CODEOWNERS`; Dependabot for Python packages (uv), the base image and Actions; every action pinned by full SHA with its version as a comment (19 Nov); `SECURITY.md` | — (private vulnerability reporting enabled in the repository settings, 19 Nov) |
+| E7 | everything that can be built (ADR-0055 to ADR-0057), 28 Dec: scans of code, packages, secrets, licences and the image; fuzzing; rules for `main` and release tags as files; runbook; security reviewer | for the owner: import the rules, turn on Dependabot alerts, the Best Practices badge, PyPI. The Scorecard is measured first when this is on `main`; its checks for reviews need a second maintainer |
 | E8 | `LICENSE` (Apache-2.0 text), `NOTICE` with the copyright holder, `GOVERNANCE.md` | contribution terms beyond Apache-2.0 §5, privacy statement, procurement pack |
 
 Behaviour changes in E1: a PR whose plan has resource changes but none carbon-relevant now gets a comment
@@ -453,30 +453,32 @@ writes bundles to WORM storage. *(26 Dec: the first two. The third needs a real 
   - required checks and signed commits; no force pushes.
 
   Maintainers use 2FA or passkeys.
-- [ ] **Workflow hardening.** Read-only default `permissions` (`ci.yml` sets none today), actions pinned
+  *(28 Dec: the rules for `main` and for release tags are files that match the workflows, `.github/rulesets/`; the owner has to
+  import them. Reviews wait for a second maintainer, and signed commits are not asked for: ADR-0057.)*
+- [x] **Workflow hardening.** Read-only default `permissions`, actions pinned
   by SHA, `zizmor` and `actionlint` in CI, and an egress policy on runners.
   *(22 Dec: read-only default permissions, SHA pins and `zizmor`/`actionlint` in CI are done; CI's
-  tests and the evaluate job run with no network (ADR-0025); egress for jobs that need the network is
-  still open.)*
-- [ ] **Scanning.**
-  - Code: CodeQL (Python and Actions), plus Semgrep or Bandit.
-  - Dependencies: `pip-audit` or OSV-Scanner.
+  tests and the evaluate job run with no network (ADR-0025). 28 Dec: the policy for the jobs that need the network is written
+  down: the jobs that sign or publish download only what is pinned, and there is no agent from someone else on the runner, ADR-0057.)*
+- [x] **Scanning.** *(`security.yml`, ADR-0055 and ADR-0056.)*
+  - Code: CodeQL (Python and Actions), and Bandit's rules in ruff.
+  - Dependencies: OSV-Scanner.
   - Secrets: gitleaks, plus GitHub secret scanning with push protection.
-  - Image: Trivy or Grype.
-  - Licences: a scan with an allowlist that blocks GPL, LGPL, AGPL and BUSL in runtime dependencies.
-    This automates ADR-0006 and ADR-0011.
-- [ ] **Updates.** Dependabot or Renovate for pip, Actions, Docker and provider versions, with human
-  review. Auto-merge, if used at all, only for patch updates with green tests.
+  - Image: Grype, with exceptions that end.
+  - Licences: a test with an allowlist that blocks GPL, LGPL, AGPL and BUSL in runtime dependencies.
+    It found one: `pycountry` (LGPL-2.1), which codecarbon needs, is an exception by name.
+- [x] **Updates.** Dependabot for pip, Actions and Docker, with human
+  review and no auto-merge; a weekly job for OpenTofu, the provider and the tools that are pinned by hash.
 - [ ] **Release integrity.**
-  - Build in an isolated, tag-triggered workflow.
-  - SLSA provenance from GitHub artifact attestations or slsa-github-generator.
-  - PyPI Trusted Publishing with attestations; keyless cosign signatures; a CycloneDX SBOM.
-  - Document `gh attestation verify` and `cosign verify` for consumers.
-- [ ] **Posture.** OpenSSF Scorecard in CI and the OpenSSF Best Practices badge.
-- [ ] **Disclosure.** A `SECURITY.md` with private vulnerability reporting, supported versions and
-  response targets. Advisories and CVEs go through GitHub. Add an incident runbook.
-- [ ] **Fuzzing.** Run Hypothesis or atheris on the HCL screen, the plan JSON reader and the comment
-  renderer, on a schedule.
+  - Build in an isolated, tag-triggered workflow. *(done, ADR-0035)*
+  - SLSA provenance from GitHub artifact attestations. *(done, ADR-0035)*
+  - PyPI Trusted Publishing with attestations *(prepared; the owner has to add the publisher)*; keyless cosign signatures; a CycloneDX SBOM. *(done, ADR-0035)*
+  - Document `gh attestation verify` and `cosign verify` for consumers. *(done, `SECURITY.md`)*
+- [ ] **Posture.** OpenSSF Scorecard in CI *(done)* and the OpenSSF Best Practices badge *(the owner has to register the project)*.
+- [x] **Disclosure.** A `SECURITY.md` with private vulnerability reporting, supported versions and
+  response targets. Advisories and CVEs go through GitHub. The incident runbook is in `docs/MAINTAINING.md`.
+- [x] **Fuzzing.** Hypothesis on the HCL screen, the plan JSON reader and the comment
+  renderer, with new examples on a schedule. *(It found a link that the comment's escaping let through. The review found what it had missed: an empty value could let HTML in.)*
 
 **Done when:** Scorecard meets the E0 target (*proposed* 8/10); every release verifies; no high or
 critical vulnerability is open past its target fix time.

@@ -11,12 +11,12 @@ For maintainers. Why it works this way: [ADR-0035](adr/0035-release-pipeline.md)
    gh workflow run image.yml --ref main
    ```
 
-   It builds and tests the image for both architectures, pushes it by digest with its source code, SBOM and
+   It builds, tests and scans the image for both architectures (if the scan stops it: [MAINTAINING.md](MAINTAINING.md#a-vulnerability-in-the-image)), pushes it by digest with its source code, SBOM and
    provenance, and signs it. Its summary shows two lines.
 3. **Lock.** In a second pull request, put those two lines at the end of `image.lock`. Merge it. From this
    commit on, the Action uses the published image instead of building one, as long as nothing the image is
    built from changes.
-4. **Tag.** When CI has passed on that commit of `main`:
+4. **Tag.** When CI and the security scans have passed on that commit of `main`:
 
    ```bash
    git fetch && git tag v0.2.0 origin/main && git push origin v0.2.0
@@ -41,7 +41,7 @@ These need the owner, in a browser or with their own login:
 - **PyPI (optional).** On pypi.org, add a trusted publisher for the project `emissiongate`: this repository,
   workflow `release.yml`, environment `pypi`. Create that environment in the repository with yourself as
   a required reviewer, then set the repository variable `PYPI` to `true`. No token is stored. Check first that the name is free.
-- **Who may tag:** *Settings → Rules*, a tag ruleset for `v*` that restricts creation. The checks before a release run
+- **Who may tag, and the other settings:** [MAINTAINING.md](MAINTAINING.md#settings-of-the-repository). The checks before a release run
   from the tag's own copy of the workflow, so whoever can push a tag on any commit can leave them out.
 - **Marketplace (optional).** Edit the release and tick *Publish this Action to the GitHub Marketplace*.
 

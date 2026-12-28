@@ -171,15 +171,32 @@ def _jobs(name: str) -> dict:
 def test_only_main_publishes_an_image_and_it_is_the_one_that_was_tested() -> None:
     jobs = _jobs("image.yml")
     assert jobs["build"]["if"] == "github.ref == 'refs/heads/main'"
-    assert jobs["index"]["needs"] == "build"
-    runs = [s.get("run", "") for s in jobs["build"]["steps"]]
-    at = {
-        word: next(i for i, r in enumerate(runs) if word in r) for word in ("check_image", "push")
-    }
-    assert at["check_image"] < at["push"]
-    # built once: the only other build is the image with the source code
-    builds = re.findall(r"docker build\b", "\n".join(runs))
-    assert len(builds) == 2 and "docker tag emissiongate:ci" in runs[at["push"]]
+    assert jobs["inspect"]["needs"] == "build" and jobs["push"]["needs"] == ["build", "inspect"]
+    assert jobs["index"]["needs"] == "push"
+    runs = {name: "\n".join(s.get("run", "") for s in job["steps"]) for name, job in jobs.items()}
+    build, push = runs["build"], runs["push"]
+    order = [build.index(x) for x in ("docker build", "check_image.sh", "docker save", "sha256sum")]
+    assert order == sorted(order)
+    # built once: the only other build is the image with the source code, which is loaded first
+    assert [r.count("docker build ") for r in runs.values()] == [1, 1, 0, 0]
+    steps = ("sources.tar.zst", "sha256sum --check", 'image.tar.zst" | docker load', "docker push")
+    order = [push.index(x) for x in steps]
+    assert order == sorted(order)
+    for name in ("inspect", "push"):  # an artifact can be replaced, the output of a job cannot
+        assert jobs[name]["env"]["SHA256"] == "${{ needs.build.outputs[matrix.arch] }}"
+    assert "artifact" not in str(jobs["index"]["steps"])
+
+
+def test_nothing_from_elsewhere_runs_beside_the_signing_identity() -> None:
+    jobs = _jobs("image.yml")
+    assert jobs["build"]["permissions"] == jobs["inspect"]["permissions"] == {"contents": "read"}
+    signing = {name for name, job in jobs.items() if "id-token" in job["permissions"]}
+    assert signing == {"push", "index"}
+    push = "\n".join(s.get("run", "") for s in jobs["push"]["steps"])
+    assert "scripts/" not in push and "docker run" not in push and "docker build " not in push
+    index = "\n".join(s.get("run", "") for s in jobs["index"]["steps"])
+    scripts = set(re.findall(r"scripts/\w+\.sh", index))
+    assert scripts == {"scripts/release_tools.sh", "scripts/image_inputs.sh"}  # cosign, by hash
     assert "secrets." not in _text(".github/workflows/image.yml")
 
 
@@ -194,7 +211,7 @@ def test_a_release_checks_first_and_each_job_can_do_only_its_part() -> None:
     for part in (
         "scripts/release_check.sh",
         "merge-base --is-ancestor",
-        "--workflow ci.yml",
+        "for workflow in ci.yml security.yml",
         "gh attestation verify",
         "--signer-workflow",
         "--source-ref refs/heads/main",
