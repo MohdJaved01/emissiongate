@@ -235,17 +235,21 @@ class Checked:
     inner: Checked | None = None  # of the evaluate run that a publish run has beside it
 
 
+def _unreadable(here: Path, name: str, exc: OSError, windows: bool = os.name == "nt") -> str:
+    why = f"{name} cannot be read ({exc.strerror or type(exc).__name__})"
+    if windows and len(str(here.absolute())) >= WINDOWS_MAX_PATH:
+        why += (
+            f". Its full path is longer than Windows allows ({WINDOWS_MAX_PATH} characters): "
+            "copy the run to a folder with a shorter path"
+        )
+    return why
+
+
 def _same(here: Path, listed: EvidenceFile) -> bool:
     try:
         return here.stat().st_size == listed.bytes and _sha(here) == listed.sha256
     except OSError as exc:  # it is there, but cannot be opened: that says nothing about an edit
-        why = f"{listed.path} cannot be read ({exc.strerror or type(exc).__name__})"
-        if os.name == "nt" and len(str(here.absolute())) >= WINDOWS_MAX_PATH:
-            why += (
-                f". Its full path is longer than Windows allows ({WINDOWS_MAX_PATH} characters): "
-                "copy the run to a folder with a shorter path"
-            )
-        raise EvidenceError(why) from None
+        raise EvidenceError(_unreadable(here, listed.path, exc)) from None
 
 
 def check(folder: Path) -> Checked:
