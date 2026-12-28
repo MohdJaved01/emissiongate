@@ -23,8 +23,8 @@ the same: GitHub switches schedules off after 60 days without a commit.
 
 ## Settings of the repository
 
-These are not in the code, so nothing here can prove them. Look at them at every release. Seen on 28 December 2026: secret scanning, push protection, private reporting, immutable
-releases and read-only permissions are on; the rulesets, Dependabot alerts and the rule about commit SHAs are not yet.
+These are not in the code, so nothing here can prove them. Look at them at every release. Seen on 28 December 2026: all of them were as below, except the
+last row, which only each maintainer can see.
 
 | Setting | Value |
 |---|---|
@@ -41,6 +41,8 @@ If a second maintainer joins, set `required_approving_review_count` to 1 and `re
 import it again.
 
 ## A vulnerability in the image
+
+The list of the same day can differ between tools: Go's own advisories have no severity, and Grype takes it from the NVD. The scan's list is the one that counts.
 
 1. Is there a new version? Python: the lock. Debian: run the `image` workflow, which installs what is current. OpenTofu or the
    provider: version and hash in the `Dockerfile`. Then release.
