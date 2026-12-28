@@ -5,8 +5,13 @@ from __future__ import annotations
 import copy
 import importlib.metadata
 import json
+import os
 import re
 import runpy
+import shutil
+import subprocess
+import sys
+import tomllib
 from datetime import date
 from pathlib import Path
 
@@ -19,6 +24,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 VULN = runpy.run_path(str(ROOT / "scripts" / "check_vulnerabilities.py"))
 TOOLS = runpy.run_path(str(ROOT / "scripts" / "check_tool_versions.py"))
 Unusable = VULN["Unusable"]
+PLANTED = "GHSA-m425-mq94-257g"  # what scan_image.sh looks for first
 TODAY = date(2027, 1, 10)
 EXCEPTION = {
     "id": "GHSA-aaaa",
@@ -45,9 +51,15 @@ def _match(severity: str = "High", state: str = "fixed", **more: object) -> dict
     } | more
 
 
-def _run(tmp_path: Path, found: list, exceptions: list, capsys, today: date = TODAY):
+# There is always something small in a Debian image: a report without anything is no result.
+SMALL = _match("Low", artifact={"name": "small", "version": "1", "locations": []})
+
+
+def _run(tmp_path: Path, found: list, exceptions: list, capsys, today: date = TODAY, **more):
     report, accepted = tmp_path / "grype.json", tmp_path / "accepted.json"
-    report.write_text(json.dumps({"descriptor": {"name": "grype"}, "matches": found}))
+    report.write_text(
+        json.dumps({"descriptor": {"name": "grype"}, "matches": [SMALL, *found]} | more)
+    )
     accepted.write_text(json.dumps({"accepted": exceptions}))
     code = VULN["main"]([str(report), "--accepted", str(accepted), "--today", today.isoformat()])
     return code, capsys.readouterr().out
@@ -60,6 +72,28 @@ def test_what_has_a_fix_fails_and_what_has_none_is_listed(tmp_path, capsys, seve
     for state in ("not-fixed", "wont-fix", "unknown"):
         code, shown = _run(tmp_path, [_match(severity, state)], [], capsys)
         assert code == 0 and "nobody has a fix yet: 1" in shown
+
+
+def test_the_worst_of_two_entries_for_one_vulnerability_counts(tmp_path, capsys) -> None:
+    """Grype can list one twice, from two sources: the second one must not hide behind the first."""
+    for pair in (
+        [_match("Critical", "unknown"), _match("Critical")],
+        [_match("Medium"), _match("Critical")],
+        [_match("Critical", "unknown"), _match("Low")],
+    ):
+        for found in (pair, pair[::-1]):
+            code, shown = _run(tmp_path, found, [], capsys)
+            assert code == 1 and "Critical: GHSA-aaaa in lib 1.1" in shown
+    no_version = _match()
+    no_version["vulnerability"]["fix"]["versions"] = []
+    assert _run(tmp_path, [no_version], [], capsys)[0] == 1
+
+
+def test_what_is_not_judged_is_named(tmp_path, capsys) -> None:
+    code, shown = _run(tmp_path, [_match("Unknown")], [], capsys)
+    assert code == 0 and "no severity yet: 1" in shown and "Unknown: GHSA-aaaa" in shown
+    code, shown = _run(tmp_path, [], [], capsys, ignoredMatches=[_match("Critical")])
+    assert code == 0 and "Left out by Grype itself, high or critical: 1" in shown
 
 
 def test_an_exception_ends(tmp_path, capsys) -> None:
@@ -92,6 +126,8 @@ def test_an_exception_that_is_not_needed_is_named(tmp_path, capsys) -> None:
     [
         {"until": "2027-06-01"},  # longer than any exception may be
         {"until": "2026-12-01"},
+        {"found": "2027-01-11", "until": "2027-02-01"},  # tomorrow
+        {"found": "2036-01-01", "until": "2036-02-01"},  # or a year typed wrong
         {"until": "next year"},
         {"status": "fix", "until": "2027-02-01"},  # 31 days; our target for a high one is 30
         {"status": "fix", "severity": "Critical", "until": "2027-01-09"},
@@ -107,7 +143,9 @@ def test_an_unclear_exception_is_refused(tmp_path, capsys, change: dict) -> None
     assert _run(tmp_path, [], [EXCEPTION, EXCEPTION], capsys)[0] == 2
 
 
-@pytest.mark.parametrize("damage", ["severity", "fix", "matches", "tool", "text"])
+@pytest.mark.parametrize(
+    "damage", ["severity", "fix", "matches", "tool", "text", "empty", "distro"]
+)
 def test_a_report_it_cannot_read_is_no_pass(tmp_path, capsys, damage: str) -> None:
     doc: dict = {"descriptor": {"name": "grype"}, "matches": [copy.deepcopy(_match())]}
     if damage == "severity":
@@ -118,14 +156,63 @@ def test_a_report_it_cannot_read_is_no_pass(tmp_path, capsys, damage: str) -> No
         del doc["matches"]
     elif damage == "tool":
         doc["descriptor"]["name"] = "another"
+    elif damage == "empty":
+        doc["matches"] = []
+    doc["distro"] = {"name": "debian" if damage != "distro" else ""}
     report = tmp_path / "r.json"
     report.write_text("not json" if damage == "text" else json.dumps(doc))
-    assert VULN["main"]([str(report), "--today", "2027-01-10"]) == 2
+    args = [str(report), "--distro", "debian", "--today", "2027-01-10"]
+    assert VULN["main"](args) == 2
+    doc = {"descriptor": {"name": "grype"}, "matches": [SMALL], "distro": {"name": "debian"}}
+    report.write_text(json.dumps(doc))
+    assert VULN["main"](args) == 0  # and it is the damage that made the difference
 
 
 def test_our_own_exceptions_can_be_read() -> None:
     doc = json.loads(VULN["ACCEPTED"].read_text(encoding="utf-8"))
-    assert len(VULN["accepted"](doc)) == len(doc["accepted"])
+    assert len(VULN["accepted"](doc, date.today())) == len(doc["accepted"])
+
+
+def _python_exceptions(text: str, today: date) -> int:
+    """How many vulnerabilities of Python packages are accepted; anything unclear is an error."""
+    doc = tomllib.loads(text)
+    assert set(doc) <= {"IgnoredVulns"}
+    for e in doc.get("IgnoredVulns", []):
+        assert set(e) == {"id", "ignoreUntil", "reason"} and len(e["reason"].split()) >= 8
+        assert type(e["ignoreUntil"]) is date and (e["ignoreUntil"] - today).days <= 90
+    return len(doc.get("IgnoredVulns", []))
+
+
+def test_an_exception_for_a_python_package_ends_too() -> None:
+    ours = ROOT / ".github" / "accepted-python-vulnerabilities.toml"
+    _python_exceptions(ours.read_text(encoding="utf-8"), date.today())
+    good = (
+        f'[[IgnoredVulns]]\nid = "a"\nignoreUntil = 2027-02-01\nreason = "{EXCEPTION["reason"]}"\n'
+    )
+    assert _python_exceptions(good, TODAY) == 1
+    for bad in (
+        good.replace("ignoreUntil = 2027-02-01\n", ""),
+        good.replace("2027-02-01", "2028-02-01"),
+        good.replace(EXCEPTION["reason"], "false positive"),
+        good + '[[PackageOverrides]]\nname = "lib"\nignore = true\n',
+    ):
+        with pytest.raises(AssertionError):
+            _python_exceptions(bad, TODAY)
+
+
+def test_no_file_silences_a_scanner_unseen() -> None:
+    """The scanners get their settings by name. One they find by themselves has no use."""
+    listed = subprocess.run(
+        ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+    assert len(listed) > 100
+    names = r"\.?(osv-scanner\.toml|grype\.ya?ml|gitleaks\.toml|gitleaksignore|syft\.ya?ml)"
+    assert [f for f in listed if re.fullmatch(names, f.rsplit("/", 1)[-1])] == []
+    text = (WORKFLOWS / "security.yml").read_text(encoding="utf-8")
+    assert "--config .github/accepted-python-vulnerabilities.toml" in text
+    for option in ("--ignore-gitleaks-allow", "--gitleaks-ignore-path", "-m --text"):
+        assert option in text
+    assert '--config "$tools/grype.yaml"' in (ROOT / "scripts" / "scan_image.sh").read_text("utf-8")
 
 
 # --- the tools that find them -------------------------------------------------------------------
@@ -146,11 +233,81 @@ def test_every_scan_runs_each_week_and_can_fail() -> None:
 
 
 def test_an_image_is_scanned_before_it_is_pushed() -> None:
-    wf = yaml.safe_load((WORKFLOWS / "image.yml").read_text(encoding="utf-8"))
-    runs = [s.get("run", "") for s in wf["jobs"]["build"]["steps"]]
-    (scan,) = [i for i, r in enumerate(runs) if "scan_image.sh docker:emissiongate:ci" in r]
-    (push,) = [i for i, r in enumerate(runs) if "docker push" in r]
-    assert scan < push
+    jobs = yaml.safe_load((WORKFLOWS / "image.yml").read_text(encoding="utf-8"))["jobs"]
+    scan, push = ("scan_image.sh docker:emissiongate:ci", "docker push")
+    found = {
+        x: [name for name, job in jobs.items() if any(x in s.get("run", "") for s in job["steps"])]
+        for x in (scan, push)
+    }
+    assert found == {scan: ["inspect"], push: ["push"]} and "inspect" in jobs["push"]["needs"]
+
+
+# Stands in for Grype. The planted list has one entry, and "the image" has what IMAGE says.
+FAKE_GRYPE = """#!/usr/bin/env bash
+[ "$PWD" = "$(cd "$(dirname "$0")" && pwd)" ] || exit 9  # not where a .grype.yaml of ours could be
+[[ "$1" = sbom:* ]] && doc="$PLANTED" || doc="$IMAGE"
+while [ "$1" != --file ]; do shift; done
+printf %s "$doc" > "$2"
+"""
+
+
+@pytest.mark.parametrize(
+    ("planted", "image", "code"),
+    [
+        ([_match("High")], [SMALL], 0),
+        ([_match("High")], [SMALL, _match("High")], 1),
+        ([_match("High")], [], 2),
+        ([], [SMALL], 1),
+        ([_match("Low")], [SMALL], 1),
+    ],
+)
+def test_the_image_scan_first_finds_something_planted(tmp_path, planted, image, code) -> None:
+    root = tmp_path / "repo"
+    (root / "scripts").mkdir(parents=True)
+    (root / ".github").mkdir()
+    for name in ("scan_image.sh", "check_vulnerabilities.py"):
+        shutil.copy(ROOT / "scripts" / name, root / "scripts")
+    fakes = {
+        "scripts/scan_tools.sh": "#!/usr/bin/env bash\n"
+        f"cat > \"$1/grype\" <<'EOF'\n{FAKE_GRYPE}EOF\n"
+        'chmod +x "$1/grype"\n',
+        "scripts/python3": f'#!/usr/bin/env bash\nexec "{Path(sys.executable).as_posix()}" "$@"\n',
+        ".github/accepted-vulnerabilities.json": '{"accepted": []}',
+    }
+    for name, text in fakes.items():
+        (root / name).write_text(text, encoding="utf-8", newline="\n")
+        (root / name).chmod(0o755)
+    planted = [m | {"vulnerability": m["vulnerability"] | {"id": PLANTED}} for m in planted]
+    docs = {
+        "PLANTED": {"descriptor": {"name": "grype"}, "matches": planted},
+        "IMAGE": {
+            "descriptor": {"name": "grype"},
+            "distro": {"name": "debian"},
+            "matches": image,
+        },
+    }
+    out = subprocess.run(
+        ["bash", "-c", 'PATH="$PWD/scripts:$PATH" scripts/scan_image.sh docker:x'],
+        cwd=root,
+        env=os.environ | {k: json.dumps(v) for k, v in docs.items()},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert out.returncode == code, out.stdout + out.stderr
+
+
+def test_a_scanner_can_only_read() -> None:
+    """Each job that runs a downloaded one. CodeQL is an action, and sends GitHub its findings."""
+    seen = set()
+    for f in WORKFLOWS.glob("*.yml"):
+        for name, job in yaml.safe_load(f.read_text(encoding="utf-8"))["jobs"].items():
+            if re.search(r"scan_(tools|image)\.sh", str(job["steps"])):
+                seen.add(name)
+                assert job["permissions"] == {"contents": "read"}, name
+                assert "${{ secrets" not in str(job) and "github.token" not in str(job), name
+    assert seen == {"dependencies", "secrets", "published-image", "inspect"}
 
 
 def test_every_downloaded_tool_is_checked_by_hash() -> None:

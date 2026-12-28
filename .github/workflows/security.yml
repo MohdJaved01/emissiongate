@@ -63,7 +63,9 @@ jobs:
         run: |
           files=()
           for f in requirements/*.txt .github/*requirements*.txt; do files+=(-L "requirements.txt:$f"); done
-          "$RUNNER_TEMP/tools/osv-scanner" scan source "${files[@]}"
+          # Always this file: one beside a lock would be obeyed without anybody noticing.
+          "$RUNNER_TEMP/tools/osv-scanner" scan source \
+            --config .github/accepted-python-vulnerabilities.toml "${files[@]}"
 
   secrets:
     runs-on: ubuntu-24.04
@@ -76,21 +78,37 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - run: scripts/scan_tools.sh "$RUNNER_TEMP/tools" gitleaks
+      # Gitleaks also obeys .gitleaks.toml, .gitleaksignore and `gitleaks:allow` in what it scans, and
+      # sees no merge commits and no file that .gitattributes calls binary. All of that is off here.
+      - name: Settings of our own
+        run: |
+          mkdir "$RUNNER_TEMP/none" "$RUNNER_TEMP/planted"
+          printf '[extend]\nuseDefault = true\n' > "$RUNNER_TEMP/gitleaks.toml"
+          echo "STRICT=--redact --no-banner --ignore-gitleaks-allow --config $RUNNER_TEMP/gitleaks.toml --gitleaks-ignore-path $RUNNER_TEMP/none" >> "$GITHUB_ENV"
       - name: The scan can fail (negative control, with a token made up here)
         run: |
-          mkdir "$RUNNER_TEMP/planted"
           python3 -c 'import secrets, string as s
           print("token = \"gh" + "p_" + "".join(secrets.choice(s.ascii_letters + s.digits) for _ in range(36)) + "\"")' \
             > "$RUNNER_TEMP/planted/x.py"
-          if "$RUNNER_TEMP/tools/gitleaks" dir "$RUNNER_TEMP/planted" --redact --no-banner; then exit 1; fi
-      - name: Every commit
-        run: '"$RUNNER_TEMP/tools/gitleaks" git . --redact --no-banner'
+          code=0
+          # shellcheck disable=SC2086 # several options
+          "$RUNNER_TEMP/tools/gitleaks" dir "$RUNNER_TEMP/planted" $STRICT --verbose \
+            > "$RUNNER_TEMP/found.txt" || code=$?
+          [ "$code" = 1 ] && grep -q github-pat "$RUNNER_TEMP/found.txt"
+      - name: Every commit, merges too
+        run: |
+          # shellcheck disable=SC2086
+          "$RUNNER_TEMP/tools/gitleaks" git . $STRICT --log-opts="--all --full-history -m --text"
 
   # What people run: the published image that this commit names. Not on pull requests: a vulnerability
   # published last night would stop all of them, also the one that fixes it.
   published-image:
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm] # each scans the image for its own architecture
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -105,7 +123,7 @@ jobs:
   search:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 180 # the comment is slow to make: 20,000 took over 15 minutes on a laptop
     permissions:
       contents: read
     steps:

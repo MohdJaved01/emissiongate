@@ -38,7 +38,7 @@ The latest minor release and the one before it receive security fixes.
 
 ## What we do ourselves
 
-Our code, the packages we lock, every commit and the image are scanned for known weaknesses, each week and before anything is published. A vulnerability in the image that has a fix stops the release, unless it is
+Our code, the packages we lock, every commit and the image are scanned for known weaknesses, each week and before anything is published. A high or critical vulnerability in the image that has a fix stops the release, unless it is
 listed with a reason and a last day in [accepted-vulnerabilities.json](.github/accepted-vulnerabilities.json). How it works, and what we do when something has happened: [MAINTAINING.md](docs/MAINTAINING.md).
 
 ## Verifying a release

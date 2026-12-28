@@ -16,7 +16,7 @@ For maintainers. Why it works this way: [ADR-0035](adr/0035-release-pipeline.md)
 3. **Lock.** In a second pull request, put those two lines at the end of `image.lock`. Merge it. From this
    commit on, the Action uses the published image instead of building one, as long as nothing the image is
    built from changes.
-4. **Tag.** When CI has passed on that commit of `main`:
+4. **Tag.** When CI and the security scans have passed on that commit of `main`:
 
    ```bash
    git fetch && git tag v0.2.0 origin/main && git push origin v0.2.0

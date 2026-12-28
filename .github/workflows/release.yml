@@ -27,16 +27,18 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Tag, version, changelog and image agree; the commit is on main and its CI passed
+      - name: Tag, version, changelog and image agree; the commit is on main and its CI and scans passed
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           image="$(scripts/release_check.sh "$GITHUB_REF_NAME")"
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-          passed="$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --branch main --event push \
-            --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')"
-          [ "$passed" -ge 1 ] || { echo "::error::CI has not passed on main for this commit"; exit 1; }
+          for workflow in ci.yml security.yml; do
+            passed="$(gh run list --workflow "$workflow" --commit "$GITHUB_SHA" --branch main --event push \
+              --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')"
+            [ "$passed" -ge 1 ] || { echo "::error::$workflow has not passed on main for this commit"; exit 1; }
+          done
           echo "image=$image" >> "$GITHUB_OUTPUT"
       - name: The image is public, and was built from main by the image workflow
         env:

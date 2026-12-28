@@ -2,11 +2,13 @@
 """Judge what Grype found in the image (ADR-0055). Standard library only; run it with `python -I`.
 
     grype IMAGE -o json --file grype.json
-    python -I scripts/check_vulnerabilities.py grype.json --today 2026-12-28
+    python -I scripts/check_vulnerabilities.py grype.json --distro debian --today 2026-12-28
 
 A high or critical vulnerability with a fix fails, unless `.github/accepted-vulnerabilities.json`
 accepts it, with a reason, until a date that has not passed. One without a fix is only listed:
-there is nothing to update to. Exit 0: nothing open. 1: something is. 2: an input cannot be used.
+there is nothing to update to. So is one that has a fix and no severity yet, and what Grype left out
+by itself. A report that found nothing at all, or did not recognise the system, is not a pass.
+Exit 0: nothing open. 1: something is. 2: an input cannot be used.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from pathlib import Path
 
 ACCEPTED = Path(__file__).resolve().parent.parent / ".github" / "accepted-vulnerabilities.json"
 JUDGED = ("Critical", "High")
-KNOWN = {*JUDGED, "Medium", "Low", "Negligible", "Unknown"}
+KNOWN = (*JUDGED, "Medium", "Low", "Negligible", "Unknown")  # the worst first
 # Days from `found` to `until`. "fix": our targets for a fix in SECURITY.md. "contained": it cannot
 # do harm where the image runs, for the reason given, and the reason is looked at again.
 LONGEST = {("fix", "Critical"): 7, ("fix", "High"): 30, ("contained", None): 90}
@@ -31,7 +33,7 @@ class Unusable(ValueError):
     pass
 
 
-def accepted(doc: object) -> dict[tuple[str, str], dict]:
+def accepted(doc: object, today: date) -> dict[tuple[str, str], dict]:
     """The exceptions by (vulnerability, package). Anything unclear is refused, never skipped."""
     out: dict[tuple[str, str], dict] = {}
     if not isinstance(doc, dict) or not isinstance(doc.get("accepted"), list):
@@ -51,6 +53,8 @@ def accepted(doc: object) -> dict[tuple[str, str], dict]:
         kind = (e["status"], e["severity"] if e["status"] == "fix" else None)
         if kind not in LONGEST or e["severity"] not in JUDGED:
             raise Unusable(f"{name}: status is fix or contained, severity Critical or High")
+        if found > today:  # otherwise a year typed wrong is an exception for years
+            raise Unusable(f"{name}: found is after today")
         if not 0 <= (until - found).days <= LONGEST[kind]:
             raise Unusable(f"{name}: at most {LONGEST[kind]} days from found to until")
         if len(e["reason"].split()) < 8:
@@ -61,13 +65,14 @@ def accepted(doc: object) -> dict[tuple[str, str], dict]:
     return out
 
 
-def matches(doc: object) -> list[dict]:
-    """One entry for each vulnerability of a package, or `Unusable` for any other file."""
+def matches(doc: object, listed: str = "matches") -> list[dict]:
+    """One entry for each vulnerability of a package, or `Unusable` for any other file. Grype can
+    list one twice, from two sources or places: the worst severity counts, and any fix is a fix."""
     try:
         if doc["descriptor"]["name"] != "grype":  # type: ignore[index]
             raise Unusable("the report is not from grype")
         rows = {}
-        for m in doc["matches"]:  # type: ignore[index]
+        for m in doc[listed]:  # type: ignore[index]
             v, a = m["vulnerability"], m["artifact"]
             if v["severity"] not in KNOWN:
                 raise Unusable(f"{v['id']}: severity {v['severity']!r} is not known here")
@@ -81,14 +86,26 @@ def matches(doc: object) -> list[dict]:
                     "package": a["name"],
                     "version": a["version"],
                     "severity": v["severity"],
-                    "fixed": v["fix"]["versions"] if v["fix"]["state"] == "fixed" else [],
+                    "fixed": False,
+                    "versions": [],
                     "where": set(),
                 },
             )
+            row["severity"] = min(row["severity"], v["severity"], key=KNOWN.index)
+            row["names"] |= names
             row["where"].update(where)
+            if v["fix"]["state"] == "fixed":
+                row["fixed"] = True
+                row["versions"] += [x for x in v["fix"]["versions"] if x not in row["versions"]]
     except (KeyError, TypeError, AttributeError) as exc:
         raise Unusable(f"the report is not in a form this reads ({exc!r})") from None
     return [rows[k] for k in sorted(rows)]
+
+
+def _line(m: dict) -> str:
+    line = f"{m['severity']}: {m['id']} in {m['package']} {m['version']}"
+    line += f" ({', '.join(sorted(m['where'])[:2])})" if m["where"] else ""
+    return line + (f", fixed in {', '.join(m['versions'][:3]) or '?'}" if m["fixed"] else "")
 
 
 def judge(
@@ -100,12 +117,10 @@ def judge(
     for m in found:
         if m["severity"] not in JUDGED:
             continue
-        line = f"{m['severity']}: {m['id']} in {m['package']} {m['version']}"
-        line += f" ({', '.join(sorted(m['where'])[:2])})" if m["where"] else ""
+        line = _line(m)
         if not m["fixed"]:
             waiting.append(line)
             continue
-        line += f", fixed in {', '.join(m['fixed'][:3])}"
         key = next(
             ((n, m["package"]) for n in sorted(m["names"]) if (n, m["package"]) in exceptions), None
         )
@@ -142,11 +157,20 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     p.add_argument("report", type=Path)
     p.add_argument("--accepted", type=Path, default=ACCEPTED)
+    p.add_argument("--distro", help="what the report must say the system is")
     p.add_argument("--today", type=date.fromisoformat, required=True)
     args = p.parse_args(argv)
     try:
-        found = matches(_load(args.report))
-        still_open, fine, waiting = judge(found, accepted(_load(args.accepted)), args.today)
+        report = _load(args.report)
+        found, left_out = matches(report), []
+        if not found:
+            raise Unusable("the report has no vulnerability at all, so the scan did not work")
+        if args.distro and (report.get("distro") or {}).get("name") != args.distro:
+            raise Unusable(f"the report is not of a {args.distro} system")
+        if report.get("ignoredMatches"):
+            left_out = matches(report, "ignoredMatches")
+        exceptions = accepted(_load(args.accepted), args.today)
+        still_open, fine, waiting = judge(found, exceptions, args.today)
     except Unusable as exc:
         sys.stderr.write(f"cannot judge: {exc}\n")
         return 2
@@ -155,6 +179,14 @@ def main(argv: list[str] | None = None) -> int:
         ("High or critical, with a fix, and open", still_open),
         ("Accepted for now", fine),
         ("High or critical, and nobody has a fix yet", waiting),
+        (
+            "With a fix, and no severity yet",
+            [_line(m) for m in found if m["severity"] == "Unknown" and m["fixed"]],
+        ),
+        (
+            "Left out by Grype itself, high or critical",
+            [_line(m) for m in left_out if m["severity"] in JUDGED],
+        ),
     ):
         out += ["", f"### {title}: {len(lines)}", "", *(f"- {_inert(x)}" for x in lines)]
     sys.stdout.write("\n".join(out) + "\n")

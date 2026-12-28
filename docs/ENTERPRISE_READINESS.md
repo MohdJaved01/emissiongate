@@ -459,7 +459,7 @@ writes bundles to WORM storage. *(26 Dec: the first two. The third needs a real 
   by SHA, `zizmor` and `actionlint` in CI, and an egress policy on runners.
   *(22 Dec: read-only default permissions, SHA pins and `zizmor`/`actionlint` in CI are done; CI's
   tests and the evaluate job run with no network (ADR-0025). 28 Dec: the policy for the jobs that need the network is written
-  down: what they download is pinned, and there is no agent from someone else on the runner, ADR-0057.)*
+  down: the jobs that sign or publish download only what is pinned, and there is no agent from someone else on the runner, ADR-0057.)*
 - [x] **Scanning.** *(`security.yml`, ADR-0055 and ADR-0056.)*
   - Code: CodeQL (Python and Actions), and Bandit's rules in ruff.
   - Dependencies: OSV-Scanner.
@@ -478,7 +478,7 @@ writes bundles to WORM storage. *(26 Dec: the first two. The third needs a real 
 - [x] **Disclosure.** A `SECURITY.md` with private vulnerability reporting, supported versions and
   response targets. Advisories and CVEs go through GitHub. The incident runbook is in `docs/MAINTAINING.md`.
 - [x] **Fuzzing.** Hypothesis on the HCL screen, the plan JSON reader and the comment
-  renderer, with new examples on a schedule. *(It found a link that the comment's escaping let through.)*
+  renderer, with new examples on a schedule. *(It found a link that the comment's escaping let through. The review found what it had missed: an empty value could let HTML in.)*
 
 **Done when:** Scorecard meets the E0 target (*proposed* 8/10); every release verifies; no high or
 critical vulnerability is open past its target fix time.

@@ -20,8 +20,9 @@ being taken over. The usual rule, a second person approves, cannot be met: GitHu
   maintainer joins.
 - **Signed commits are not required.** `main` moves only by merge commits, and GitHub signs those. Signing the commits inside them needs a key on the maintainer's laptop, which ADR-0035 chose not
   to have for tags. It protects little here: whoever has the laptop has the key.
-- **Jobs that need the network are not limited in where they connect.** The jobs that publish download only what is pinned by hash or by commit, and Debian's signed packages.
-  No job that runs a pull request's code has a secret or a token that can write. Tests, planning and the evaluate step have no network at all (ADR-0025), and the Action's publish step reaches one host (ADR-0030).
+- **Jobs that need the network are not limited in where they connect.** The jobs that sign or publish download only what is pinned by hash or by commit. The source code of the
+  copyleft parts comes by version, OpenTofu's and the provider's without a hash; the job that fetches it can only read. No job that runs a pull request's code has a secret or a token that can write.
+  One job gives a secret to a program that *reads* a pull request: the optional Codex review, only when a maintainer adds its label, and only if the repository has an OpenAI key. It has none today. Tests, planning and the evaluate step have no network at all (ADR-0025), and the Action's publish step reaches one host (ADR-0030).
 
 ## Consequences
 

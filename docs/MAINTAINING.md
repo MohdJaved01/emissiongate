@@ -8,10 +8,10 @@ release: [RELEASING.md](RELEASING.md). Why it works this way: [ADR-0055](adr/005
 
 | What | Looks at | When | If it finds something |
 |---|---|---|---|
-| CodeQL, ruff's security rules | our code and workflows | every pull request | the check fails; findings are under *Security → Code scanning* |
+| CodeQL, ruff's security rules | our code and workflows | every pull request | ruff's fail the check. CodeQL's are under *Security → Code scanning*, and stop a merge only once the ruleset below is imported |
 | OSV-Scanner | every locked Python package | every pull request, weekly | update the lock: `make lock UPGRADE=--upgrade` |
 | Gitleaks, GitHub's push protection | every commit | every pull request, weekly | [a secret was committed](#a-secret-was-committed) |
-| Grype | the image | before it is pushed; the published one weekly and on `main` | [a vulnerability in the image](#a-vulnerability-in-the-image) |
+| Grype | the image | before it is pushed; the published one weekly and on `main`, for both architectures | [a vulnerability in the image](#a-vulnerability-in-the-image) |
 | `test_scans.py` | licences of the Python packages we ship | every pull request | choose another package, or change ADR-0056 |
 | `test_fuzz.py` | the screen, the plan reader, the comment | every pull request; new examples weekly | fix it, and add the example with `@example` |
 | `tool-versions` | tools pinned by hash in scripts and in the Dockerfile | weekly | it opens an issue: update version and hash together |
@@ -23,7 +23,8 @@ the same: GitHub switches schedules off after 60 days without a commit.
 
 ## Settings of the repository
 
-These are not in the code, so nothing here can prove them. Look at them at every release.
+These are not in the code, so nothing here can prove them. Look at them at every release. Seen on 28 December 2026: secret scanning, push protection, private reporting, immutable
+releases and read-only permissions are on; the rulesets, Dependabot alerts and the rule about commit SHAs are not yet.
 
 | Setting | Value |
 |---|---|
@@ -43,14 +44,20 @@ import it again.
 
 1. Is there a new version? Python: the lock. Debian: run the `image` workflow, which installs what is current. OpenTofu or the
    provider: version and hash in the `Dockerfile`. Then release.
-2. If the newest version still has it, read what it needs to do harm. The gate runs OpenTofu with no network, with no credentials,
-   on code that passed the screen, and a process that stops fails the check.
+2. If the newest version still has it, read what it needs to do harm. The Action runs OpenTofu with no network, with no credentials,
+   on code that passed the screen, and a process that stops fails the check. The pre-commit hook that uses the image does not cut off the network.
 3. Add it to [.github/accepted-vulnerabilities.json](../.github/accepted-vulnerabilities.json), in a pull request:
    - `contained`: it cannot do harm here, and the reason says why. At most 90 days.
    - `fix`: it can, and a fix is on its way. At most 30 days for a high one and 7 for a critical one, as [SECURITY.md](../SECURITY.md) promises.
 
 When the date has passed, the scan fails again. To extend it, change both dates after looking at the reason again. A Python package has
-its own file: add `[[IgnoredVulns]]` with `id`, `ignoreUntil` and `reason` to `requirements/osv-scanner.toml`.
+its own file, [.github/accepted-python-vulnerabilities.toml](../.github/accepted-python-vulnerabilities.toml), which says what an entry needs. Nothing else is obeyed: a
+`.gitleaksignore` or a `.grype.yaml` in the repository has no effect, and a test refuses it.
+
+## The Codex review
+
+[codex-review.yml](../.github/workflows/codex-review.yml) runs only when a maintainer adds the label `codex-review`, and needs the secret `OPENAI_API_KEY`, which is not set. It is the one job that gives a secret to
+a program that reads a pull request. If you set the key, give it a low spending limit, and read the pull request before you add the label.
 
 ## When something has happened
 

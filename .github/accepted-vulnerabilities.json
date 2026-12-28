@@ -8,7 +8,7 @@
       "status": "contained",
       "found": "2026-12-28",
       "until": "2027-01-31",
-      "reason": "Built into OpenTofu 1.13.13, the newest release. It only stops the process, and only for keys read from a network; the gate runs OpenTofu with no network, and a plan that stops fails the check."
+      "reason": "Built into OpenTofu 1.13.13, the newest release. It only stops the process, and only for keys read from a network. The Action runs OpenTofu with no network, the pre-commit hook that uses the image does not cut it off, and in both a plan that stops fails the check."
     },
     {
       "id": "GHSA-fpmh-frq8-7rj8",
@@ -17,7 +17,7 @@
       "status": "contained",
       "found": "2026-12-28",
       "until": "2027-01-31",
-      "reason": "Built into OpenTofu 1.13.13, the newest release. It only stops the process, on a compressed download; the gate runs OpenTofu with no network, and a plan that stops fails the check."
+      "reason": "Built into OpenTofu 1.13.13, the newest release. It only stops the process, on a compressed download. The Action runs OpenTofu with no network, the pre-commit hook that uses the image does not cut it off, and in both a plan that stops fails the check."
     },
     {
       "id": "GHSA-2v4p-qf9q-27wj",
@@ -26,7 +26,7 @@
       "status": "contained",
       "found": "2026-12-28",
       "until": "2027-01-31",
-      "reason": "Built into OpenTofu 1.13.13, the newest release. It only stops a server that uses xDS; OpenTofu speaks gRPC only to the provider beside it, and the gate has no network."
+      "reason": "Built into OpenTofu 1.13.13, the newest release. It only stops a server that uses xDS; OpenTofu speaks gRPC only to the provider beside it, with a network or without."
     }
   ]
 }
