@@ -155,6 +155,24 @@ def test_only_the_suggestions_that_are_shown_are_planned(tmp_path: Path, tofu) -
     assert deltas == sorted(deltas) and deltas[-1] < 0
 
 
+@pytest.mark.parametrize("size", [40, 0], ids=["others added", "others removed"])
+def test_what_others_merged_is_no_part_of_the_change(tmp_path: Path, tofu, size: int) -> None:
+    """Up to 0.7.0 the figure was against the target as it is now. Then an increase that others had
+    merged since hid the pull request's own, and a check that should ask passed."""
+    repo = _repo(tmp_path, [""])
+    before = _run(tmp_path, repo).result
+    assert before.status == "ack_required"
+    git = ["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t"]
+    subprocess.run([*git, "checkout", "-q", "main"], cwd=repo, check=True)
+    for n, itype in enumerate(TYPES):
+        text = GROUP.format(n=n, itype=itype, size=size)
+        (repo / f"g{n}.tf").write_text(text, encoding="utf-8", newline="\n")
+    subprocess.run([*git, "commit", "-q", "-a", "-m", "others"], cwd=repo, check=True)
+    after = _run(tmp_path, repo, "again").result
+    assert after.status == before.status and after.base_sha == before.base_sha
+    assert after.net_kg_co2e_yr == before.net_kg_co2e_yr > 0
+
+
 def test_one_that_does_not_plan_makes_room_for_the_next(tmp_path: Path, tofu) -> None:
     repo = _repo(tmp_path, [""])
     best = _run(tmp_path, repo).result.suggestions[0]

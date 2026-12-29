@@ -682,7 +682,14 @@ class Gate:
 
         assert self.estate_dir is not None  # checked in __init__
         base_dir, head_dir = tmp / "base", tmp / "head"
-        base_tree = gitrefs.export_tree(self.estate_dir, self.base_ref, base_dir)
+        try:
+            began = self._began(c)
+        except gitrefs.GitError as exc:
+            shas = [self._commit(c, side, r) for side, r in self._refs()]
+            finish = self._finisher(c, run_dir, tracker, t0, started, *shas)
+            why = f"it is not known where the branch began: {exc}"
+            return finish([], reason=why, code="base_unknown")
+        base_tree = gitrefs.export_tree(self.estate_dir, began, base_dir)
         head_tree = gitrefs.export_tree(self.estate_dir, self.head_ref, head_dir)
         base_sha, head_sha = base_tree.sha, head_tree.sha
         for side, tree in (("base", base_tree), ("head", head_tree)):
@@ -920,6 +927,21 @@ class Gate:
     def _refs(self) -> tuple[tuple[str, str], tuple[str, str]]:
         return ("base", self.base_ref), ("head", self.head_ref)
 
+    def _began(self, c: _Ctx) -> str:
+        """The commit where the branch left the base. Compared with the base itself, what others
+        merged since then would count as undone, and could hide an increase (THREAT_MODEL B1.10).
+        The configuration still comes from the base itself, which is newer."""
+        assert self.estate_dir is not None
+        sha = gitrefs.merge_base(self.estate_dir, self.base_ref, self.head_ref)
+        c.ledger.append(
+            state=STATE,
+            kind="tool_call",
+            agent="diff_collector",
+            tool="git.merge_base",
+            detail={"sha": sha},
+        )
+        return sha
+
     def _commit(self, c: _Ctx, side: str, ref: str) -> str:
         """The commit a plan is reported for. A full SHA is taken as given, since the checkout of a
         plan job may be shallow; a name is resolved in the checkout; "" when there is none."""
@@ -985,7 +1007,11 @@ class Gate:
         c.alone = not several
         c.head_files = self._read_code(c, "head", self.head_ref)
         if plans.base is not None or s.projects:
-            c.base_files = self._read_code(c, "base", self.base_ref)
+            try:
+                began = self._began(c)
+            except gitrefs.GitError:  # the checkout of a plan job may be shallow
+                began = self.base_ref
+            c.base_files = self._read_code(c, "base", began)
         # With a list of the projects it is known which of them need a plan: the job that makes the
         # plans may have failed for one, and the comment must not look complete then.
         need = self._need_plans(c, s) if s.projects else ()
@@ -1020,7 +1046,8 @@ class Gate:
         """The projects that the pull request changes, in a repository that lists them."""
         assert self.estate_dir is not None  # the configuration was read from it
         try:
-            names = gitrefs.changed(self.estate_dir, self.base_ref, self.head_ref)
+            began = gitrefs.merge_base(self.estate_dir, self.base_ref, self.head_ref)
+            names = gitrefs.changed(self.estate_dir, began, self.head_ref)
         except gitrefs.GitError:
             names = None
         if names is None or not c.base_files or not c.head_files:

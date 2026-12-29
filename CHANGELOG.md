@@ -6,8 +6,16 @@ in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
 ## [Unreleased]
 
+### Security
+
+- **A pull request from a branch that is behind its target got a wrong figure, and could pass although it should have asked.** The gate compared with the target branch as it is now. What others had merged since the branch
+  began counted as undone, so an increase that somebody else had merged hid one in the pull request. It worked the other way too: a decrease that others had merged showed up as an increase. Now the gate compares with
+  the commit where the branch began. All versions up to 0.7.0 are affected, if the gate makes the plans. With `gate --local` and with one plan against real state the figure was right. **Until you update**, bring a branch up to
+  date before you trust its figure, or turn on *Require branches to be up to date before merging*.
+
 ### Added
 
+- The reason `base_unknown`: it is not known where the branch began. The checkout needs its whole history, as our workflows have it.
 - **`emissiongate evidence summary`** adds up the runs of a period for a [pilot](docs/PILOT.md): how often the gate asked, how often it had no result, and the kgCO2e proposed and merged, apart. It has numbers only, no names.
 - **[A documentation site](https://mohdjaved01.github.io/emissiongate/)** with a [quickstart](docs/QUICKSTART.md), [troubleshooting](docs/TROUBLESHOOTING.md), a [policy cookbook](docs/POLICY_COOKBOOK.md), a
   [reference of every configuration key](docs/CONFIG_REFERENCE.md) and what it is [compatible](docs/COMPATIBILITY.md) with. It loads nothing from other hosts.

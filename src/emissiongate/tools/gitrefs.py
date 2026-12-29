@@ -96,12 +96,21 @@ def default_branch(repo: Path) -> str:
 
 
 def merge_base(repo: Path, a: str, b: str) -> str:
-    """The commit where `b` left `a`."""
+    """The commit where `b` left `a`. With branches merged into each other there can be several, and
+    a figure would depend on which one is taken, so that is an error."""
     one, two = rev_parse(repo, a), rev_parse(repo, b)
     try:
-        return _git(repo, "merge-base", one, two).decode().strip()
+        found = _git(repo, "merge-base", "--all", one, two).decode().split()
     except GitError:
-        raise GitError(f"{a} and {b[:12]} have no commit in common (a shallow clone?)") from None
+        raise GitError(
+            f"{a[:40]} and {b[:12]} have no commit in common. Is the history complete?"
+        ) from None
+    if len(found) != 1:
+        raise GitError(
+            f"{a[:40]} and {b[:12]} have more than one commit in common where they could have "
+            f"parted; merge {a[:40]} into the branch"
+        )
+    return found[0]
 
 
 def _names(raw: bytes) -> list[str]:

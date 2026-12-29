@@ -4,8 +4,8 @@ What the words in the comment mean, for whoever reads a pull request with one. T
 
 ## What is compared
 
-The gate looks at the infrastructure **before** and **after** the change: two plans, one of the default branch and one of the last commit. In a pull request the first is the commit that GitHub names as its base, and on your machine
-the point where your branch began. If the default branch has moved on since your branch began, bring your branch up to date: what others merged can otherwise count as undone. Or one plan of your own,
+The gate looks at the infrastructure **before** and **after** the change: two plans, one of the commit where the branch began and one of its last commit. What others have merged since then is no part of it. (Up to version 0.7.0 it could count as undone in a pull
+request: bring the branch up to date first.) Or one plan of your own,
 which already has both. It reads what a resource is (type, number, region, hours on), not what it does.
 
 **Net change** is everything after minus everything before, for one year of running. A pull request that moves servers to a better region and adds others gets one number for both.

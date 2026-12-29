@@ -19,6 +19,7 @@ beside it says what exactly. The sentence may change with any version; a code ch
 | `no_configuration` | a listed project has no code | correct [`projects`](CONFIGURATION.md#several-projects) |
 | `unlisted_change` | changed code belongs to no listed project | add it to [`projects`](CONFIGURATION.md#several-projects) |
 | `too_many_projects` | more than 200 projects changed | split the pull request |
+| `base_unknown` | it is not known where the branch began: the checkout has only a part of the history, or two branches were merged into each other | `fetch-depth: 0` in the checkout step; merge the default branch into yours |
 | `ceiling` | a budget of the policy was used up, such as `max_wall_seconds` | split it, or raise the budget |
 | `low_coverage` | fewer figures than [`gate.min_coverage`](CONFIGURATION.md) asks for | look at "not quantified" in the comment |
 | `nothing_quantifiable` | none of the changed resources has a figure | the comment says why for each |
