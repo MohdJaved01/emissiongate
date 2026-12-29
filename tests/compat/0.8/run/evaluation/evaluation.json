@@ -1,0 +1,140 @@
+{
+ "schema_version": 1,
+ "repo": "example/estate",
+ "result": {
+  "pr_number": 7,
+  "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "status": "ack_required",
+  "net_kg_co2e_yr": 3313.66575096,
+  "net_kg_co2e_yr_low": 1349.3866051680002,
+  "net_kg_co2e_yr_high": 5277.944896752001,
+  "reason_code": null,
+  "changes": [
+   {
+    "address": "aws_autoscaling_group.web",
+    "project": "",
+    "change": "changed",
+    "carbon_relevant": true,
+    "before": {
+     "region": "eu-west-1",
+     "instance_type": "m5.2xlarge",
+     "count": "2",
+     "hours_per_year": "8760.0"
+    },
+    "after": {
+     "region": "eu-west-1",
+     "instance_type": "m5.2xlarge",
+     "count": "60",
+     "hours_per_year": "8760.0"
+    }
+   },
+   {
+    "address": "aws_instance.odd",
+    "project": "",
+    "change": "added",
+    "carbon_relevant": true,
+    "before": {},
+    "after": {
+     "region": "eu-west-1",
+     "instance_type": "x9.mega",
+     "count": "1",
+     "hours_per_year": "8760.0"
+    }
+   }
+  ],
+  "projections": [
+   {
+    "address": "aws_autoscaling_group.web",
+    "project": "",
+    "basis": "assumed",
+    "kg_co2e_yr_before": 114.26433624,
+    "kg_co2e_yr_after": 3427.9300872,
+    "kg_co2e_yr_after_low": 1395.9171777600002,
+    "kg_co2e_yr_after_high": 5459.942996640001,
+    "kg_co2e_yr_before_low": 46.530572592000006,
+    "kg_co2e_yr_before_high": 181.998099888,
+    "kg_co2e_yr_delta_low": null,
+    "kg_co2e_yr_delta_high": null,
+    "kg_co2e_yr_factors_low": 2839.8224130505923,
+    "kg_co2e_yr_factors_high": 3313.66575096,
+    "kwh_yr_delta": 10864.477872000001,
+    "usd_yr_delta": null,
+    "provenance": [
+     {
+      "source": "ccf@f584c54",
+      "version": "f584c549ee358d5980d36513267d007ecd3ee716",
+      "tier": "vendored",
+      "retrieved_at": null
+     },
+     {
+      "source": "ccf@f584c54",
+      "version": "f584c549ee358d5980d36513267d007ecd3ee716",
+      "tier": "annual",
+      "retrieved_at": null
+     },
+     {
+      "source": "ember@2025",
+      "version": "2026-12-26 sha256:130295933e12",
+      "tier": "annual",
+      "retrieved_at": null
+     }
+    ],
+    "quantified": true,
+    "reason": null,
+    "environments": [],
+    "environments_known": false
+   },
+   {
+    "address": "aws_instance.odd",
+    "project": "",
+    "basis": "assumed",
+    "kg_co2e_yr_before": 0.0,
+    "kg_co2e_yr_after": 0.0,
+    "kg_co2e_yr_after_low": null,
+    "kg_co2e_yr_after_high": null,
+    "kg_co2e_yr_before_low": null,
+    "kg_co2e_yr_before_high": null,
+    "kg_co2e_yr_delta_low": null,
+    "kg_co2e_yr_delta_high": null,
+    "kg_co2e_yr_factors_low": null,
+    "kg_co2e_yr_factors_high": null,
+    "kwh_yr_delta": 0.0,
+    "usd_yr_delta": null,
+    "provenance": [],
+    "quantified": false,
+    "reason": "instance type 'x9.mega' not in ccf_aws_f584c54_all.json",
+    "environments": [],
+    "environments_known": false
+   }
+  ],
+  "suggestions": [],
+  "projects": [],
+  "accepted_by": null,
+  "accepted_reason": null,
+  "accepted_how": null,
+  "not_accepted": [],
+  "exceeded": [],
+  "ledger_run_id": "20261228T120000Z-gate-pr7",
+  "projection_event_id": 7,
+  "data_origin": "synthetic",
+  "plan_source": "plan-json",
+  "methodology_version": "1.2",
+  "price_source": null,
+  "price_as_of": "",
+  "assumed_band": [
+   0.1,
+   0.9
+  ],
+  "assumed_gpu": 0.5
+ },
+ "reason": null,
+ "notes": [
+  "the base commit is not in the checkout, so any configuration in it was not read"
+ ],
+ "comment": true,
+ "sources": {},
+ "runtime_s": 8.062999999994645,
+ "energy_wh": 0.0045684427779252535,
+ "energy_label": "estimated"
+}

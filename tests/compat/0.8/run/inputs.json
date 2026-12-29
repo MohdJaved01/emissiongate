@@ -1,0 +1,141 @@
+{
+ "schema_version": 1,
+ "policy": {
+  "version": 1,
+  "required_tags": [
+   "Environment",
+   "Owner"
+  ],
+  "missing_required_tag": "protect",
+  "protected_tags": [
+   {
+    "key": "Role",
+    "values": [
+     "DR",
+     "dr",
+     "disaster-recovery"
+    ],
+    "action": "refuse"
+   },
+   {
+    "key": "Criticality",
+    "values": [
+     "prod-critical"
+    ],
+    "action": "refuse"
+   },
+   {
+    "key": "EmissionGate",
+    "values": [
+     "ignore"
+    ],
+    "action": "refuse"
+   },
+   {
+    "key": "Retention",
+    "values": [
+     "Regulatory"
+    ],
+    "action": "restrict",
+    "allow_interventions": [
+     "storage_tier"
+    ],
+    "forbid": [
+     "expiration",
+     "deletion"
+    ]
+   }
+  ],
+  "schedule_allowed_environments": [
+   "dev",
+   "test",
+   "staging"
+  ],
+  "advisory_only": [
+   "region_shift",
+   "decommission"
+  ],
+  "thresholds": {
+   "lookback_days": 35,
+   "min_datapoints": 500,
+   "idle_cpu_p95": 0.1,
+   "idle_gpu_avg": 0.1,
+   "rightsize_target_p95_max": 0.6,
+   "schedule_max_active_share": 0.5,
+   "weekly_pattern_min_regularity": 0.8,
+   "schedule_min_mask_coverage": 0.95,
+   "min_saving_kg_co2e_yr": 5.0,
+   "time_shift_allowed_window": "00:00-06:00"
+  },
+  "ceilings": {
+   "max_prs_per_run": 6,
+   "max_repair_attempts": 3,
+   "max_llm_calls_per_run": 40,
+   "max_tokens_per_run": 200000,
+   "max_wall_seconds": 1800
+  },
+  "gate": {
+   "warn_kg_co2e_yr": 25.0,
+   "ack_kg_co2e_yr": 100.0,
+   "ack_label": "eg/carbon-accepted",
+   "not_evaluated_conclusion": "failure",
+   "assumed_utilisation_band": [
+    0.1,
+    0.9
+   ],
+   "assumed_gpu_utilisation": 0.5,
+   "max_suggestions": 3,
+   "assumed_schedule": [
+    "0 8 * * MON-FRI",
+    "0 20 * * MON-FRI"
+   ],
+   "min_coverage": 0.0,
+   "approval": {
+    "min_reason_chars": 10
+   },
+   "rules": [
+    {
+     "name": "production",
+     "environments": [
+      "prod",
+      "production",
+      "prd",
+      "live"
+     ],
+     "approval": {
+      "separation_of_duties": true
+     }
+    }
+   ],
+   "break_glass": {
+    "label": "eg/break-glass",
+    "users": [],
+    "teams": []
+   }
+  },
+  "llm": {
+   "providers": [
+    "ollama"
+   ],
+   "hosts": [
+    "localhost",
+    "127.0.0.1",
+    "::1"
+   ]
+  }
+ },
+ "suppressions": {
+  "version": 1,
+  "suppressions": []
+ },
+ "policy_source": "C:\\dev\\eg-compat\\src\\emissiongate\\data\\policy.yaml",
+ "suppressions_source": "C:\\dev\\eg-compat\\src\\emissiongate\\data\\suppressions.yaml",
+ "factors_version": "f584c549ee358d5980d36513267d007ecd3ee716",
+ "factors_sha256": "0e3c93191c727b38d76f1c4652895f7c09f3cc6269a70c670dea38cee3ea3bee",
+ "methodology_version": "1.2",
+ "data_origin": "synthetic",
+ "prices": null,
+ "facts": [],
+ "savings": [],
+ "reason": null
+}
