@@ -76,15 +76,19 @@ class ProjectConfig(Strict):
 class Limits(Strict):
     """How far a repository may raise a threshold. Without it: not above the organisation's own."""
 
-    warn_kg_co2e_yr: KgPerYear | None = None
-    ack_kg_co2e_yr: KgPerYear | None = None
+    warn_kg_co2e_yr: KgPerYear | None = Field(
+        None, description="The highest `gate.warn_kg_co2e_yr` in a repository's file."
+    )
+    ack_kg_co2e_yr: KgPerYear | None = Field(
+        None, description="The highest `gate.ack_kg_co2e_yr` in a repository's file."
+    )
 
 
 class ConsumerConfig(Strict):
     """EmissionGate configuration. Every key but `version` is optional."""
 
-    version: Version
-    gate: Gate = Gate()
+    version: Version = Field(description="The version of this format. Always 1, and always there.")
+    gate: Gate = Field(Gate(), description="How the check is decided.")
     limits: Limits | None = Field(
         None,
         description="The highest thresholds a repository may set. Only in an organisation's file.",

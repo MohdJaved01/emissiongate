@@ -5,8 +5,10 @@
   "$defs": {
     "Suppression": {
       "additionalProperties": false,
+      "description": "A suggestion that is not wanted, until a date.",
       "properties": {
         "resource_id": {
+          "description": "The resource's address in the code.",
           "maxLength": 256,
           "minLength": 1,
           "title": "Resource Id",
@@ -29,6 +31,7 @@
               "type": "string"
             }
           ],
+          "description": "The kind of suggestion, or `*` for all.",
           "title": "Intervention"
         },
         "owner": {
@@ -39,6 +42,7 @@
           "type": "string"
         },
         "reason": {
+          "description": "Why.",
           "maxLength": 500,
           "minLength": 1,
           "title": "Reason",
@@ -57,11 +61,13 @@
             "eg/wrong-fix"
           ],
           "type": "string",
+          "description": "What was wrong with it, for your own overview.",
           "title": "Label"
         },
         "source_pr": {
           "maxLength": 500,
           "type": "string",
+          "description": "Where it was decided, for example a pull request's address.",
           "title": "Source Pr"
         }
       },
