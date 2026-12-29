@@ -81,12 +81,13 @@ src/emissiongate/
                        scm/ (code host: GitHub over httpx, ADR-0032)
   data/                shipped inputs (ADR-0026): factors/ (Cloud Carbon Footprint, never edit by hand),
                        default policy.yaml + suppressions.yaml, config.schema.json (generated from
-                       core/consumer.py, ADR-0033), tofu/versions.tf (provider constraint),
+                       core/consumer.py, ADR-0033; scripts/config_reference.py makes its page), tofu/versions.tf (provider constraint),
                        grid/ (snapshot, CC BY 4.0), defaults.env
   report/              run report (HTML) + PR body (markdown) templates
 scripts/               generate_estate.py, extract_factors.py, check_agent_files.py, codex-cloud-install.sh
 action.yml             the GitHub Action: evaluate | publish, in the image (ADR-0030; scripts/action.sh);
-                       the workflows that use it are in examples/workflows/
+                       the workflows that use it are in examples/workflows/, whole repositories in
+                       examples/repositories/ (scripts/build_example_repos.py)
 Dockerfile             the image: engine + pinned OpenTofu and provider (ADR-0028)
 image.lock             the published image and the hash of the files it was built from (ADR-0035)
 third_party/           notices of the Go code in the image (ADR-0059; written by scripts/go_notices.py)
@@ -251,6 +252,7 @@ Single test: `.venv/bin/pytest tests/unit/test_energy.py -k gpu -q`
 | What a run leaves, checking and replaying it, names in it | `docs/EVIDENCE.md` |
 | What to build next | `docs/BUILD_PLAN.md`, then `docs/ENTERPRISE_READINESS.md` |
 | Gate threats and their controls | `docs/THREAT_MODEL.md` |
+| How a user starts, what a page of the docs site is for | `docs/README.md`, `mkdocs.yml` (ADR-0064) |
 | Tool setup: Codex, Claude Code, sandbox, cloud, reviews | `docs/DEVELOPING.md` |
 | Reviewer instructions | `docs/review/` |
 | Why a decision was made | `docs/adr/` |

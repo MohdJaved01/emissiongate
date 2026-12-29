@@ -4,6 +4,16 @@ What changes for people who use EmissionGate. Versions follow [semantic versioni
 before 1.0 a minor version may break things, and says so here. A release cannot be made without a section
 in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
+## [Unreleased]
+
+### Added
+
+- **`emissiongate evidence summary`** adds up the runs of a period for a [pilot](docs/PILOT.md): how often the gate asked, how often it had no result, and the kgCO2e proposed and merged, apart. It has numbers only, no names.
+- **[A documentation site](https://mohdjaved01.github.io/emissiongate/)** with a [quickstart](docs/QUICKSTART.md), [troubleshooting](docs/TROUBLESHOOTING.md), a [policy cookbook](docs/POLICY_COOKBOOK.md), a
+  [reference of every configuration key](docs/CONFIG_REFERENCE.md) and what it is [compatible](docs/COMPATIBILITY.md) with. It loads nothing from other hosts.
+- **[Four example repositories](docs/EXAMPLES.md)** to look at or to copy.
+- An editor that knows the configuration's schema now shows what each key means.
+
 ## [0.7.0]
 
 ### Security
