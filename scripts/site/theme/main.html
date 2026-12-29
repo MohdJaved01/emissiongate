@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+
+{# Nothing is loaded from elsewhere (ADR-0064). The theme has inline scripts, so those are allowed. #}
+{% block extrahead %}
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+{% endblock %}
+
+{# The theme would fetch Mermaid from unpkg.com, unless it is there. Only pages with a diagram load it. #}
+{% block scripts %}
+{% if page and page.content and 'class="mermaid"' in page.content %}
+<script src="{{ 'assets/mermaid.min.js' | url }}"></script>
+{% endif %}
+{{ super() }}
+{% endblock %}

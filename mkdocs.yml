@@ -1,0 +1,105 @@
+# The documentation site (ADR-0064): scripts/build_site.sh builds and checks it.
+site_name: EmissionGate
+site_description: What an infrastructure change does to electricity use and emissions, in the pull request.
+site_url: https://mohdjaved01.github.io/emissiongate/
+docs_dir: docs
+copyright: Apache-2.0. This site loads nothing from other hosts.
+# No repo_url: the theme would ask GitHub's API from the reader's browser.
+
+exclude_docs: |
+  /hackathon/
+  /sample-run/
+  /review/
+  /AGENT_DESIGN.md
+  /BUILD_PLAN.md
+  /DEVELOPING.md
+  /MAINTAINING.md
+  /RELEASING.md
+  /SYNTHETIC_ESTATE.md
+
+theme:
+  name: material
+  custom_dir: scripts/site/theme
+  font: false # the theme would load Google's
+  icon:
+    logo: material/leaf
+  features:
+    - content.code.copy
+    - navigation.indexes
+    - navigation.top
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: blue grey
+      toggle: { icon: material/weather-night, name: Dark }
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: blue grey
+      toggle: { icon: material/weather-sunny, name: Light }
+
+hooks:
+  - scripts/site/hooks.py
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify { kwds: { case: lower } } # as GitHub does
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.tasklist
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+validation:
+  omitted_files: info
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+nav:
+  - Home: README.md
+  - Start:
+      - Quickstart: QUICKSTART.md
+      - Concepts: CONCEPTS.md
+      - Example repositories: EXAMPLES.md
+      - Compatibility and upgrades: COMPATIBILITY.md
+      - Pilot guide: PILOT.md
+  - Set up:
+      - Using the gate: USING_THE_GATE.md
+      - Configuration: CONFIGURATION.md
+      - Policy cookbook: POLICY_COOKBOOK.md
+      - Configuration reference: CONFIG_REFERENCE.md
+      - Plans of your own pipeline: PLAN_JSON.md
+      - Before you push: LOCAL.md
+  - Run:
+      - Troubleshooting: TROUBLESHOOTING.md
+      - Operations: OPERATIONS.md
+      - Runbooks: RUNBOOKS.md
+      - Evidence: EVIDENCE.md
+  - Method:
+      - Methodology: METHODOLOGY.md
+      - Gate specification: GATE.md
+      - Suggestions: INTERVENTIONS.md
+  - Security and compliance:
+      - Overview: compliance/README.md
+      - Security: compliance/SECURITY_OVERVIEW.md
+      - Privacy: compliance/PRIVACY.md
+      - Carbon claims: compliance/CARBON_CLAIMS.md
+      - Questionnaires: compliance/QUESTIONNAIRE.md
+      - Threat model: THREAT_MODEL.md
+  - Inside:
+      - Architecture: ARCHITECTURE.md
+      - Data contracts: DATA_CONTRACTS.md
+      - Decisions: adr/README.md
+      - The sweep: SWEEP.md
+      - What is still missing: ENTERPRISE_READINESS.md

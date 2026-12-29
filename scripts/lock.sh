@@ -15,3 +15,4 @@ compile() {
 compile "$@" pyproject.toml -o requirements/runtime.txt
 compile "$@" pyproject.toml --extra dev -c requirements/runtime.txt -o requirements/dev.txt
 compile "$@" requirements/build.in -o requirements/build.txt
+compile "$@" .github/docs-requirements.in -o .github/docs-requirements.txt # the documentation site
