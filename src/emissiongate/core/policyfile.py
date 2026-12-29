@@ -70,7 +70,7 @@ Path = Annotated[
     Field(min_length=1, max_length=500, pattern=r"^[^\x00-\x1f\x7f]+$"),
     AfterValidator(lambda p: inside(p) or "."),
 ]
-User = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")]
+User = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")]
 Team = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,99}$")]
 Label = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,49}$")]
 Ticket = Annotated[str, Field(pattern=r"^[A-Za-z0-9_/-]*#[A-Za-z0-9_/-]*$", max_length=50)]
@@ -96,7 +96,7 @@ Directory = Annotated[Path, AfterValidator(_directory)]
 class Approvers(Strict):
     """One of these must be the person who accepts."""
 
-    users: list[User] = Field([], description="GitHub user names.")
+    users: list[User] = Field([], description="User names on GitHub or GitLab.")
     teams: list[Team] = Field(
         [], description="Short names of teams in the repository's organisation."
     )
@@ -166,7 +166,7 @@ class BreakGlass(Strict):
     """Who may let an increase through in an incident. Off until someone is named."""
 
     label: Label = Field("eg/break-glass", description="The label that says it is an incident.")
-    users: list[User] = Field([], description="GitHub user names.")
+    users: list[User] = Field([], description="User names on GitHub or GitLab.")
     teams: list[Team] = Field(
         [], description="Short names of teams in the repository's organisation."
     )

@@ -61,7 +61,7 @@ def test_upsert_with_a_personal_token_reuses_only_its_own_comment() -> None:
 
 @respx.mock
 def test_unknown_own_login_fails_instead_of_guessing(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("emissiongate.tools.scm.github.time.sleep", lambda _s: None)
+    monkeypatch.setattr("emissiongate.tools.scm.rest.time.sleep", lambda _s: None)
     respx.get("https://api.github.com/user").mock(return_value=httpx.Response(502))
     respx.get(f"{BASE}/issues/7/comments").mock(
         return_value=httpx.Response(200, json=[{"id": 42, "body": MARKER, "user": BOT}])
@@ -107,7 +107,7 @@ def test_a_short_page_with_a_next_link_is_not_the_last() -> None:
 
 @respx.mock
 def test_a_list_without_an_end_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("emissiongate.tools.scm.github.MAX_PAGES", 3)
+    monkeypatch.setattr("emissiongate.tools.scm.rest.MAX_PAGES", 3)
     respx.get(f"{BASE}/issues/7/labels").mock(
         return_value=httpx.Response(200, json=[{"name": "a"}] * 100)
     )

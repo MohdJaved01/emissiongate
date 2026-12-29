@@ -167,6 +167,19 @@ def merge(repo: Path, base: str, head: str, objects: Path) -> Merged:
     return replace(into, tree=out.decode().strip())
 
 
+def contains(repo: Path, commit: str, ref: str) -> bool:
+    """Whether `ref` is `commit` or comes after it. No if the repository does not have it."""
+    try:
+        return merge_base(repo, commit, ref) == commit
+    except GitError:
+        return False
+
+
+def tracked(repo: Path, path: Path) -> list[str]:
+    """What the checked-out commit has at `path`, or below it."""
+    return _names(_git(repo, "--literal-pathspecs", "ls-files", "-z", "--", str(path)))
+
+
 def uncommitted(repo: Path) -> list[str]:
     """Paths with changes that are in no commit, and new files."""
     out = _git(repo, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")

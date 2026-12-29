@@ -30,6 +30,8 @@ MAY_CONNECT = {
     "tools/grid_uk.py",
     "tools/scm/fixes.py",  # the same address, by the class in github.py
     "tools/scm/github.py",
+    "tools/scm/gitlab.py",
+    "tools/scm/rest.py",  # what both do; it has no address of its own
 }
 ADDRESSES = {  # each has to be in PRIVACY.md
     "https://api.github.com": "tools/scm/github.py",

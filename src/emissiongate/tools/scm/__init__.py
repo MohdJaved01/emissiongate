@@ -1,7 +1,8 @@
-"""What EmissionGate needs from the platform that hosts the code (ADR-0032). GitHub is the first.
+"""What EmissionGate needs from the platform that hosts the code (ADR-0032).
 
-`Scm` is what the gate needs, and `Fixes` what the sweep's delivery does (ADR-0068). They are apart,
-so that the gate has no code to write to a repository's contents.
+`Discussion` is what the gate needs when its own job is the check (GitLab, ADR-0072), `Scm` also
+what sets a check, and `Fixes` what the sweep's delivery does (ADR-0068). They are apart, so that
+the gate has no code to write to a repository's contents.
 
 The gate reads the pull request, its files, labels, reviews and permissions. It writes one sticky
 comment and one check per head commit, nothing else (AGENTS.md invariant 14). An adapter that cannot
@@ -60,19 +61,11 @@ class Annotation:
     message: str  # plain text
 
 
-class Scm(Protocol):
+class Discussion(Protocol):
     kind: str  # names the calls in the ledger
     usage: dict[str, float]  # what the run cost the platform's limits, for the ledger
 
     def pull(self, pr: int) -> PullRequest: ...
-
-    def commit_pulls(self, sha: str) -> list[PullRequest]:
-        """Every pull request the commit is in."""
-        ...
-
-    def pull_files(self, pr: int) -> list[ChangedFile]:
-        """Every file the pull request changes, or `ScmError` if the list could be incomplete."""
-        ...
 
     def acceptance(self, pr: int, label: str, head_sha: str) -> tuple[str | None, str | None]:
         """(who accepted exactly `head_sha`, their reason), or (None, None). THREAT_MODEL B4."""
@@ -85,6 +78,16 @@ class Scm(Protocol):
 
     def upsert_comment(self, pr: int, body: str) -> str:
         """Update the gate's own comment, or post it; its URL."""
+        ...
+
+
+class Scm(Discussion, Protocol):
+    def commit_pulls(self, sha: str) -> list[PullRequest]:
+        """Every pull request the commit is in."""
+        ...
+
+    def pull_files(self, pr: int) -> list[ChangedFile]:
+        """Every file the pull request changes, or `ScmError` if the list could be incomplete."""
         ...
 
     def set_check(
@@ -208,3 +211,11 @@ def connect(repo: str) -> Scm:
         os.environ.get("GITHUB_API_URL") or API,
         os.environ.get("EG_MEMBERS_TOKEN", ""),
     )
+
+
+def connect_gitlab(repo: str, api_url: str) -> Discussion:
+    """The API's address is the caller's to know: a variable of the pipeline could be set by whoever
+    starts it."""
+    from emissiongate.tools.scm.gitlab import GitLab
+
+    return GitLab(os.environ.get("GITLAB_TOKEN", ""), repo, api_url)

@@ -40,6 +40,7 @@ from emissiongate.contracts import (
     NotEvaluated,
     PlanResult,
     PlanSource,
+    Platform,
     PredictedMachine,
     Projection,
     ProjectResult,
@@ -83,7 +84,7 @@ from emissiongate.orchestrator.evidence import About
 from emissiongate.orchestrator.local import Local
 from emissiongate.orchestrator.measure import Tracker
 from emissiongate.tools import gitrefs, metrics, tf
-from emissiongate.tools.scm import Fixes, Scm, ScmError
+from emissiongate.tools.scm import Discussion, Fixes, ScmError
 
 STATE = "EVALUATING"
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -406,7 +407,7 @@ def _solve_u(factors: Factors, state: pj.UnitState, kg_target: float, u_gpu: flo
     return max(0.0, min(1.0, (kg_target - e0) / (e1 - e0)))
 
 
-def record_usage(ledger: Ledger, scm: Scm | Fixes, state: str) -> None:
+def record_usage(ledger: Ledger, scm: Discussion | Fixes, state: str) -> None:
     """How often the platform was asked, and how long its limits made the run wait (ADR-0060)."""
     detail = {k: round(v, 1) for k, v in scm.usage.items()}
     ledger.append(
@@ -414,7 +415,7 @@ def record_usage(ledger: Ledger, scm: Scm | Fixes, state: str) -> None:
     )
 
 
-def upsert(ledger: Ledger, scm: Scm, pr: int, comment: str, state: str) -> str | None:
+def upsert(ledger: Ledger, scm: Discussion, pr: int, comment: str, state: str) -> str | None:
     """The one sticky comment; an API error is ledgered and the comment stays in the job log."""
     try:
         url = scm.upsert_comment(pr, comment)
@@ -489,7 +490,7 @@ class Gate:
         head: str,
         pr: int = 0,
         repo: str = "",
-        scm: Scm | None = None,
+        scm: Discussion | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         config_from_base: bool = False,
         plans: PlanFiles | None = None,
@@ -504,6 +505,7 @@ class Gate:
         self.config_from_base = config_from_base
         self.plans = plans
         self.local = local
+        self.platform: Platform = "gitlab" if scm and scm.kind == "gitlab" else "github"
 
     def _trusted_settings(
         self, tmp: Path, ledger: Ledger
@@ -1550,6 +1552,7 @@ class Gate:
             facts=c.facts,
             savings=[x for x in c.savings if x.ledger_event_id in shown],
             reason=reason,
+            platform=self.platform,
         )
         evidence.write(run_dir / evidence.INPUTS, inputs)
 
@@ -1711,6 +1714,7 @@ class Gate:
                 energy_label,
                 reason,
                 c.notes,
+                platform=self.platform,
             )
         prediction = GatePrediction(
             repo=self.repo or "local",

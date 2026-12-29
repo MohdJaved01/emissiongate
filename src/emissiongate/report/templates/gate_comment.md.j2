@@ -85,14 +85,14 @@ No change that this check has a figure for.
 {% endif %}
 {% if r.status == "ack_required" %}
 
-**What to do.** {% if over == "ack" %}The net increase is at or above {{ gate.ack_kg_co2e_yr | kg }} kgCO2e/yr{% endif %}{% if r.exceeded %}{% if over == "ack" %}, and {% endif %}{{ rules(r.exceeded) }}{% endif %}, so this check fails until a human {% if suggestions %}either commits one of the suggestions below **or** {% endif %}adds the label `{{ gate.ack_label }}` and, as the same person, submits a pull-request review (Comment or Approve) on the latest commit giving the reason. Only someone with write access can accept, and a new push needs a new review.{% if asked %} The policy also asks: {% for a in asked %}{{ a | text }}{% if not loop.last %}; {% endif %}{% endfor %}.{% endif %} Merging is still your decision.
+**What to do.** {% if over == "ack" %}The net increase is at or above {{ gate.ack_kg_co2e_yr | kg }} kgCO2e/yr{% endif %}{% if r.exceeded %}{% if over == "ack" %}, and {% endif %}{{ rules(r.exceeded) }}{% endif %}, so this check fails until a human {% if suggestions %}either commits one of the suggestions below **or** {% endif %}adds the label `{{ gate.ack_label }}` and, as the same person, {% if platform == "gitlab" %}writes a comment that begins with the latest commit and gives the reason, like `{{ r.head_sha[:8] }} Needed for the launch in May`. Then run this job again. Only someone who may push (Developer or more) can accept, and a new push needs a new comment.{% else %}submits a pull-request review (Comment or Approve) on the latest commit giving the reason. Only someone with write access can accept, and a new push needs a new review.{% endif %}{% if asked %} The policy also asks: {% for a in asked %}{{ a | text }}{% if not loop.last %}; {% endif %}{% endfor %}.{% endif %} Merging is still your decision.
 {% if r.not_accepted %}
 
 **The acceptance on this commit does not count:** {% for a in r.not_accepted %}{{ a | text }}{% if not loop.last %}; {% endif %}{% endfor %}.
 {% endif %}
 {% if glass.on %}
 
-In an incident, the people the policy names for it can use the label `{{ glass.label }}` instead, with a review and a reason in the same way. It is recorded.
+In an incident, the people the policy names for it can use the label `{{ glass.label }}` instead, with a {% if platform == "gitlab" %}comment{% else %}review{% endif %} and a reason in the same way. It is recorded.
 {% endif %}
 {% elif r.status == "accepted" %}
 **{% if r.accepted_how == "break_glass" %}Let through by break-glass{% else %}Accepted{% endif %}** by @{{ r.accepted_by | checked_login }} for {{ r.head_sha[:7] | code }}: “{{ r.accepted_reason | text(500) }}” — recorded in the ledger ({{ (publish_run_id or r.ledger_run_id) | code }}).

@@ -331,6 +331,7 @@ def _replay(folder: Path, factors: Factors) -> Replayed:
         policy = Policy.from_docs(inputs.policy, inputs.suppressions)
     except PolicyError as exc:
         raise EvidenceError(f"its policy cannot be read by this version: {exc}") from None
+    platform = inputs.platform
     of = folder if found.kind == "evaluate" else folder / KEPT
     copied = found.pseudonymised_from is not None
     if found.without_evaluation:
@@ -380,6 +381,7 @@ def _replay(folder: Path, factors: Factors) -> Replayed:
         reason,
         notes,
         publish_run_id=found.run_id if found.kind == "publish" else None,
+        platform=platform,
     )
     if comment.encode() != (folder / COMMENT).read_bytes():
         out.differences.append("the comment is not the one these figures give")

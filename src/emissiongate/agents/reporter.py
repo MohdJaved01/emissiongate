@@ -5,7 +5,14 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
-from emissiongate.contracts import GateResult, Projection, ResourceChange, SourceBlock, in_project
+from emissiongate.contracts import (
+    GateResult,
+    Platform,
+    Projection,
+    ResourceChange,
+    SourceBlock,
+    in_project,
+)
 from emissiongate.core import approval, fleet, locate
 from emissiongate.core.factors import Factors
 from emissiongate.core.methodology import METHODOLOGY_VERSION, SCOPE
@@ -313,6 +320,7 @@ def gate_comment(
     reason: str | None,
     notes: list[str] | None = None,
     publish_run_id: str | None = None,
+    platform: Platform = "github",
 ) -> str:
     icon, label = _status(result)
     by_addr = {(p.project, p.address): p for p in result.projections}
@@ -385,6 +393,7 @@ def gate_comment(
         energy_label=energy_label,
         notes=notes or [],
         publish_run_id=publish_run_id,
+        platform=platform,
         unevaluated_conclusion=conclusion("not_evaluated", gate_cfg),
     )
 

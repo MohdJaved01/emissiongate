@@ -1211,7 +1211,7 @@ def _reason(run) -> str | None:
 
 @pytest.fixture
 def no_wait(monkeypatch) -> None:
-    monkeypatch.setattr("emissiongate.tools.scm.github.time.sleep", lambda s: None)
+    monkeypatch.setattr("emissiongate.tools.scm.rest.time.sleep", lambda s: None)
 
 
 @respx.mock

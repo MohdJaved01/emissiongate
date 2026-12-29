@@ -1080,6 +1080,48 @@ def deliver(
     raise typer.Exit(done.exit_code)
 
 
+@app.command("gate-job")
+@_or_exit_2
+def gate_job(
+    plan: Path = typer.Option(
+        ...,
+        help="The plan of the merged code that this pipeline made: the output of `tofu show "
+        "-json`, or a directory with one file for each project.",
+    ),
+    pr: int = typer.Option(..., min=1, help="Number of the pull request, or IID of the merge one."),
+    repo: str = typer.Option(..., help="Its repository: owner/name, or a GitLab project's path."),
+    gitlab: str = typer.Option(
+        "", help="On GitLab: the address of its API, the one in CI_API_V4_URL."
+    ),
+    checkout: Path = typer.Option(Path(), help="Checkout of the merged code, with its history."),
+    keep: Path | None = typer.Option(None, help="Copy the evidence to this new directory."),
+) -> None:
+    """The whole gate as one job of your pipeline, from a plan it has made (docs/PIPELINES.md).
+
+    It runs no code of the pull request. Needs GITHUB_TOKEN, or GITLAB_TOKEN with --gitlab. Exit
+    code 1: a person has to accept the increase, or nothing could be evaluated."""
+    from emissiongate.config import UntrustedInput
+    from emissiongate.core.policy import PolicyError
+    from emissiongate.orchestrator import job
+    from emissiongate.tools.gitrefs import GitError
+    from emissiongate.tools.scm import ScmError, connect, connect_gitlab
+
+    settings = load_settings(ci=True)
+    try:
+        scm = connect_gitlab(repo, gitlab) if gitlab else connect(repo)
+        done = job.run(settings, scm, repo, pr, checkout, plan, keep)
+    except (job.Stop, ScmError, UntrustedInput, PolicyError, GitError) as exc:
+        console.print(f"stopped: {exc}", markup=False)
+        raise typer.Exit(2) from exc
+    r = done.result
+    if done.comment:
+        _print_untrusted(done.comment)
+    console.print(f"[bold]gate status: {r.status}[/bold] net {r.net_kg_co2e_yr:+.1f} kgCO2e/yr")
+    if done.url:
+        console.print(f"comment: {done.url}")
+    raise typer.Exit(done.exit_code)
+
+
 @app.command("gate-publish")
 @_or_exit_2
 def gate_publish(

@@ -12,7 +12,7 @@ from typing import Literal
 
 from emissiongate.core.approval import NO_ANSWER, BreakGlass, Claim, Needs, refusals
 from emissiongate.core.ledger import Ledger
-from emissiongate.tools.scm import Scm, ScmError
+from emissiongate.tools.scm import Discussion, ScmError
 
 
 @dataclass(frozen=True)
@@ -24,7 +24,7 @@ class Acceptance:
 
 
 def _claim(
-    ledger: Ledger, scm: Scm, pr: int, label: str, head_sha: str, need: Needs, state: str
+    ledger: Ledger, scm: Discussion, pr: int, label: str, head_sha: str, need: Needs, state: str
 ) -> Claim | None:
     """Who accepted this commit with this label, their reason, and what the rules need to know."""
     by, reason = scm.acceptance(pr, label, head_sha=head_sha)
@@ -69,7 +69,7 @@ def _claim(
 
 def accept(
     ledger: Ledger,
-    scm: Scm,
+    scm: Discussion,
     pr: int,
     gate_cfg: dict,
     need: Needs,
