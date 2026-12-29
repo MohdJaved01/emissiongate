@@ -10,30 +10,35 @@ import csv
 import hashlib
 import json
 import logging
+import tempfile
 import time
 from collections.abc import Callable
 from contextlib import ExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 
 from emissiongate.agents import collector, decider, quantifier, strategist, validator
 from emissiongate.agents.context import RunContext
 from emissiongate.config import Settings
-from emissiongate.contracts import Candidate, PullRequestDraft, RunManifest
-from emissiongate.core import grid, planjson
+from emissiongate.contracts import Candidate, CodeRef, PullRequestDraft, RunManifest
+from emissiongate.core import grid, planjson, safety
+from emissiongate.core.consumer import ConfigError
 from emissiongate.core.factors import FACTORS_FILE, Factors
 from emissiongate.core.interventions import Valuation
 from emissiongate.core.ledger import Ledger, LedgerWriteError
 from emissiongate.core.methodology import METHODOLOGY_VERSION
 from emissiongate.core.policy import Policy
+from emissiongate.core.projects import Project
 from emissiongate.core.sci import sci
-from emissiongate.orchestrator import checkpoint, evidence, pricing
+from emissiongate.orchestrator import checkpoint, code, evidence, pricing
 from emissiongate.orchestrator.budget import Budget, BudgetExceeded
+from emissiongate.orchestrator.configuration import trusted_settings
 from emissiongate.orchestrator.evidence import About
 from emissiongate.orchestrator.measure import Measurement, Tracker
+from emissiongate.report import sanitize
 from emissiongate.report.render import change_summary, published_delta, render_html, render_markdown
-from emissiongate.tools import tf
+from emissiongate.tools import gitrefs, tf
 
 log = logging.getLogger(__name__)
 MINUS = "−"
@@ -103,15 +108,19 @@ def _reconciliation(data_dir: Path, records: dict, facts: dict) -> list[dict]:
     return rows
 
 
-def _escalation_body(title: str, v: validator.Validation) -> str:
+def _escalation_body(title: str, v: validator.Validation, origin: str, event: int) -> str:
     last = v.attempts[-1] if v.attempts else None
     command = last.command if last else "n/a"
-    tail = last.stderr_tail if last else ""
+    whose = "synthetic" if origin == "synthetic" else "customer"
     return (
-        f"## ESCALATED: {title}\n\n"
-        f"EmissionGate could not produce a change that passes `tofu plan` ({v.error}). "
+        f"## ESCALATED: {sanitize.text(title)}\n\n"
+        f"Data origin: {whose}. The figure is an estimate, from event #{event} of the run's "
+        "ledger.\n\n"
+        f"EmissionGate could not produce a change that passes `tofu plan` "
+        f"({sanitize.text(v.error or 'no reason')}). "
         "A human should look at this candidate. No PR is proposed.\n\n"
-        f"Last command: `{command}`\n\n```\n{tail}\n```\n"
+        f"Last command: {sanitize.code(command)}\n\n"
+        f"{sanitize.fence(last.stderr_tail if last else '')}\n"
     )
 
 
@@ -142,6 +151,9 @@ class Machine:
         self.clock = clock
         self.plan = plan
         self._opened: tf.Workspace | None = None
+        self._tree: code.Tree | None = None  # of a customer's code
+        self._project = Project()
+        self._code: CodeRef | None = None
         self.origin = settings.data_origin or "synthetic"
         if plan is not None and settings.data_origin is None:
             raise ValueError("with a plan, say whose data it is: EG_DATA_ORIGIN")
@@ -162,7 +174,7 @@ class Machine:
         tracker.start()
         wall0 = time.monotonic()
         ledger = Ledger(run_dir / "ledger.sqlite", run_id, self.clock)
-        policy = Policy.from_docs(s.policy(), s.suppressions())
+        policy = Policy.from_docs(s.policy(), s.suppressions())  # a repository's own comes later
         tofu_cfg = tf.TofuConfig(
             bin=s.tofu_bin, plugin_dir=s.tofu_plugin_dir, data_dir=s.cwd / ".eg-cache" / "tofu-data"
         )
@@ -176,7 +188,6 @@ class Machine:
             policy=policy,
             ledger=ledger,
             tofu=tofu_cfg,
-            reference=started,
             today=date.fromisoformat(started.date().isoformat()),
             now=started,
             origin=self.origin,
@@ -209,7 +220,11 @@ class Machine:
         stack = ExitStack()  # what is open until the run ends
         try:
             self._transition(ctx, "COLLECTING")
-            ctx.prices, problem = pricing.load(s.data_dir, ledger, ctx.state, "collector")
+            if self.plan is not None:
+                self._read_code(ctx, stack)
+            ctx.prices, problem = pricing.load(
+                s.data_dir, ledger, ctx.state, "collector", self.origin
+            )
             ctx.notes += [problem] if problem else []
             ctx.grid_snapshot = latest_snapshot(s.grid_snapshot_dir)
             facts, skipped = collector.collect(ctx, *self._inventory(ctx, stack))
@@ -246,7 +261,7 @@ class Machine:
                     decision,
                     strategy.verdicts[cand.resource_id].forbid,
                     decider.repair_fn(ctx),
-                    int(policy.ceilings["max_repair_attempts"]),
+                    int(ctx.policy.ceilings["max_repair_attempts"]),
                 )
                 validations.append(v)
                 valuation = strategist.revalue(ctx, strategy, v.decision)
@@ -262,7 +277,7 @@ class Machine:
             ledger.append(state="BUDGET_STOPPED", kind="budget", detail={"ceiling": exc.ceiling})
             checkpoint.write(run_dir, "BUDGET_STOPPED", {"run_id": run_id})
             self.progress("budget", {"reason": exc.ceiling})
-        except (FileNotFoundError, planjson.PlanError, tf.TofuError) as exc:
+        except (FileNotFoundError, planjson.PlanError, tf.TofuError, ConfigError) as exc:
             final_state = "FAILED"
             ledger.append(
                 state="FAILED",
@@ -313,8 +328,10 @@ class Machine:
                         for c in sorted(strategy.candidates, key=lambda c: c.rank_carbon)
                     ],
                     "cost_order": [
-                        c.resource_id
-                        for c in sorted(strategy.candidates, key=lambda c: c.rank_cost)
+                        rid
+                        for _, rid in sorted(
+                            (c.rank_cost, c.resource_id) for c in strategy.candidates if c.rank_cost
+                        )
                     ],
                     "advisories": [a.model_dump() for a in strategy.advisories],
                     "no_action": strategy.no_action,
@@ -358,14 +375,56 @@ class Machine:
         found = planjson.changes(doc)
         return found.before, found.after
 
+    def _read_code(self, ctx: RunContext, stack: ExitStack) -> None:
+        """A customer's code and configuration, from the commit that is checked out. What is only
+        on the disk is not in it, for example a file of variables with secrets."""
+        tmp = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="eg-code-")))
+        where = self.settings.estate_dir
+        try:
+            tree = code.of_commit(where, "HEAD", tmp / "tree", ctx.ledger, ctx.state)
+        except gitrefs.GitError as exc:
+            raise ConfigError(f"{where} is not in a git repository with a commit: {exc}") from None
+        s, ctx.policy, _ = trusted_settings(
+            self.settings, gitrefs.toplevel(where), tree.commit, tmp, ctx.ledger, ctx.state
+        )
+        ctx.budget = Budget(ctx.policy.ceilings)
+        self._project = next(
+            (p for p in s.projects if p.dir == tree.directory), Project(tree.directory)
+        )
+        self._tree, ctx.estate_dir = tree, tree.folder
+        self._code = CodeRef(commit=tree.commit, directory=tree.directory)
+
+    def _open(self, ctx: RunContext, stack: ExitStack) -> tf.Workspace:
+        """The code, ready to be planned: the demo's as it is, a customer's only if the gate would
+        plan it, and with the gate's provider settings (ADR-0023, ADR-0024)."""
+        if self._tree is None:
+            return stack.enter_context(tf.Workspace(ctx.tofu, ctx.estate_dir))
+        project = self._project
+        if wrong := code.unsafe(self._tree, project):
+            raise tf.TofuError("it is not planned for safety: " + "; ".join(wrong[:3]))
+        cfg = replace(ctx.tofu, sandbox=True)
+        ws = stack.enter_context(
+            tf.Workspace(cfg, self._tree.top, project.dir, project.workspace, project.var_files)
+        )
+        try:
+            override = safety.offline_override(self._tree.files, project.dir)
+        except ValueError as exc:
+            raise tf.TofuError(str(exc)) from None
+        ws.add_file(safety.OVERRIDE_FILE, override)
+        return ws
+
     def _workspace(self, ctx: RunContext, stack: ExitStack) -> tf.Workspace | None:
         """Where fixes are planned. Code that needs more than the mirror's providers cannot be
         planned here. With a plan the figures do not depend on that, so the run goes on."""
-        if self._opened is None:
+        if self._opened is not None:
+            return self._opened
+        ws = None
+        try:
             try:
-                self._opened = stack.enter_context(tf.Workspace(ctx.tofu, ctx.estate_dir))
-                result, doc = self._opened.baseline()  # planned once for all
-                for cmd in self._opened.history:
+                ws = self._open(ctx, stack)
+                result, doc = ws.baseline()  # planned once for all
+            finally:
+                for cmd in ws.history if ws is not None else ():
                     ctx.ledger.append(
                         state=ctx.state,
                         kind="tool_call",
@@ -374,21 +433,21 @@ class Machine:
                         duration_ms=cmd.duration_ms,
                         detail={"exit_code": cmd.exit_code},
                     )
-                if doc is None:
-                    raise tf.TofuError(f"the code cannot be planned: {result.stderr_tail}")
-            except tf.TofuError as exc:
-                self._opened = None
-                if self.plan is None:
-                    raise
-                ctx.ledger.append(
-                    state=ctx.state,
-                    kind="fallback",
-                    agent="validator",
-                    tool="tofu.plan",
-                    detail={"error": str(exc)[:500]},
-                )
-                ctx.notes.append("The code cannot be planned here, so no fix was made")
-        return self._opened
+            if doc is None:
+                raise tf.TofuError(f"the code cannot be planned: {result.stderr_tail}")
+        except tf.TofuError as exc:
+            if self.plan is None:
+                raise
+            ctx.ledger.append(
+                state=ctx.state,
+                kind="fallback",
+                agent="validator",
+                detail={"error": str(exc)[:500]},
+            )
+            ctx.notes.append("The code cannot be planned here, so no fix was made")
+            return None
+        self._opened = ws
+        return ws
 
     # ---- helpers ---------------------------------------------------------------------------
 
@@ -432,7 +491,7 @@ class Machine:
                 diff=v.diff,
             )
         else:
-            body = _escalation_body(title, v)
+            body = _escalation_body(title, v, ctx.origin, valued_event)
         draft = validator.draft(cand, v, title, body, ctx.origin)
         name = f"{rid}.md" if v.ok else f"{rid}.escalated.md"
         (ctx.run_dir / "prs" / name).write_text(body, encoding="utf-8", newline="\n")
@@ -495,6 +554,8 @@ class Machine:
             mode=self.mode,  # type: ignore[arg-type]
             data_origin=self.origin,
             price_source=ctx.prices.source if ctx.prices else None,
+            price_as_of=ctx.prices.as_of if ctx.prices else "",
+            code=self._code,
             notes=ctx.notes,
             seed=self.seed,
             started_at=started,

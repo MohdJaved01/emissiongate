@@ -18,7 +18,7 @@ class Strategy:
     candidates: list[Candidate] = field(default_factory=list)  # deliverable, carbon order
     alternatives: dict[str, list[Candidate]] = field(default_factory=dict)  # by resource
     valuations: dict[str, iv.Valuation] = field(default_factory=dict)  # every valued option
-    ranks_all: dict[str, tuple[int, int]] = field(default_factory=dict)
+    ranks_all: dict[str, tuple[int, int | None]] = field(default_factory=dict)
     advisories: list[Advisory] = field(default_factory=list)
     verdicts: dict[str, Verdict] = field(default_factory=dict)
     no_action: dict[str, list[str]] = field(default_factory=dict)
@@ -26,6 +26,7 @@ class Strategy:
     valuation_events: dict[str, int] = field(default_factory=dict)
 
 
+WARM = ("STANDARD", "STANDARD_IA")  # what a colder class costs less than
 Option = tuple[list[ParamOption], dict[str, str], iv.Valuation]
 
 
@@ -34,7 +35,12 @@ def _rightsize(ctx: RunContext, f: iv.ResourceFacts, reasons: list[str]) -> Opti
         f, ctx.factors, ctx.prices, ctx.policy.thresholds["rightsize_target_p95_max"]
     )
     if not allowed:
-        reasons.append("rightsize: no smaller size keeps projected p95 under the limit")
+        if iv.rightsize_options(
+            f, ctx.factors, None, ctx.policy.thresholds["rightsize_target_p95_max"]
+        ):
+            reasons.append("rightsize: the region's price list has none of the smaller sizes")
+        else:
+            reasons.append("rightsize: no smaller size keeps projected p95 under the limit")
         return None
     opts = [ParamOption(name="target_instance_type", allowed=allowed)]
     params = {"target_instance_type": allowed[0]}
@@ -44,9 +50,10 @@ def _rightsize(ctx: RunContext, f: iv.ResourceFacts, reasons: list[str]) -> Opti
 def _graviton(ctx: RunContext, f: iv.ResourceFacts, reasons: list[str]) -> Option | None:
     allowed = iv.graviton_options(f, ctx.factors, ctx.prices)
     if not allowed:
-        reasons.append(
-            "graviton: already arm64 or no arm64 equivalent that is rated and offered in the region"
-        )
+        if iv.graviton_options(f, ctx.factors, None):
+            reasons.append("graviton: the region's price list does not have the arm64 type")
+        else:
+            reasons.append("graviton: already arm64 or no arm64 equivalent in the factors file")
         return None
     opts = [
         ParamOption(name="target_instance_type", allowed=allowed),
@@ -60,6 +67,9 @@ def _schedule(ctx: RunContext, f: iv.ResourceFacts, reasons: list[str]) -> Optio
     r = f.resource
     if r.kind != "ec2_asg":
         return None
+    if any(unclear & {"*", "Environment"} for _, unclear in f.tag_sets):
+        reasons.append("schedule: its Environment tag is not clear")
+        return None
     if not all(ctx.policy.schedule_allowed(t) for t, _ in f.tag_sets or ((r.tags, None),)):
         reasons.append(f"schedule: not allowed for Environment={r.tags.get('Environment')}")
         return None
@@ -67,17 +77,21 @@ def _schedule(ctx: RunContext, f: iv.ResourceFacts, reasons: list[str]) -> Optio
     if not ok:
         reasons.append(f"schedule: {why}")
         return None
-    shape = iv.schedule_shape(f.util, r.region, ctx.reference)
+    shape = iv.schedule_shape(f.util, r.region)
     if shape is None:
         reasons.append("schedule: activity mask is not one daily span")
         return None
-    opts = iv.schedule_options(shape, r.count)
+    assert f.util.mask_instances is not None  # else it is not eligible
+    opts = iv.schedule_options(shape, f.util.mask_instances)
     params = {o.name: o.allowed[0] for o in opts}
     return opts, params, iv.value_schedule(f, ctx.factors, ctx.prices, params)
 
 
 def _storage_tier(ctx: RunContext, f: iv.ResourceFacts, reasons: list[str]) -> Option | None:
     if f.resource.kind != "s3" or f.meta.get("lifecycle", True):
+        return None
+    if f.resource.storage_class not in WARM:
+        reasons.append("storage_tier: it is in a class for archives already")
         return None
     opts = [
         ParamOption(name="transition_days", allowed=list(iv.STORAGE_TIER_DAYS)),
@@ -96,8 +110,11 @@ def _time_shift(ctx: RunContext, f: iv.ResourceFacts, reasons: list[str]) -> Opt
         reasons.append("time_shift: no live or snapshot grid data for this region")
         return None
     window = ctx.policy.thresholds["time_shift_allowed_window"]
-    ranked, scored, current = iv.time_shift_options(f, snap, window, ctx.reference)
-    if not ranked or ranked[0] == current:
+    ranked, scored, current = iv.time_shift_options(f, snap, window, f.meta.get("until", ctx.now))
+    if not ranked:
+        reasons.append("time_shift: only a job that starts and ends once every day can move")
+        return None
+    if ranked[0] == current:
         reasons.append("time_shift: current window is already the lowest-intensity one")
         return None
     opts = [ParamOption(name="start_cron", allowed=ranked)]
@@ -132,12 +149,19 @@ def _verdict(ctx: RunContext, f: iv.ResourceFacts) -> Verdict:
     )
 
 
+PRICED = {  # as the gate says it (agents/reporter.py)
+    "aws-price-list": "AWS list prices{as_of}",
+    "billing": "effective prices in the billing export{as_of}",
+    "synthetic": "synthetic",
+}
+
+
 def cost(ctx: RunContext, usd: float | None) -> str:
-    """A cost for people, with the word that the demo's needs."""
-    if usd is None:
+    """A cost for people, with where its prices are from."""
+    if usd is None or ctx.prices is None:
         return "unknown"
-    made_up = ctx.prices is not None and ctx.prices.source == "synthetic"
-    return f"{usd:,.0f} USD/yr" + (" (synthetic)" if made_up else "")
+    as_of = f" of {ctx.prices.as_of}" if ctx.prices.as_of else ""
+    return f"{usd:,.0f} USD/yr ({PRICED[ctx.prices.source].format(as_of=as_of)})"
 
 
 def strategise(
@@ -233,7 +257,7 @@ def strategise(
     deliverable = best_per_resource(above)
     ranks = rank(deliverable)
 
-    def to_candidate(v: iv.Valuation, rc: tuple[int, int]) -> Candidate:
+    def to_candidate(v: iv.Valuation, rc: tuple[int, int | None]) -> Candidate:
         opts, params = options[key(v)]
         return Candidate(
             candidate_id=key(v),
@@ -322,6 +346,6 @@ def revalue(ctx: RunContext, s: Strategy, decision: PatchDecision) -> iv.Valuati
         snap = ctx.grid_snapshot
         assert snap is not None
         window = ctx.policy.thresholds["time_shift_allowed_window"]
-        _, scored, current = iv.time_shift_options(f, snap, window, ctx.reference)
+        _, scored, current = iv.time_shift_options(f, snap, window, f.meta.get("until", ctx.now))
         return iv.value_time_shift(f, ctx.factors, snap, scored, current, p["start_cron"])
     raise ValueError(f"unknown template {decision.template}")

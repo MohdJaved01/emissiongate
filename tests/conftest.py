@@ -112,7 +112,6 @@ def make_context(tmp: Path, estate: EstatePaths, factors: Factors, mode: str = "
             plugin_dir=ROOT / ".tofu-providers",
             data_dir=ROOT / ".eg-cache" / "tofu-data",
         ),
-        reference=datetime(2026, 10, 1, tzinfo=UTC),
         today=date(2026, 10, 5),
         now=datetime(2026, 10, 5, tzinfo=UTC),
         origin="synthetic",

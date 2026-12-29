@@ -47,11 +47,16 @@ class Series(BaseModel):
     # What only the store itself knows, for the sweep:
     stored_gb: Annotated[dict[StorageClass, Gigabytes], Field(max_length=20)] | None = None
     unattached_days: Annotated[int, Field(ge=0, le=36_500)] | None = None
+    as_of: AwareDatetime | None = None  # when these two were read
+    resource_id: str | None = None  # whose it is; the name of the file says it too
 
     @model_validator(mode="after")
     def _one_value_an_hour(self) -> Series:
         if not 2000 <= self.start.year <= 2100:
             raise ValueError("start is not a time of a measurement")
+        stored = self.stored_gb is not None or self.unattached_days is not None
+        if stored and self.as_of is None:
+            raise ValueError("stored_gb and unattached_days need as_of, the time they were read")
         if (self.running is None) != (self.cpu is None):
             raise ValueError("running and cpu belong together")
         if self.running is None or self.cpu is None:
@@ -66,13 +71,16 @@ class Series(BaseModel):
 
 
 def end(series: dict) -> datetime:
-    return series["start"] + timedelta(hours=len(series["cpu"] or []))
+    """When the oldest of what it says was measured."""
+    ends = [series["start"] + timedelta(hours=len(series["cpu"]))] if series["cpu"] else []
+    ends += [series["as_of"]] if series["as_of"] is not None else []
+    return min(ends, default=series["start"])
 
 
 def too_old(series: dict, now: datetime, days: int) -> bool:
-    """Whether measured hours end before the look-back period. The demo's clock is made up."""
-    ended = series["cpu"] is not None and end(series) < now - timedelta(days=days)
-    return ended and not series["synthetic"]
+    """Whether what it measured ends before the look-back period. The demo's clock is made up."""
+    measured = series["cpu"] is not None or series["as_of"] is not None
+    return measured and end(series) < now - timedelta(days=days) and not series["synthetic"]
 
 
 def load(metrics_dir: Path, resource_id: str) -> dict | None:
@@ -87,4 +95,6 @@ def load(metrics_dir: Path, resource_id: str) -> dict | None:
         raise MetricsError(f"{path.name}: {where}: {first['msg'][:200]}") from exc
     except (OSError, ValueError, RecursionError) as exc:
         raise MetricsError(f"{path.name}: {str(exc)[:200]}") from exc
+    if series.resource_id not in (None, resource_id):
+        raise MetricsError(f"{path.name}: it says it is of another resource")
     return series.model_dump()

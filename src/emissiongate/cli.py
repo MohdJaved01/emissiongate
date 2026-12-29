@@ -456,9 +456,9 @@ def _progress(kind: str, data: dict) -> None:
             )
             prov = ", ".join(sorted({f"{p.source}/{p.tier}" for p in rec.provenance}))
             t.add_row(
-                rid,
-                shape,
-                r.region,
+                escape(rid),
+                escape(shape),
+                escape(r.region),
                 _f(rec.kwh_yr),
                 _f(rec.kg_co2e_yr),
                 prov,
@@ -473,7 +473,7 @@ def _progress(kind: str, data: dict) -> None:
         for cid, (rc, rcost) in sorted(s.ranks_all.items(), key=lambda kv: kv[1][0]):
             v = s.valuations[cid]
             saved = -published_delta(v.kg_co2e_before_yr, v.kg_co2e_after_yr)
-            t.add_row(str(rc), str(rcost), cid, _f(saved), _usd(v.usd_saved_yr))
+            t.add_row(str(rc), str(rcost or "-"), escape(cid), _f(saved), _usd(v.usd_saved_yr))
         console.print(t)
         for a in s.advisories:
             colour = "red" if a.kind == "guardrail" else "yellow"
@@ -482,7 +482,7 @@ def _progress(kind: str, data: dict) -> None:
                 f"[{colour}]{a.kind:>21}[/{colour}] {a.resource_id}: {escape(a.reason + blocked)}"
             )
         for rid, reasons in sorted(s.no_action.items()):
-            console.print(f"[yellow]{'no action':>21}[/yellow] {rid}: {'; '.join(reasons)}")
+            console.print(f"[yellow]{'no action':>21}[/yellow] {rid}: {escape('; '.join(reasons))}")
     elif kind == "decided":
         d = data["decision"]
         console.print(
@@ -495,10 +495,10 @@ def _progress(kind: str, data: dict) -> None:
             mark = "[green]plan ok[/green]" if a.ok else "[red]plan failed[/red]"
             console.print(f"   attempt {a.attempt}: {mark} ({a.command})")
             if not a.ok:
-                console.print(f"[dim]{a.stderr_tail.strip()[-300:]}[/dim]")
-        console.print(f"   -> {row['status']}: {row['title']}")
+                console.print(f"[dim]{escape(a.stderr_tail.strip()[-300:])}[/dim]")
+        console.print(f"   -> {row['status']}: {escape(row['title'])}")
     elif kind in ("failed", "budget"):
-        console.print(f"[red]{kind}[/red]: {data}")
+        console.print(f"[red]{kind}[/red]: {escape(str(data))}")
 
 
 @app.command()

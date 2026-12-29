@@ -26,7 +26,6 @@ class RunContext:
     policy: Policy
     ledger: Ledger
     tofu: TofuConfig
-    reference: datetime  # end of the telemetry, set by the collector; no wall clock in core
     today: Any  # date, for suppression expiry
     now: datetime  # when the run started
     origin: DataOrigin  # whose data all of this is

@@ -96,6 +96,7 @@ Write one file for each resource, `metrics/<name>.json`, and give its parent dir
 | `cpu` | their average load in each hour, from 0 to 1. `null` if it is not known |
 | `gpu` | the same for GPUs. Needed if the type has one |
 | `requests` | optional: requests in each hour, to tell working hours from idle ones |
+| `resource_id` | optional: `<name>` again. If it is another one, the file is not used |
 
 - All lists have the same length, one value for each hour. The gate uses the last 35 days, and needs at least 500 hours.
 - A file that does not fit, or ended more than 35 days ago, is not used. The comment says so, and the load is assumed. With fewer than 500 hours it is assumed too, without a note.

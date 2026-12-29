@@ -57,7 +57,9 @@ class Utilisation(Frozen):
     cpu_p95: float | None = None
     gpu_avg: float | None = None
     active_hour_share: float | None = None  # share of hours above idle threshold
-    active_mask_168: list[bool] | None = None  # hour-of-week activity, Monday 00:00 UTC first
+    # Hour-of-week activity, Monday 00:00 first, in the time zone that the caller asked for.
+    active_mask_168: list[bool] | None = None
+    mask_instances: int | None = None  # how many run in those hours; None if that varies
     sufficient: bool
     reason: str | None = None
     running_hour_share: float | None = None  # share of window hours with instances running
@@ -112,7 +114,7 @@ class Candidate(Frozen):
     kwh_saved_yr: float
     usd_saved_yr: float | None  # None: a price is not known
     rank_carbon: int
-    rank_cost: int
+    rank_cost: int | None  # None: its cost is not known
     confidence: Literal["high", "medium", "low"]
 
 
@@ -213,11 +215,20 @@ class SciResult(Frozen):
     payback_ratio_proposed: float | None
 
 
+class CodeRef(Frozen):
+    """The code a run is of: `directory` of `commit`, from the top of its repository."""
+
+    commit: Annotated[str, Field(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")]
+    directory: str = ""
+
+
 class RunManifest(Frozen):
     run_id: str
     mode: Literal["offline", "local", "live"]
     data_origin: DataOrigin
     price_source: PriceSource | None = None  # None: there was no file with prices
+    price_as_of: str = ""
+    code: CodeRef | None = None  # None: the demo's, which is in no repository
     notes: list[str] = Field(default_factory=list)
     seed: int  # of the demo's estate
     started_at: datetime

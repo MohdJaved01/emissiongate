@@ -282,6 +282,7 @@ def telemetry(spec: Spec, rng: random.Random) -> dict:
             known["stored_gb"] = {spec.storage_class: spec.storage_gb}
         if p.get("attached") is False:
             known["unattached_days"] = p["unattached_days"]
+        known["as_of"] = WINDOW_END.isoformat()
         return {"running": None, "cpu": None, "gpu": None, "requests": None} | known
     tz = ZoneInfo(region_time_zone(spec.region))
     local = [t.astimezone(tz) for t in times]

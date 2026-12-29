@@ -15,6 +15,7 @@ from conftest import EstatePaths, make_context
 from emissiongate.agents import collector
 from emissiongate.core import planjson
 from emissiongate.core.factors import Factors
+from emissiongate.core.interventions import footprint
 
 HOURS = 35 * 24
 WEB, TEMPLATE, DB = "aws_autoscaling_group.web", "aws_launch_template.t", "aws_db_instance.web"
@@ -28,7 +29,8 @@ resource "aws_autoscaling_group" "web" {
 }
 """
 BUCKET = 'resource "aws_s3_bucket" "logs" {\n  bucket = "synthetic-logs"\n}\n'
-STORED = {"running": None, "cpu": None, "stored_gb": {"STANDARD": 5000.0}}
+AS_OF = "2026-10-01T00:00:00Z"
+STORED = {"running": None, "cpu": None, "stored_gb": {"STANDARD": 5000.0}, "as_of": AS_OF}
 
 
 def _metrics(folder: Path, name: str, **changes: object) -> None:
@@ -175,3 +177,73 @@ def test_a_bucket_with_several_classes_has_no_figure(tmp_path: Path, collect: Co
     bucket = d.resource("aws_s3_bucket.logs", {"bucket": "synthetic-logs"})
     _, skipped = collect(bucket, configs=[d.config("aws_s3_bucket.logs")], code=BUCKET)
     assert skipped == {"aws_s3_bucket.logs": "it has several classes"}
+
+
+# --- what the reviews of the first version found --------------------------------------------
+
+
+def _database(tags: dict | None = None, **extra: object) -> dict:
+    given = {"instance_class": "db.r5.4xlarge", "multi_az": False, "tags": tags, "tags_all": tags}
+    return d.resource("aws_db_instance.db", given | extra)
+
+
+DB_CODE = 'resource "aws_db_instance" "db" {\n  instance_class = "db.r5.4xlarge"\n}\n'
+DB_CONFIG = [d.config("aws_db_instance.db")]
+
+
+def test_a_standby_is_counted_as_the_gate_counts_it(
+    tmp_path: Path, collect: Collect, factors: Factors
+) -> None:
+    """METHODOLOGY §3d: the series counts a Multi-AZ database once. 2 x 138.794 kg = 277.588."""
+    _metrics(tmp_path, "db", running=[1] * HOURS, cpu=[0.05] * HOURS)
+    kg = {}
+    for multi in (False, True):
+        facts, skipped = collect(_database(multi_az=multi), configs=DB_CONFIG, code=DB_CODE)
+        assert skipped == {}
+        kg[multi] = footprint(facts["db"], factors).kg_co2e_yr
+        assert facts["db"].resource.count == 1 + multi
+    assert kg[True] == pytest.approx(2 * kg[False])
+
+
+def test_a_protection_that_is_not_applied_yet_protects(tmp_path: Path, collect: Collect) -> None:
+    """The figure stays, and every set of tags is asked: also the ones that only the code has."""
+    _metrics(tmp_path, "db", running=[1] * HOURS)
+    own = {"Environment": "prod", "Owner": "data"}
+    after = d.plan(resources=[_database(own | {"Role": "DR"})], configs=DB_CONFIG)
+    facts, skipped = collect(
+        _database(own), configs=DB_CONFIG, code=DB_CODE, after=planjson.planned(after)
+    )
+    assert skipped == {}
+    assert [tags.get("Role") for tags, _ in facts["db"].tag_sets] == [None, "DR"]
+
+
+def test_the_size_is_that_of_the_same_hours_as_the_load(tmp_path: Path, collect: Collect) -> None:
+    long_ago = [40] + [2] * (2 * HOURS - 1)
+    start = "2026-07-27T00:00:00Z"
+    _metrics(tmp_path, "web", running=long_ago, cpu=[0.1] * 2 * HOURS, start=start)
+    facts, _ = collect(*_group())
+    assert (facts["web"].resource.count, facts["web"].instance_hours_yr) == (2, 17_520.0)
+
+
+def test_other_kinds_are_listed_and_their_names_count(tmp_path: Path, collect: Collect) -> None:
+    """`web.json` could be the load of either, and nothing disappears without a word."""
+    _metrics(tmp_path, "web")
+    cache = "aws_elasticache_cluster.Web"
+    values = {"node_type": "cache.r5.large", "num_cache_nodes": 1}
+    configs = [d.ASG_CONFIG, d.TEMPLATE_CONFIG, d.config(cache)]
+    facts, skipped = collect(*_group(), d.resource(cache, values), configs=configs)
+    assert facts == {}
+    assert "does not read this kind" in skipped[cache]
+    assert "more than one resource has the name web" in skipped[WEB]
+
+
+def test_metrics_say_whose_they_are_and_when(tmp_path: Path, collect: Collect) -> None:
+    _metrics(tmp_path, "web", resource_id="another")
+    assert "of another resource" in collect(*_group())[1][WEB]
+    _metrics(tmp_path, "web", start="2027-01-01T00:00:00Z")
+    assert "start in the future" in collect(*_group())[1][WEB]
+    bucket = d.resource("aws_s3_bucket.logs", {"bucket": "synthetic-logs"})
+    for as_of, why in ((None, "need as_of"), ("2021-01-01T00:00:00Z", "end on 2021-01-01")):
+        _metrics(tmp_path, "logs", **STORED | {"as_of": as_of})
+        _, skipped = collect(bucket, configs=[d.config("aws_s3_bucket.logs")], code=BUCKET)
+        assert why in skipped["aws_s3_bucket.logs"]

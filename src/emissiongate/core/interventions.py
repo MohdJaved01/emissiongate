@@ -7,6 +7,7 @@ can only pick among allowed values; it never supplies a number.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal
@@ -24,7 +25,7 @@ from emissiongate.core import energy, targets
 from emissiongate.core.factors import Factors
 from emissiongate.core.grid import GridSnapshot
 from emissiongate.core.prices import Prices
-from emissiongate.core.regions import region_time_zone
+from emissiongate.core.regions import REGION_TIME_ZONES, region_time_zone
 
 HOURS_PER_YEAR = 8760.0
 HOURS_PER_WEEK = 168
@@ -84,7 +85,7 @@ def _compute_energy(
     spec = factors.instance(instance_type).value
     u_gpu = None
     if spec.gpu_count:
-        u_gpu = _u(facts.util.gpu_avg, "gpu_avg", facts.resource.resource_id)
+        u_gpu = _u(facts.util.gpu_avg, "gpu_avg", facts.resource.resource_id) if hours else 0.0
     return energy.compute(factors, instance_type, u_cpu, u_gpu, hours=hours)
 
 
@@ -102,7 +103,8 @@ def footprint(facts: ResourceFacts, factors: Factors) -> Footprint:
     else:
         if r.instance_type is None or facts.instance_hours_yr is None:
             raise ValueError(f"{r.resource_id}: instance type or hours unknown")
-        u_cpu = _u(facts.util.cpu_avg, "cpu_avg", r.resource_id)
+        ran = facts.instance_hours_yr > 0  # one that never ran has no load, and a figure: zero
+        u_cpu = _u(facts.util.cpu_avg, "cpu_avg", r.resource_id) if ran else 0.0
         e = _compute_energy(facts, factors, r.instance_type, u_cpu, facts.instance_hours_yr)
         breakdown = EnergyBreakdown(
             cpu_watts=e.cpu_watts * r.count,
@@ -247,20 +249,15 @@ class ScheduleShape:
         return ",".join(DAY_NAMES[d] for d in self.days)
 
 
-def schedule_shape(util: Utilisation, region: str, reference: datetime) -> ScheduleShape | None:
-    """Derive local on/off hours from the UTC activity mask, or None if it is not one daily span."""
+def schedule_shape(util: Utilisation, region: str) -> ScheduleShape | None:
+    """On and off hours from the activity mask, which is in the region's own time; None if it is
+    not one daily span."""
     mask = util.active_mask_168
-    if not mask or not any(mask):
+    if not mask or not any(mask) or region not in REGION_TIME_ZONES:
         return None
-    tz_name = region_time_zone(region)
-    offset = reference.astimezone(ZoneInfo(tz_name)).utcoffset() or timedelta(0)
-    shift = int(offset.total_seconds() // 3600)
-    local = [False] * HOURS_PER_WEEK
-    for k, active in enumerate(mask):
-        local[(k + shift) % HOURS_PER_WEEK] = active
     days, firsts, lasts = [], [], []
     for d in range(7):
-        hours = [h for h in range(24) if local[d * 24 + h]]
+        hours = [h for h in range(24) if mask[d * 24 + h]]
         if not hours:
             continue
         if hours != list(range(hours[0], hours[-1] + 1)):
@@ -270,7 +267,7 @@ def schedule_shape(util: Utilisation, region: str, reference: datetime) -> Sched
         lasts.append(hours[-1])
     if len(set(firsts)) != 1 or len(set(lasts)) != 1 or lasts[0] + 1 >= 24:
         return None
-    return ScheduleShape(tuple(days), firsts[0], lasts[0] + 1, tz_name)
+    return ScheduleShape(tuple(days), firsts[0], lasts[0] + 1, region_time_zone(region))
 
 
 def schedule_eligible(facts: ResourceFacts, thresholds: dict) -> tuple[bool, str]:
@@ -287,6 +284,10 @@ def schedule_eligible(facts: ResourceFacts, thresholds: dict) -> tuple[bool, str
         return False, "activity is not a regular weekly pattern"
     if (u.mask_coverage or 0.0) < thresholds["schedule_min_mask_coverage"]:
         return False, "activity falls outside any weekly mask (not a weekly pattern)"
+    if u.mask_instances is None:  # the fix sets one size: it would hold the group at its peak
+        return False, "its size varies during its active hours"
+    if u.cpu_avg_off_mask is None:
+        return False, "it is off outside its active hours already"
     return True, ""
 
 
@@ -336,8 +337,9 @@ def value_schedule(
     r = facts.resource
     assert r.instance_type and facts.instance_hours_yr is not None
     on_week = on_hours_per_week(params["on_cron"], params["off_cron"])
-    removed_share = (HOURS_PER_WEEK - on_week) / HOURS_PER_WEEK
-    removed_hours = facts.instance_hours_yr * removed_share
+    # What it runs now, less what the fix lets it run: a smaller fleet at night saves less.
+    kept_hours = int(params["min_on"]) * energy.weekly_to_annual_hours(on_week)
+    removed_hours = max(facts.instance_hours_yr - kept_hours, 0.0)
     u_off = _u(facts.util.cpu_avg_off_mask, "cpu_avg_off_mask", r.resource_id)
     spec = factors.instance(r.instance_type).value
     u_gpu_off = None
@@ -405,6 +407,9 @@ def value_storage_tier(
 # ---- time_shift ---------------------------------------------------------------------------------
 
 
+DAILY = re.compile(r"[0-5]?[0-9] (?:1?[0-9]|2[0-3]) \* \* \*")
+
+
 def _window_mean(slot_means: dict[int, float], start_slot: int, n_slots: int) -> float:
     return sum(slot_means[(start_slot + i) % 48] for i in range(n_slots)) / n_slots
 
@@ -417,14 +422,15 @@ def time_shift_options(
 ) -> tuple[list[str], dict[str, float], str]:
     """Start crons within the allowed local window, best (lowest mean intensity) first."""
     sched = facts.meta.get("schedules") or {}
-    up, down = sched.get("up"), sched.get("down")
-    if not up or not down:
-        return [], {}, ""
+    up, down = sched.get("up") or "", sched.get("down") or ""
+    if not DAILY.fullmatch(up) or not DAILY.fullmatch(down):
+        return [], {}, ""  # a job of some days only, or of several times: not moved
     tz = ZoneInfo(sched.get("time_zone") or region_time_zone(facts.resource.region))
     offset_h = (reference.astimezone(tz).utcoffset() or timedelta(0)).total_seconds() / 3600
-    up_m, _, _ = _cron_minutes(up + " *" if len(up.split()) == 4 else up)
-    down_m, _, _ = _cron_minutes(down + " *" if len(down.split()) == 4 else down)
+    up_m, down_m = _cron_minutes(up)[0], _cron_minutes(down)[0]
     duration = down_m - up_m
+    if duration <= 0:
+        return [], {}, ""  # over midnight
     n_slots = duration // 30
     means = snapshot.mean_by_slot_of_day()
 

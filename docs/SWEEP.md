@@ -78,24 +78,29 @@ The sweep needs no cloud account and no network, only files that you make:
    |---|---|
    | `stored_gb` | what a bucket stores in each class, for example `{"STANDARD": 40000}` |
    | `unattached_days` | for how many days a volume has not been attached |
+   | `as_of` | when you read these two, for example `"2026-11-20T00:00:00Z"`. Needed with them |
 
 3. **Prices**, if you want the cost: a [`prices.json`](USING_THE_GATE.md#prices). Without it the cost is "unknown".
 
 ```bash
 export EG_DATA_ORIGIN=customer
 export EG_DATA_DIR=~/sweep-data          # has metrics/ and prices.json
-export EG_ESTATE_DIR=~/code/infra        # the directory that was planned, at the same commit
+export EG_ESTATE_DIR=~/code/infra        # the directory that was planned, checked out at that commit
 emissiongate run --mode offline --plan-json ~/sweep-data/plan.json --approve
 ```
+
+It reads the code from the commit that is checked out, not from the disk, so a file that is not committed does not count. The repository's `.emissiongate/config.yml` applies as in the gate.
 
 Then open `runs/<run_id>/report.html`. It lists each resource without a figure, and the reason:
 
 - **It is in a module.** For now the sweep reads only the top directory, because the metrics have only a name.
 - **Two resources have the same name**, or it is not certain where one is written.
 - **A change was not applied.** The code is then not what runs, so a fix of the code would start from the wrong size.
-- **The metrics** are missing, too old, or of another origin.
+- **The metrics** are missing, too old, or of another origin or resource.
+- **It is of a kind** that the sweep does not read yet. It reads Auto Scaling groups, instances, databases, volumes and buckets.
 
-A resource without the tags that the [policy](POLICY_COOKBOOK.md) requires is never changed. A fix is only drafted if the code can be planned without your cloud, with the AWS provider alone. Otherwise the report has the figures and says so.
+A resource without the tags that the [policy](POLICY_COOKBOOK.md) requires is never changed. A schedule is only suggested for a group that has the same size in nearly all of its active hours, because it sets one size.
+A fix is only drafted if the code can be planned without your cloud, with the AWS provider alone, and if the gate's [safety check](GATE.md) allows its code. Otherwise the report has the figures and says so.
 
 ## Sample data
 

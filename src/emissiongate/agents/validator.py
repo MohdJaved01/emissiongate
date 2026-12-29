@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from emissiongate.agents import diff_collector
+from emissiongate.agents import collector, diff_collector
 from emissiongate.agents.context import RunContext
 from emissiongate.contracts import (
     Candidate,
@@ -88,35 +88,62 @@ def _edits_only_it(estate_dir: Path, resource: Resource, template: str) -> str |
     return None
 
 
+def _is_another(r: Resource, found: collector.Found) -> str | None:
+    """Why the code is not that of the plan the figures are from: another directory, or another
+    commit. A fix computed for one must not be written into the other."""
+    u = found.unit
+    stores = r.instance_type is None
+    size = None if u.storage_gb is None else u.storage_gb * u.count / collector.GB_PER_TB
+    pairs = [("region", u.region, r.region)]
+    if not stores:
+        pairs.append(("type", u.instance_type, r.instance_type))
+    elif r.kind == "ebs":
+        pairs += [("type", u.storage_type, r.storage_class), ("size", size, r.storage_tb)]
+    for what, code, plan in pairs:
+        if code != plan:
+            return f"the {what} in the code is not the one in the plan"
+    code, plan = (x.get("Environment") for x in (u.tags, r.tags))
+    if code and plan and code != plan:
+        return f"the code is of the environment {code}, and the plan of {plan}"
+    return None
+
+
 def _guarded(
     ctx: RunContext, resource: Resource, template: str, now: dict | None
 ) -> tuple[str | None, tuple[str, ...]]:
-    """(Why the tags in a group's code refuse a fix, what they forbid in one). The bill has only the
-    group's own tags, as they were; the plan has its launch template's too (invariant 6)."""
-    if not (resource.tf_address or "").startswith("aws_autoscaling_group."):
-        return None, ()
+    """(Why the code refuses a fix, what its tags forbid in one). What runs has the tags that were
+    applied; the code may protect it already, and it may be the code of something else
+    (invariant 6)."""
     try:
-        view = diff_collector.view(planjson.planned(now or {}))
+        found = collector.found_in(planjson.planned(now or {}))
     except (planjson.PlanError, RecursionError):
         return "the code cannot be planned as it is", ()
-    units = [u for u in view.units.values() if u.group == resource.tf_address]
-    if not units:
+    mine = [f for f in found if f.unit.group == resource.tf_address]
+    if len(mine) != 1:
         return "the plan of the code does not show it", ()
+    if wrong := _is_another(resource, mine[0]):
+        return wrong, ()
+    if template == "storage_tier" and mine[0].lifecycle:
+        return "the bucket has a lifecycle in the code", ()
     names = [resource]
-    if template in ("rightsize", "graviton"):  # they edit it, and it may be suppressed by its name
-        address = f"{locate.TEMPLATE}.{tf_name(resource)}"
+    if resource.kind == "ec2_asg" and template in ("rightsize", "graviton"):
+        address = (
+            f"{locate.TEMPLATE}.{tf_name(resource)}"  # they edit it: a suppression may name it
+        )
         names.append(resource.model_copy(update={"tf_address": address}))
     forbid: list[str] = []
-    for known, unclear in [t for u in units for t in view.tags_of(u)]:
+    for known, unclear in mine[0].tags:
         tags = resource.tags | known
         for r in names:
-            found = ctx.policy.evaluate(r.model_copy(update={"tags": tags}), ctx.today, unclear)
-            if template not in found.allowed:
-                why = ", ".join((*found.blocked_by, *found.suppressed_by))
+            verdict = ctx.policy.evaluate(r.model_copy(update={"tags": tags}), ctx.today, unclear)
+            if template not in verdict.allowed:
+                why = ", ".join((*verdict.blocked_by, *verdict.suppressed_by))
                 return f"the tags in its code protect it: {why}"[:300], ()
-            forbid += found.forbid
-        if template == "schedule" and not ctx.policy.schedule_allowed(tags):
-            return "the tags in its code are of an environment without schedules", ()
+            forbid += verdict.forbid
+        if template == "schedule" and (
+            unclear & {"*", "Environment"} or not ctx.policy.schedule_allowed(tags)
+        ):
+            return "the tags in its code are of an environment without schedules, or not clear", ()
     return None, tuple(sorted(set(forbid)))
 
 

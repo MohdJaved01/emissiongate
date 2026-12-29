@@ -32,7 +32,7 @@ def quantify(
             kind="decision",
             agent="quantifier",
             payload={
-                "resource": f.resource.model_dump(),
+                "resource": f.resource.model_dump(exclude={"tags"}),  # no figure needs them
                 "utilisation": f.util.model_dump(exclude={"active_mask_168"}),
                 "instance_hours_yr": f.instance_hours_yr,
                 "kwh_yr": fp.kwh_yr,

@@ -55,7 +55,6 @@ from emissiongate.contracts import (
 from emissiongate.core import (
     approval,
     figures,
-    hclparse,
     locate,
     patches,
     planjson,
@@ -75,7 +74,7 @@ from emissiongate.core.projects import Project
 from emissiongate.core.regions import REGION_TIME_ZONES
 from emissiongate.core.utilisation import summarise
 from emissiongate.core.verdict import conclusion
-from emissiongate.orchestrator import evidence, pricing
+from emissiongate.orchestrator import code, evidence, pricing
 from emissiongate.orchestrator.acceptance import accept
 from emissiongate.orchestrator.budget import Budget, BudgetExceeded
 from emissiongate.orchestrator.configuration import trusted_settings, unread
@@ -273,33 +272,6 @@ def _short(side: str, error: str) -> str:
     first = next((ln.strip() for ln in error.splitlines() if ln.strip()), "")
     detail = "; ".join(dict.fromkeys(errors)) or first
     return f"the {side} configuration does not plan ({detail[:300]})"
-
-
-def _screen_text(path: Path) -> str | None:
-    """A file's text for the safety screen: strict UTF-8 (what OpenTofu reads), else None."""
-    if path.stat().st_size > hclparse.MAX_CHARS * 4:
-        return None
-    try:
-        return path.read_bytes().decode("utf-8")
-    except UnicodeDecodeError:
-        return None
-
-
-def _texts(where: Path, tree: gitrefs.ExportedTree) -> dict[str, str | None]:
-    """The files of a commit. One with configuration that was not exported is there without its
-    text, so that its directory counts as one that cannot be read."""
-    out: dict[str, str | None] = {f: _screen_text(where / f) for f in tree.files}
-    return out | {r.path: None for r in tree.refused if r.path and r.path.endswith(safety.CONFIG)}
-
-
-def _concerns(refused: gitrefs.Refused, dirs: frozenset[str], project: Project) -> bool:
-    """Whether a tree entry that was not exported is in, or in place of, what a project uses."""
-    path = refused.path
-    if path is None:  # its name is not text, so nothing is known of its place
-        return True
-    return any(not d or path == d or f"{path}/".startswith(f"{d}/") for d in dirs) or any(
-        f"{x}/".startswith(f"{path}/") for x in (*dirs, *project.var_files)
-    )
 
 
 def _left_out(selection: projects.Selection) -> list[str]:
@@ -674,7 +646,7 @@ class Gate:
         finish = self._finisher(c, run_dir, tracker, t0, started, base_sha, head_sha)
 
         texts = {
-            side: _texts(d, tree)
+            side: code.texts(d, tree)
             for side, d, tree in (("base", base_dir, base_tree), ("head", head_dir, head_tree))
         }
         c.head_files = texts["head"]
@@ -785,7 +757,7 @@ class Gate:
             found = projects.folders(files)
             dirs = projects.used(project.dir, found)
             # First: a project that became a symlink or a submodule is not a project removed.
-            refused = [f"{side}/{p}" for p in tree.refused if _concerns(p, dirs, project)]
+            refused = [f"{side}/{p}" for p in tree.refused if code.concerns(p, dirs, project)]
             unsafe += refused
             if project.dir not in found:  # the pull request adds or removes the whole project
                 continue
@@ -1127,7 +1099,7 @@ class Gate:
         with tempfile.TemporaryDirectory(prefix="eg-head-") as tmp:
             try:
                 tree = gitrefs.export_tree(self.estate_dir, ref, Path(tmp))
-                files = _texts(Path(tmp), tree)
+                files = code.texts(Path(tmp), tree)
                 c.links |= {r.path: r.target for r in tree.refused if r.path}
             except (gitrefs.GitError, OSError) as exc:
                 c.ledger.append(

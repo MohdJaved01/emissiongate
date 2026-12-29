@@ -64,6 +64,15 @@ def test_a_type_that_the_price_list_of_the_region_lacks_is_not_offered(factors: 
     assert iv.graviton_options(_facts(), factors, listed) == []
 
 
+def test_a_list_says_nothing_of_what_is_not_in_it(factors: Factors) -> None:
+    """AWS's list is of EC2, so not of databases, and a region that was not given is not in it."""
+    listed = _prices(m5_2xlarge=0.5).model_copy(update={"source": "aws-price-list"})
+    db = _facts("rds", "db.r5.2xlarge")
+    assert iv.rightsize_options(db, factors, listed, 0.6) == ["db.r5.large", "db.r5.xlarge"]
+    there = Prices(source="aws-price-list", instance_usd_per_hour={"us-east-1": {"m5.large": 1.0}})
+    assert iv.rightsize_options(_facts(), factors, there, 0.6)[0] == "m5.large"
+
+
 def test_a_schedule_saves_the_price_of_the_hours_that_go(factors: Factors) -> None:
     params = {
         "on_cron": "0 8 * * MON-FRI", "off_cron": "0 20 * * MON-FRI",
@@ -74,12 +83,12 @@ def test_a_schedule_saves_the_price_of_the_hours_that_go(factors: Factors) -> No
     assert iv.value_schedule(_facts(), factors, None, params).usd_saved_yr is None
 
 
-def test_an_unknown_cost_comes_last_in_the_order_by_cost(factors: Factors) -> None:
+def test_an_unknown_cost_has_no_rank_by_cost(factors: Factors) -> None:
     some = _prices(m5_2xlarge=0.5, m5_xlarge=0.25)
     a = iv.value_rightsize(_facts(), factors, some, "m5.xlarge")
     b = iv.value_graviton(_facts(), factors, some, "m7g.2xlarge")
     ranks = rank([b, a])
-    assert (b.usd_saved_yr, ranks["web:graviton"][1], ranks["web:rightsize"][1]) == (None, 2, 1)
+    assert (b.usd_saved_yr, ranks["web:graviton"][1], ranks["web:rightsize"][1]) == (None, None, 1)
 
 
 def test_the_demos_prices_are_for_every_region(factors: Factors) -> None:

@@ -60,7 +60,8 @@ class Utilisation(Frozen):
     cpu_p95: float | None = None
     gpu_avg: float | None = None
     active_hour_share: float | None = None  # share of hours above idle threshold
-    active_mask_168: list[bool] | None = None  # hour-of-week activity, Monday 00:00 UTC first
+    active_mask_168: list[bool] | None = None  # hour-of-week activity, Monday 00:00 of the region first
+    mask_instances: int | None = None  # how many run in those hours; None if that varies
     sufficient: bool
     reason: str | None = None
     running_hour_share: float | None = None  # share of window hours with instances running
@@ -115,7 +116,7 @@ class Candidate(Frozen):
     kwh_saved_yr: float
     usd_saved_yr: float | None  # None: a price is not known
     rank_carbon: int
-    rank_cost: int
+    rank_cost: int | None  # None: its cost is not known
     confidence: Literal["high", "medium", "low"]
 
 
@@ -221,6 +222,8 @@ class RunManifest(Frozen):
     mode: Literal["offline", "local", "live"]
     data_origin: DataOrigin
     price_source: PriceSource | None = None  # None: there was no file with prices
+    price_as_of: str = ""
+    code: CodeRef | None = None  # commit and directory; None: the demo's, which is in no repository
     notes: list[str]  # what the reader has to know, e.g. why no fix was made
     seed: int  # of the demo's estate
     started_at: datetime
@@ -652,6 +655,8 @@ class Score(Frozen):
 
 ## Validation rules outside the type system
 
+- 29 Dec 2026 (E11, ADR-0067): the sweep's `RunManifest` has `data_origin`, `price_source`, `price_as_of`, `code` and `notes`. `Utilisation` has `mask_instances`, its mask is in the time of the region, and `datapoints` counts only hours whose load is known.
+  A saving or a rank by cost can be `None`. In a metrics file `stored_gb` and `unattached_days` need `as_of`.
 - 29 Dec 2026 (E10, ADR-0066): the reason `not_mergeable`. `base_sha` and `head_sha` are still the tip of the target branch and the last commit of the pull request. What was planned as the head is the result of merging the two: its tree is in the ledger event
   `git.merge_tree`, with both commits.
 - 29 Dec 2026 (E10, ADR-0065): `PilotSummary` and `Totals`, what `evidence summary --json` prints. Computed in `core/pilot.py`: `proposed…` are sums over the last result of each pull request, `merged…` over the result of its merged commit, `suggestions…` over all its

@@ -11,7 +11,6 @@ import logging
 import re
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 
 from emissiongate.agents import diff_collector
@@ -20,6 +19,7 @@ from emissiongate.agents.diff_collector import TagSet, Unit
 from emissiongate.contracts import Resource, ResourceKind
 from emissiongate.core import hcl, locate, planjson
 from emissiongate.core.interventions import ResourceFacts
+from emissiongate.core.regions import REGION_TIME_ZONES
 from emissiongate.core.utilisation import summarise
 from emissiongate.tools import metrics
 
@@ -113,10 +113,10 @@ def _has_rules(bucket: planjson.Instance, side: planjson.Side) -> bool:
 
 
 def found_in(side: planjson.Side) -> list[Found]:
-    """Every resource of a kind that the sweep knows: one for each block of code."""
+    """Every resource that the plan says runs or stores something: one for each block of code."""
     view = diff_collector.view(side)
     rows = diff_collector.compare(view, view).before
-    out = [Found(u, view.tags_of(u)) for u in rows.values() if u.tf_type in TF_KINDS]
+    out = [Found(u, view.tags_of(u)) for u in rows.values()]
     defaults = side.config is None or side.config.default_tags
     for i in side.of(BUCKET):
         tags = diff_collector.tags_of(i, defaults)
@@ -129,11 +129,13 @@ def found_in(side: planjson.Side) -> list[Found]:
 def _unusable(f: Found, names: Counter[str], refs: dict[str, TfRef]) -> str | None:
     """Why a resource gets no figure, before its metrics are looked for."""
     u, ref = f.unit, refs.get(f.name)
+    if u.tf_type not in TF_KINDS:
+        return "the sweep does not read this kind of resource yet"
     if u.module:
         return "it is in a module, and the sweep reads the top directory only"
     if not u.in_root:
         return "its instances differ, and metrics have the name of one resource"
-    if names[f.name] > 1:
+    if names[f.name.casefold()] > 1:  # Windows and macOS have one file for both
         return f"more than one resource has the name {f.name}, so its metrics are not certain"
     if not TELEMETRY_ID.fullmatch(f.name):
         return "its name cannot be the name of a file with metrics"
@@ -145,6 +147,8 @@ def _unusable(f: Found, names: Counter[str], refs: dict[str, TfRef]) -> str | No
         return "the plan does not say its region"
     if ref.kind not in ("ebs", "s3") and not u.instance_type:
         return "it has more than one instance type"
+    if u.several_sizes:
+        return "its schedules give it several sizes, so its load is of no one size"
     return None
 
 
@@ -170,6 +174,8 @@ def _load(ctx: RunContext, name: str) -> tuple[dict | None, str | None]:
         elif tel["synthetic"] is not (ctx.origin == "synthetic"):
             what = "synthetic" if tel["synthetic"] else "not synthetic"
             problem = f"its metrics say they are {what}, and this run is of {ctx.origin} data"
+        elif tel["start"] > ctx.now and ctx.origin == "customer":
+            problem = "its metrics start in the future"
         elif metrics.too_old(tel, ctx.now, ctx.policy.thresholds["lookback_days"]):
             problem = f"its metrics end on {metrics.end(tel):%Y-%m-%d}, before the look-back period"
     except metrics.MetricsError as exc:
@@ -184,14 +190,14 @@ def _load(ctx: RunContext, name: str) -> tuple[dict | None, str | None]:
     return (None, problem) if problem else (tel, None)
 
 
-def _hours(tel: dict, window_days: int) -> float | None:
-    """Instance-hours in a year, if it goes on as in the look-back period."""
+def _ran(tel: dict, window_days: int) -> tuple[int, float] | None:
+    """(the most instances at one time, instance-hours in a year), as in the look-back period."""
     running = (tel["running"] or [])[-window_days * 24 :]
-    return sum(running) / len(running) * HOURS_PER_YEAR if running else None
+    return (max(running), sum(running) / len(running) * HOURS_PER_YEAR) if running else None
 
 
-def _facts(ctx: RunContext, f: Found, ref: TfRef) -> tuple[ResourceFacts, datetime | None] | str:
-    """The facts, and the end of the series they are from; or why there are none."""
+def _facts(ctx: RunContext, f: Found, ref: TfRef) -> ResourceFacts | str:
+    """The facts, or why there are none."""
     th = ctx.policy.thresholds
     tel, problem = _load(ctx, f.name)
     stores = ref.kind in ("ebs", "s3")
@@ -201,8 +207,8 @@ def _facts(ctx: RunContext, f: Found, ref: TfRef) -> tuple[ResourceFacts, dateti
     if isinstance(size, str):
         return size
     tel = tel or {}
-    hours = None if stores else _hours(tel, th["lookback_days"])
-    if not stores and hours is None:
+    ran = None if stores else _ran(tel, th["lookback_days"])
+    if not stores and ran is None:
         return "its metrics do not say how many instances ran"
     idle = tel.get("unattached_days")
     u = f.unit
@@ -212,7 +218,7 @@ def _facts(ctx: RunContext, f: Found, ref: TfRef) -> tuple[ResourceFacts, dateti
         kind=ref.kind,
         region=u.region,
         instance_type=None if stores else u.instance_type,
-        count=1 if stores else max(tel["running"]),
+        count=ran[0] * u.copies if ran else 1,  # the series does not count a standby
         storage_tb=size[0] if size else None,
         storage_class=size[1] if size else None,
         attached=False if ref.kind == "ebs" and idle else None,
@@ -228,10 +234,21 @@ def _facts(ctx: RunContext, f: Found, ref: TfRef) -> tuple[ResourceFacts, dateti
         window_days=th["lookback_days"],
         min_datapoints=th["min_datapoints"],
         idle_cpu=th["idle_cpu_p95"],
+        time_zone=REGION_TIME_ZONES.get(u.region, "UTC"),
     )
     meta = {"schedules": ref.schedules, "unattached_days": idle or 0, "lifecycle": f.lifecycle}
-    end = metrics.end(tel) if tel.get("running") else None
-    return ResourceFacts(resource, util, hours, meta, tuple(f.tags)), end
+    if tel.get("running"):  # times of day are read as they are where the data ends
+        meta["until"] = metrics.end(tel)
+    hours = ran[1] * u.copies if ran else None
+    return ResourceFacts(resource, util, hours, meta, tuple(f.tags))
+
+
+def _with(f: Found, later: Found | None) -> Found:
+    """A resource with what the code gives it too, though nobody has applied it yet."""
+    if later is None:
+        return f
+    tags = f.tags + [t for t in later.tags if t not in f.tags]
+    return Found(f.unit, tags, f.lifecycle or later.lifecycle)
 
 
 def _pending(side: planjson.Side, after: planjson.Side | None) -> set[str]:
@@ -259,11 +276,13 @@ def collect(
         },
     )
     all_found = found_in(side)
+    if after is not None:  # a protection in the code protects before it is applied, too
+        later = {f.unit.address: f for f in found_in(after)}
+        all_found = [_with(f, later.get(f.unit.address)) for f in all_found]
     pending = _pending(side, after)
-    names = Counter(f.name for f in all_found if not f.unit.module)
+    names = Counter(f.name.casefold() for f in all_found if not f.unit.module)
     facts: list[ResourceFacts] = []
     skipped: list[tuple[str, str]] = []
-    ends: list[datetime] = []
     for f in all_found:
         why = _unusable(f, names, refs)
         if not why and f.unit.address in pending:
@@ -272,8 +291,5 @@ def collect(
         if isinstance(got, str):
             skipped.append((f.unit.address, got))
             continue
-        facts.append(got[0])
-        ends += [got[1]] if got[1] else []
-    # Times of day are read as they are where the data ends: a time zone may have changed since.
-    ctx.reference = max(ends, default=ctx.now)
+        facts.append(got)
     return sorted(facts, key=lambda x: x.resource.resource_id), skipped

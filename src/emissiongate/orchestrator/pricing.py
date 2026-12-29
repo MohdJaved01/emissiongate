@@ -12,12 +12,13 @@ from emissiongate.core.prices import Prices
 
 
 def load(
-    data_dir: Path, ledger: Ledger, state: str, agent: str
+    data_dir: Path, ledger: Ledger, state: str, agent: str, origin: str | None = None
 ) -> tuple[Prices | None, str | None]:
     """(prices, what is wrong with them). The customer's file comes before the demo's. One that
     cannot be used leaves the cost unknown and says so; carbon does not depend on it (ADR-0029)."""
     own, demo = data_dir / price_file.FILE, data_dir / price_file.SYNTHETIC_FILE
-    path = next((p for p in (own, demo) if p.exists()), None)
+    # The demo's prices say nothing of a customer's estate, not even what a region offers.
+    path = next((p for p in ((own,) if origin == "customer" else (own, demo)) if p.exists()), None)
     prices, problem, data = None, None, b""
     if path is not None:
         try:

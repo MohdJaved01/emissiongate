@@ -68,9 +68,9 @@
 <h2>Ranked by carbon, cost alongside</h2>
 <p class="muted">Every option the policy allowed and the core valued. Carbon rank decides the order; cost is shown, never used to rank (ADR-0010).</p>
 <div class="scroll"><table>
-<tr><th class="n">Carbon rank</th><th class="n">Cost rank</th><th>Option</th><th>Grid tier</th><th class="n">Ledger</th><th class="n">kgCO2e/yr saved</th><th class="n">kWh/yr saved</th><th class="n">USD/yr saved{% if m.price_source %} ({{ m.price_source }}){% endif %}</th><th>Outcome</th></tr>
+<tr><th class="n">Carbon rank</th><th class="n">Cost rank</th><th>Option</th><th>Grid tier</th><th class="n">Ledger</th><th class="n">kgCO2e/yr saved</th><th class="n">kWh/yr saved</th><th class="n">USD/yr saved{% if m.price_source %} ({{ m.price_source }}{% if m.price_as_of %}, {{ m.price_as_of }}{% endif %}){% endif %}</th><th>Outcome</th></tr>
 {% for row in ranking %}
-<tr><td class="n">{{ row.rank_carbon }}</td><td class="n">{{ row.rank_cost }}</td><td><code>{{ row.cid }}</code></td><td>{{ row.tiers }}</td><td class="n">#{{ row.event }}</td>
+<tr><td class="n">{{ row.rank_carbon }}</td><td class="n">{{ row.rank_cost or "–" }}</td><td><code>{{ row.cid }}</code></td><td>{{ row.tiers }}</td><td class="n">#{{ row.event }}</td>
 <td class="n">{{ (0 - published_delta(row.v.kg_co2e_before_yr, row.v.kg_co2e_after_yr)) | kg }}</td><td class="n">{{ row.v.kwh_saved_yr | kg }}</td><td class="n">{% if row.v.usd_saved_yr is none %}unknown{% else %}{{ row.v.usd_saved_yr | usd }}{% endif %}</td>
 <td>{{ row.outcome }}</td></tr>
 {% endfor %}
