@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # What vars/emissiongate.groovy runs on the agent. Everything comes from the environment.
+# shellcheck disable=SC2153 # so these names are not assigned here, and are no typing errors
 set -euo pipefail
 rm -rf -- "${EG_KEEP:?}" # one of an earlier build, or that the pull request brought: it would be archived as ours
 mkdir -- "$EG_KEEP"
