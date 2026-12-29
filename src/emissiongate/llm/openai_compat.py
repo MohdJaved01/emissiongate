@@ -60,7 +60,7 @@ class OpenAICompatTransport:
         except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
             # Without the tokens the ledger would be wrong and the budget without effect.
             raise ValueError("the endpoint's answer has no message or no token counts") from exc
-        if min(asked, answered) < 0 or not isinstance(content, str):
+        if min(asked, answered) <= 0 or not isinstance(content, str):
             raise ValueError("the endpoint's answer has no message or no token counts")
         return {
             "message": {

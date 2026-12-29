@@ -11,6 +11,7 @@ import pytest
 from emissiongate.contracts import CodeRef
 from emissiongate.core import consumer, delivery, feedback
 from emissiongate.core.delivery import Marker, Opened
+from emissiongate.core.ledger import Ledger
 from emissiongate.core.policyfile import Suppression
 from emissiongate.orchestrator import evidence
 from emissiongate.orchestrator.deliver import Deliverer
@@ -24,7 +25,7 @@ def pull(number: int, rid: str, outcome: str, *labels: str, **changes: object) -
     mine = Marker("envs", rid, "rightsize", f"aws_autoscaling_group.{rid}")
     given = {
         "number": number,
-        "branch": delivery.branch("envs", rid, "rightsize"),
+        "branch": delivery.branch("envs", rid, "rightsize", f"aws_autoscaling_group.{rid}"),
         "outcome": outcome,
         "created_at": WHEN,
         "labels": labels,
@@ -70,6 +71,21 @@ def test_proposed_and_merged_are_apart(tmp_path: Path) -> None:
     assert f.rows[0].address == "aws_autoscaling_group.web"
 
 
+def test_made_up_figures_are_not_added_to_a_customers(tmp_path: Path) -> None:
+    h, s = host(tmp_path), d.settings(tmp_path)
+    d.commit(h.repo, {"envs/api.tf": d.OLD})
+    code = CodeRef(commit=h.head("main") or "", directory="envs")
+    for n, (rid, origin) in enumerate((("web", "customer"), ("api", "synthetic"))):
+        other = d.replace(s, runs_dir=s.runs_dir / str(n))
+        folder = d.sweep(other, code, [d.draft(rid)], origin=origin)
+        Deliverer(s, folder, d.REPO, h.repo, h, lambda x: "p", clock=lambda: d.NOW).run()
+    f = sync(tmp_path, h, propose=False).feedback
+    assert (f.data_origin, f.proposed_kg_co2e_yr, f.without_figure) == ("customer", 98.2, 1)
+    assert [r.data_origin for r in f.rows] == ["customer", None]
+    assert f.rows[0].sweep_run_id and f.rows[0].ledger_event_id == 1
+    assert any("synthetic" in n for n in f.notes)
+
+
 def test_a_rejection_becomes_a_suppression_that_people_merge(tmp_path: Path) -> None:
     pulls = (
         pull(1, "web", "closed", "eg/needs-context"),
@@ -90,6 +106,13 @@ def test_a_rejection_becomes_a_suppression_that_people_merge(tmp_path: Path) -> 
     assert entry.until == d.NOW.date() + timedelta(days=180)
     assert found.sweep.pull_requests  # the rest is as it was
     assert not evidence.check(done.run_dir).problems
+    events = Ledger(done.run_dir / "ledger.sqlite", "read", lambda: d.NOW).events()
+    wrote = [e.tool for e in events if e.tool and e.tool.startswith("github.")]
+    assert wrote[-4:-1] == [  # and then how often it was asked
+        "github.create_branch",
+        "github.commit",
+        "github.open",
+    ]
     h.calls = []
     again = sync(tmp_path, h)
     assert "still open" in again.feedback.notes[-1] and h.calls == []

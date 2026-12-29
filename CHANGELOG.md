@@ -20,6 +20,8 @@ in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
 ### Changed
 
+- The methodology has version 1.2, for the sweep. In the gate one thing is new: a measured load needs 500 hours in which it is known, or the load is assumed ([METHODOLOGY.md](docs/METHODOLOGY.md#8-versions)).
+- `EG_OPENAI_COMPAT_URL` is read only from the environment, not from `.env`.
 - If the model runs on another machine, the sweep's report says that its energy is not measured, and gives no payback ratio.
 - `run --mode live`, which was never built, is gone.
 - The sweep's cost can be "unknown". In its files, `usd_synthetic_saved_yr` is now `usd_saved_yr`.

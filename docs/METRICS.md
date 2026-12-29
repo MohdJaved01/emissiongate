@@ -69,9 +69,11 @@ groups:
         expr: avg(avg_over_time(DCGM_FI_DEV_GPU_UTIL{job="inference"}[1h])) / 100
         labels: {address: aws_autoscaling_group.inference, series: gpu}
       - record: emissiongate:load
-        expr: sum(avg_over_time(up{job="inference"}[1h]))
+        expr: avg_over_time((sum(up{job="inference"}) or vector(0))[1h:1m])
         labels: {address: aws_autoscaling_group.inference, series: running}
 ```
+
+`or vector(0)` matters: without it an hour in which none ran has no value. If Prometheus itself was down, that hour looks as if none ran, so leave it out of the time you ask for.
 
 Ask with a step of one hour, from a full hour:
 
@@ -89,7 +91,11 @@ emissiongate metrics import --prometheus loads.json --data-dir ~/eg-data --data-
 - An hour whose load is not known is `null`. For a type with a GPU that needs both loads.
 - An answer that is not complete, or a load above 100%, stops the import, and no file is written.
 
-The number of a group is its mean of the hour, rounded. For a single machine the hour in which it was started or stopped counts in full.
+- If a group's metrics have the load of only some of its instances, the hour is unknown.
+
+The number of a group is its mean of the hour, so it can be 0.4. Hours in which none ran count too. For a single machine the hour in which it was started or stopped counts in full, and its hours begin when it first sent something.
+
+**After a change of size** the loads of the weeks before are of the old size. So the sweep opens no further fix for a resource until 35 days after its last one was merged. It cannot know of a change that somebody made without it: if a load looks too low for the new type, wait.
 
 ## The files
 
@@ -117,7 +123,7 @@ In the top directory of the only project, the name in the code is enough, with `
 | `resource_id` | the address. Needed if the file is named by it, because some file systems do not tell `Web` from `web`. Otherwise optional |
 | `project` | the project's name, if the file is named with it |
 | `start` | the first hour, with a time zone |
-| `running` | how many instances ran in each hour. Count a Multi-AZ database once |
+| `running` | how many instances ran in each hour, as a mean: 0.5 is one for half an hour. Count a Multi-AZ database once |
 | `cpu` | their average load in each hour, from 0 to 1. `null` if it is not known |
 | `gpu` | the same for GPUs. Needed if the type has one |
 | `requests` | optional: requests in each hour, to tell working hours from idle ones |

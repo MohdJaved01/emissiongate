@@ -12,6 +12,7 @@ import io
 import secrets
 import tempfile
 import zipfile
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -41,6 +42,7 @@ from emissiongate.tools.scm import Fixes, PullRequest, ScmError
 STATE = "FEEDBACK"
 CONFIG = f"{FOLDER}/{consumer.NAMES[0]}"
 EVENT = "workflow_run"  # what starts the publish workflow
+JUDGED = ("pass", "pass_with_warning", "ack_required", "accepted")
 MAX_UNPACKED = 256 * 1024 * 1024
 Approve = Callable[[list[Suppression]], str]
 
@@ -60,9 +62,10 @@ class _Found:
     suppressions_pr: str = ""
 
 
-def _figures(runs: Path, repo: str) -> tuple[dict[int, float], list[str]]:
-    """What was proposed in each pull request, by the records of `deliver` that are here."""
-    out: dict[int, float] = {}
+def _figures(runs: Path, repo: str) -> tuple[dict[int, feedback.Figure], list[str]]:
+    """What was proposed in each pull request, by the records of `deliver` that are here. Made-up
+    figures are never added to a customer's (invariant 12)."""
+    out: dict[int, feedback.Figure] = {}
     notes = []
     for path in sorted(runs.glob(f"*/{DELIVERY}")):
         try:
@@ -75,14 +78,23 @@ def _figures(runs: Path, repo: str) -> tuple[dict[int, float], list[str]]:
         if found.repo != repo:
             continue
         for d in found.drafts:
-            if d.number is not None and d.kg_co2e_saved_yr is not None:
-                out[d.number] = d.kg_co2e_saved_yr
+            if None not in (d.number, d.kg_co2e_saved_yr, found.data_origin):
+                out[d.number] = feedback.Figure(  # type: ignore[index]
+                    d.kg_co2e_saved_yr,  # type: ignore[arg-type]
+                    found.data_origin,  # type: ignore[arg-type]
+                    found.sweep_run_id,
+                    d.ledger_event_id,
+                )
+    if len({f.origin for f in out.values()}) > 1:
+        out = {n: f for n, f in out.items() if f.origin == "customer"}
+        notes.append("the figures of runs with synthetic data are left out")
     return out, notes
 
 
 def unpack(raw: bytes, into: Path) -> Path:
     """The one run in an archive of `publish`. Names that this program does not write are refused,
     so nothing is written outside `into`."""
+    into.mkdir(parents=True, exist_ok=True)
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
             files = [i for i in z.infolist() if not i.is_dir()]
@@ -98,7 +110,15 @@ def unpack(raw: bytes, into: Path) -> Path:
                 if len(data) != i.file_size:
                     raise EvidenceError("the archive is not as it says")
                 target.write_bytes(data)
-    except (zipfile.BadZipFile, NotImplementedError, OSError, RuntimeError, ValueError) as exc:
+    except (
+        zipfile.BadZipFile,
+        zlib.error,
+        EOFError,
+        NotImplementedError,
+        OSError,
+        RuntimeError,
+        ValueError,
+    ) as exc:
         if isinstance(exc, EvidenceError):
             raise
         raise EvidenceError(f"the archive cannot be read ({type(exc).__name__})") from None
@@ -108,7 +128,9 @@ def unpack(raw: bytes, into: Path) -> Path:
     return runs[0]
 
 
-def _prediction(host: Fixes, repo: str, pr: PullRequest, tmp: Path) -> tuple[str, bytes]:
+def _prediction(
+    host: Fixes, repo: str, pr: PullRequest, tmp: Path, workflow: str
+) -> tuple[str, bytes]:
     """(status, the prediction of the gate for the commit that was merged). It is taken from what
     `publish` kept. The artefact of `evaluate` comes from the pull request's own workflow, so that
     one only says which run to look for."""
@@ -117,7 +139,7 @@ def _prediction(host: Fixes, repo: str, pr: PullRequest, tmp: Path) -> tuple[str
     expired = any(k.expired for k in evaluated)
     for run in dict.fromkeys(k.run for k in evaluated):
         for k in host.artefacts(f"emissiongate-publish-{run}"):
-            if host.event_of(k.run) != EVENT:
+            if host.origin_of(k.run) != (EVENT, f".github/workflows/{workflow}"):
                 continue  # anybody can upload one with this name, from another workflow
             if k.expired:
                 expired = True
@@ -126,6 +148,8 @@ def _prediction(host: Fixes, repo: str, pr: PullRequest, tmp: Path) -> tuple[str
             checked = evidence.check(folder)
             if checked.problems or checked.evidence.kind != "publish":
                 raise EvidenceError("the record of the gate is not as it was written")
+            if checked.evidence.status not in JUDGED:
+                continue  # `publish` refused it, and keeps what it refused
             path = folder / evidence.KEPT / "prediction.json"
             if not path.is_file():
                 continue
@@ -136,7 +160,9 @@ def _prediction(host: Fixes, repo: str, pr: PullRequest, tmp: Path) -> tuple[str
     return ("prediction_expired" if expired else "no_prediction"), b""
 
 
-def _predictions(host: Fixes, repo: str, since: datetime, into: Path) -> list[PredictionRow]:
+def _predictions(
+    host: Fixes, repo: str, since: datetime, into: Path, ledger: Ledger, workflow: str
+) -> list[PredictionRow]:
     out = []
     for pr in host.merged(since):
         target = into / f"{pr.number}-{pr.head_sha[:12]}" / "prediction.json"
@@ -144,12 +170,19 @@ def _predictions(host: Fixes, repo: str, since: datetime, into: Path) -> list[Pr
         if not target.is_file():
             try:
                 with tempfile.TemporaryDirectory(prefix="eg-prediction-") as tmp:
-                    status, raw = _prediction(host, repo, pr, Path(tmp))
+                    status, raw = _prediction(host, repo, pr, Path(tmp), workflow)
             except EvidenceError as exc:
                 status, reason = "unusable", str(exc)[:300]
         if raw:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(raw)
+        ledger.append(
+            state=STATE,
+            kind="tool_call",
+            agent="reporter",
+            tool=f"{host.kind}.prediction",
+            detail={"pr": pr.number, "status": status, "reason": reason},
+        )
         out.append(
             PredictionRow(pr_number=pr.number, head_sha=pr.head_sha, status=status, reason=reason)  # type: ignore[arg-type]
         )
@@ -215,23 +248,31 @@ def _propose(
         f"Opened by `emissiongate sync-feedback`, approved by {sanitize.code(who)}. A person "
         "merges it or closes it.\n"
     )
+
+    def wrote(tool: str, **detail: str | int) -> None:
+        ledger.append(
+            state=STATE,
+            kind="tool_call",
+            agent="reporter",
+            tool=f"{host.kind}.{tool}",
+            detail={"branch": name} | detail,
+        )
+
     done = {}
+    replaces = delivery.git_blob(old) if old is not None else ""
     if host.head(name) is None:
         host.create_branch(name, head)
+        wrote("create_branch", sha=head)
     else:
         done = host.difference(head, name)
         if done not in ({}, {CONFIG: delivery.git_blob(new)}):
             raise Stop(f"the branch {name} is there with something else in it; delete it first")
+        if not done and (host.blob(name, CONFIG) or "") != replaces:
+            raise Stop(f"the branch {name} is there from an earlier time; delete it first")
     if CONFIG not in done:
-        host.commit(name, CONFIG, new, delivery.git_blob(old) if old is not None else "", title)
+        wrote("commit", path=CONFIG, sha=host.commit(name, CONFIG, new, replaces, title))
     number, url = host.open(name, into, title, body)
-    ledger.append(
-        state=STATE,
-        kind="tool_call",
-        agent="reporter",
-        tool=f"{host.kind}.open",
-        detail={"branch": name, "number": number, "url": url, "suppressions": len(entries)},
-    )
+    wrote("open", number=number, url=url, suppressions=len(entries))
     out.suppressions_pr = url
 
 
@@ -244,6 +285,7 @@ def run(
     checkout: Path | None = None,
     approve: Approve | None = None,
     predictions: Path | None = None,
+    workflow: str = "emissiongate-publish.yml",
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> FeedbackRun:
     """With `approve` it proposes suppressions, read from and written for `checkout`'s repository.
@@ -267,7 +309,7 @@ def run(
             detail={"since": since.isoformat(), "pull_requests": len(ours)},
         )
         if predictions is not None:
-            out.predictions = _predictions(host, repo, since, predictions)
+            out.predictions = _predictions(host, repo, since, predictions, ledger, workflow)
         if approve is not None and checkout is not None:
             with tempfile.TemporaryDirectory(prefix="eg-feedback-") as tmp:
                 _propose(s, ledger, host, checkout, now, Path(tmp), approve, out)
@@ -289,6 +331,7 @@ def run(
         run_id=run_id,
         created_at=now,
         repo=repo,
+        data_origin=known[0].data_origin if known else None,
         rows=out.rows,
         proposed_kg_co2e_yr=sum(r.kg_co2e_saved_yr or 0.0 for r in known),
         merged_kg_co2e_yr=sum(r.kg_co2e_saved_yr or 0.0 for r in known if r.outcome == "merged"),

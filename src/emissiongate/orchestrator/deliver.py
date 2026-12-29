@@ -19,6 +19,7 @@ from typing import Literal, get_args
 
 from pydantic import ValidationError
 
+from emissiongate.agents.validator import unified_diff
 from emissiongate.config import Settings
 from emissiongate.contracts import (
     CodeRef,
@@ -142,7 +143,8 @@ def _written(d: PullRequestDraft, directory: str) -> dict[str, tuple[bytes, str]
         not names
         or set(names) != set(d.base)
         or any(re.search(r"[/\\]", n) or not n.endswith(locate.NATIVE) for n in names)
-        or d.branch != delivery.branch(directory, rid, kind)
+        or not d.addresses
+        or d.branch != delivery.branch(directory, rid, kind, d.addresses[0])
         or d.kg_co2e_saved_yr is None
         or len(d.body_md) > MAX_BODY
     ):
@@ -257,14 +259,16 @@ class Deliverer:
             raise Stop(why, 0)
         if not source.drafts:
             raise Stop("the run has no drafts", 0)
-        ready = []
+        ready, before = [], self.host.ours(now - delivery.LOOK_BACK)
         for d in source.drafts:
             files = _written(d, source.code.directory)
-            if why := self._not_again(d, files, policy, now, head):
+            why = self._not_again(d, files, policy, now, head)
+            why = why or delivery.too_soon(d.addresses[0], source.code.directory, before, now)
+            if why:
                 self._note(out, d, "skipped", why)
             else:
                 ready.append((d, files))
-        room, limit = delivery.room(rules, self.host.ours(now - delivery.WEEK), now)
+        room, limit = delivery.room(rules, before, now)
         for d, _ in ready[room:]:
             self._note(out, d, "skipped", limit)
         ready = ready[:room]
@@ -319,10 +323,12 @@ class Deliverer:
         rid, kind = _parts(d)
         if why := policy.suppressed((rid, *d.addresses), kind, now.date()):
             return f"it is suppressed ({why})"
-        for path, (_, base) in files.items():
+        for path, (new, base) in files.items():
             blob = gitrefs.read_blob(self.checkout, head, path)
             if blob is None or delivery.git_blob(blob) != base:
                 return f"{path} is not as the run read it"
+            if not self._shown(d, path.rsplit("/", 1)[-1], blob, new):
+                return "its text does not show all that it would change"
         if why := delivery.seen_before(d.branch, self.host.pulls_of(d.branch)):
             return why
         if self.host.head(d.branch) is not None:
@@ -330,7 +336,21 @@ class Deliverer:
             ours = {p: delivery.git_blob(new) for p, (new, _) in files.items()}
             if any(ours.get(p) != name for p, name in there.items()):
                 return f"the branch {d.branch} is there with something else in it; delete it first"
+            rest = {p: base for p, (_, base) in files.items() if p not in there}
+            if any(self.host.blob(d.branch, p) != base for p, base in rest.items()):
+                return f"the branch {d.branch} is there from an earlier time; delete it first"
         return None
+
+    def _shown(self, d: PullRequestDraft, name: str, old: bytes, new: bytes) -> bool:
+        """Whether the text that a person read, in the draft and its file, has this change."""
+        rid, _ = _parts(d)
+        change = unified_diff(name, old.decode("utf-8", "replace"), new.decode("utf-8"))
+        try:
+            read = (self.folder / "prs" / f"{rid}.md").read_bytes()
+        except OSError:
+            return False
+        shown = sanitize.fence(change, "diff", limit=len(change)) in d.body_md
+        return shown and read == d.body_md.encode("utf-8")
 
     # ---- the writes ----------------------------------------------------------------------------
 
@@ -352,6 +372,7 @@ class Deliverer:
                 number=number,
                 url=url,
                 kg_co2e_saved_yr=d.kg_co2e_saved_yr,
+                ledger_event_id=d.ledger_event_id,
             )
         )
         self.progress(f"{d.candidate_id}: {outcome} {url or reason}")
@@ -402,6 +423,11 @@ class Deliverer:
             number, url = self.host.open(d.branch, into, d.title, body)
             wrote("open", number=number, url=url)
         except ScmError as exc:
+            if exc.status == 409:  # somebody was faster; the others can still be opened
+                self._note(out, d, "skipped", f"{d.branch} has changed meanwhile")
+                detail = {"candidate_id": d.candidate_id, "reason": str(exc)[:300]}
+                ledger.append(state=STATE, kind="fallback", tool="commit", detail=detail)
+                return
             self._note(out, d, "failed", str(exc)[:300])
             raise
         self._note(out, d, "opened", number=number, url=url)

@@ -20,6 +20,7 @@ from emissiongate.config import PACKAGE_DATA, load_settings, load_yaml
 from emissiongate.report.render import published_delta
 
 if TYPE_CHECKING:
+    from emissiongate.config import Settings
     from emissiongate.core.consumer import ConsumerConfig
     from emissiongate.core.policy import Policy
     from emissiongate.core.policyfile import Suppression
@@ -575,6 +576,31 @@ def _progress(kind: str, data: dict) -> None:
         console.print(f"[red]{kind}[/red]: {escape(str(data))}")
 
 
+def _own_settings(customer: bool) -> Settings:
+    """The demo reads `.env` and `policy.yaml` where it stands. That may be a checkout, whose files
+    anybody with a commit in it wrote: for a customer's code only the environment counts, and no
+    input or program may be in that repository (THREAT_MODEL B9.14)."""
+    if not customer:
+        return load_settings()
+    from emissiongate.config import UntrustedInput, check_trusted
+    from emissiongate.tools import gitrefs
+
+    settings = load_settings(ci=True, defaults=True)
+    try:
+        check_trusted(settings, gitrefs.toplevel(settings.estate_dir), strict=True, outputs=False)
+    except gitrefs.GitError as exc:
+        console.print(f"EG_ESTATE_DIR is not in a git repository: {exc}", markup=False)
+        raise typer.Exit(1) from exc
+    except UntrustedInput as exc:
+        console.print(
+            f"Keep these outside the repository that is looked at, and name them with EG_DATA_DIR, "
+            f"EG_TOFU_PLUGIN_DIR and the like: {exc}",
+            markup=False,
+        )
+        raise typer.Exit(1) from exc
+    return settings
+
+
 @app.command()
 def run(
     mode: str = typer.Option("offline", help="offline | local"),
@@ -595,7 +621,7 @@ def run(
     from emissiongate.orchestrator import resume as resuming
     from emissiongate.orchestrator.machine import Machine
 
-    settings = load_settings()
+    settings = _own_settings(plan_json is not None)
     if mode not in ("offline", "local"):
         console.print("--mode is offline or local. `emissiongate deliver` opens the pull requests.")
         raise typer.Exit(2)
@@ -653,8 +679,8 @@ def run(
             f"Agent footprint: {m.sci.energy_kwh:.6f} kWh ({m.sci.energy_label}), "
             f"{m.sci.kg_co2e_per_run * 1000:.3f} gCO2e this run; "
             + (
-                "inference energy not measured"
-                if m.sci.inference_elsewhere
+                f"incomplete, without {' and '.join(m.sci.missing).replace('_', ' ')}"
+                if m.sci.missing
                 else f"payback (proposed) {m.sci.payback_ratio_proposed or 0:,.0f}x"
             )
         )
@@ -997,7 +1023,11 @@ def _gate_1(host: Fixes, what: str, repo: str, approve: bool, environment: str) 
     from emissiongate.orchestrator.deliver import Stop, approved_in_actions
 
     if os.environ.get("GITHUB_ACTIONS") == "true":
+        if os.environ.get("GITHUB_RUN_ATTEMPT", "") != "1":  # GitHub keeps the approvals of a run
+            raise Stop("a run that is started again has its old approval: start a new one")
         return approved_in_actions(host, os.environ.get("GITHUB_RUN_ID", ""), environment)
+    if approve and os.environ.get("CI"):
+        raise Stop("--approve is for a person in a terminal, and this is a CI job")
     if not approve and not typer.confirm(f"Gate 1: {what} on {repo}?", default=False):
         raise Stop("not approved")
     return _approver()
@@ -1260,6 +1290,10 @@ def sync_feedback(
     predictions: Path | None = typer.Option(
         None, help="Fetch the gate's predictions for merged pull requests into this directory."
     ),
+    publish_workflow: str = typer.Option(
+        "emissiongate-publish.yml",
+        help="File of the workflow that publishes the gate's result.",
+    ),
     propose: bool = typer.Option(
         False, "--propose", help="Open a pull request with a suppression for each rejection."
     ),
@@ -1291,13 +1325,15 @@ def sync_feedback(
         checkout=checkout.resolve() if propose else None,
         approve=ask if propose else None,
         predictions=predictions.resolve() if predictions else None,
+        workflow=publish_workflow,
     )
     f = done.feedback
     states = [r.outcome for r in f.rows]
     console.print(
         f"{len(f.rows)} pull requests: {states.count('merged')} merged, "
         f"{states.count('closed')} closed, {states.count('open')} open. "
-        f"Proposed {f.proposed_kg_co2e_yr:,.1f} kgCO2e/yr, merged {f.merged_kg_co2e_yr:,.1f}; "
+        f"Proposed {f.proposed_kg_co2e_yr:,.1f} kgCO2e/yr, merged {f.merged_kg_co2e_yr:,.1f}"
+        f"{f' ({f.data_origin} data)' if f.data_origin else ''}; "
         f"{f.without_figure} without a figure."
     )
     if f.predictions:
@@ -1362,7 +1398,7 @@ def bakeoff(
     from emissiongate.core.policy import Policy
     from emissiongate.orchestrator import bakeoff as baking
 
-    settings = load_settings()
+    settings = load_settings(ci=True, defaults=True)
     names = [n.strip() for n in (models or os.environ.get("EG_BAKEOFF_MODELS", "")).split(",")]
     policy = Policy.from_docs(settings.policy(), settings.suppressions())
     try:

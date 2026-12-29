@@ -21,7 +21,7 @@ from emissiongate.contracts import (
 from emissiongate.core import calibration, telemetry
 from emissiongate.core.factors import FACTORS_FILE, Factors
 from emissiongate.core.ledger import Ledger
-from emissiongate.core.methodology import METHODOLOGY_VERSION
+from emissiongate.core.methodology import GATE_VERSIONS, METHODOLOGY_VERSION
 from emissiongate.core.policy import Policy
 from emissiongate.orchestrator import evidence
 from emissiongate.orchestrator.evidence import About
@@ -184,10 +184,8 @@ def _row(
             synthetic=synthetic,
         )
 
-    if (prediction.factor_version, prediction.methodology_version) != (
-        factors.version,
-        METHODOLOGY_VERSION,
-    ):
+    same = prediction.factor_version == factors.version
+    if not same or prediction.methodology_version not in GATE_VERSIONS:
         return without("other_version")
     if machine is None:
         return without("not_comparable")

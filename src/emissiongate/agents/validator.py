@@ -321,7 +321,12 @@ def draft(
     """`directory`: of the code in its repository. `figure`: (kg saved a year, its event)."""
     return PullRequestDraft(
         candidate_id=candidate.candidate_id,
-        branch=delivery.branch(directory, candidate.resource_id, candidate.intervention),
+        branch=delivery.branch(
+            directory,
+            candidate.resource_id,
+            candidate.intervention,
+            validation.addresses[0] if validation.addresses else "",
+        ),
         title=title,
         body_md=body_md,
         files=validation.files,

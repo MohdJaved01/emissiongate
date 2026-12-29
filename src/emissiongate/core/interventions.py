@@ -103,6 +103,8 @@ def footprint(facts: ResourceFacts, factors: Factors) -> Footprint:
     else:
         if r.instance_type is None or facts.instance_hours_yr is None:
             raise ValueError(f"{r.resource_id}: instance type or hours unknown")
+        if not facts.util.sufficient:
+            raise ValueError(f"{r.resource_id}: {facts.util.reason or 'not enough data'}")
         ran = facts.instance_hours_yr > 0  # one that never ran has no load, and a figure: zero
         u_cpu = _u(facts.util.cpu_avg, "cpu_avg", r.resource_id) if ran else 0.0
         e = _compute_energy(facts, factors, r.instance_type, u_cpu, facts.instance_hours_yr)

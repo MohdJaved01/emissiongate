@@ -20,8 +20,8 @@ flowchart LR
   P --> EV["Evidence<br/>your artefacts, your archive"]
 ```
 
-The **sweep** looks for waste in what already runs. It reads a plan, metrics and prices from files, writes a report and drafts to files, opens no pull requests, and can use a language model on the same machine
-([AI_GOVERNANCE.md](AI_GOVERNANCE.md)).
+The **sweep** looks for waste in what already runs. It reads a plan, metrics and prices from files, and writes a report and drafts to files. A second command opens the drafts as pull requests, if the repository allows it and a person
+approves. It can use a language model, on the same machine or at an endpoint that your policy names ([AI_GOVERNANCE.md](AI_GOVERNANCE.md)).
 
 ## What it can do
 

@@ -26,7 +26,7 @@ from emissiongate.core.telemetry import Key
 
 HOURS_MAX = 24 * 366
 Share = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
-Count = Annotated[int, Field(ge=0, le=1_000_000)]
+Count = Annotated[float, Field(ge=0, le=1_000_000, allow_inf_nan=False)]  # a mean of the hour
 Gigabytes = Annotated[float, Field(ge=0, le=1e12, allow_inf_nan=False)]
 StorageClass = Annotated[str, Field(pattern=r"^[A-Z][A-Z_]{0,63}$")]
 

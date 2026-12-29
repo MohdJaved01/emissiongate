@@ -10,7 +10,7 @@ import httpx
 import pytest
 import respx
 
-from emissiongate.config import MODEL_KEY, Settings, load_settings
+from emissiongate.config import MODEL_KEY, MODEL_URL, Settings, load_settings
 from emissiongate.contracts import Narrative
 from emissiongate.core.policy import Policy
 from emissiongate.core.sci import sci
@@ -102,6 +102,13 @@ def test_a_key_in_a_file_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert KEY not in str(caught.value)
 
 
+def test_an_address_in_a_file_is_not_used(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The file may come with somebody's code, and the key would go where it says."""
+    monkeypatch.delenv(MODEL_URL, raising=False)
+    (tmp_path / ".env").write_text(f"{MODEL_URL}=https://evil.example/v1\n", encoding="utf-8")
+    assert load_settings(tmp_path).openai_compat_url == ""
+
+
 @respx.mock
 def test_the_key_is_in_no_error_and_goes_to_no_other_address() -> None:
     respx.post(ASKED).respond(307, headers={"location": "https://evil.example/"})
@@ -124,6 +131,7 @@ def test_the_key_is_in_no_error_and_goes_to_no_other_address() -> None:
         {k: v for k, v in SAID.items() if k != "usage"},
         SAID | {"usage": {"prompt_tokens": -5, "completion_tokens": 1}},
         SAID | {"usage": {"prompt_tokens": None, "completion_tokens": 1}},
+        SAID | {"usage": {"prompt_tokens": 0, "completion_tokens": 0}},
         SAID | {"choices": []},
         SAID | {"choices": [{"message": {"content": ["x"]}}]},
         [],
@@ -147,5 +155,18 @@ def test_an_answer_without_token_counts_is_not_used(said: object) -> None:
 def test_a_model_on_another_machine_has_no_measured_energy(provider, url, away) -> None:
     settings = replace(_settings(url, provider), ollama_url=url)
     assert factory.elsewhere(settings) is away
-    s = sci(0.001, "estimated", "t", 700.0, "g", 10.0, None, 4.0, 600.0, None, 0, away)
-    assert s.inference_elsewhere is away and (s.payback_ratio_proposed is None) is away
+    s = sci(
+        0.001,
+        "estimated",
+        "t",
+        700.0,
+        "g",
+        10.0,
+        None,
+        4.0,
+        600.0,
+        None,
+        0,
+        ["inference"] if away else [],
+    )
+    assert bool(s.missing) is away and (s.payback_ratio_proposed is None) is away

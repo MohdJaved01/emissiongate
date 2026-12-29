@@ -137,12 +137,16 @@ class Fixes(Protocol):
         ...
 
     def ours(self, since: datetime) -> list[Opened]:
-        """Those of the sweep that are open, and those that were opened after `since`."""
+        """Those of the sweep that are open, or were opened or closed after `since`."""
         ...
 
     def difference(self, base: str, branch: str) -> dict[str, str | None]:
         """Path -> git's name of its content, for what a branch has changed since it left `base`.
         None: it was removed."""
+        ...
+
+    def blob(self, branch: str, path: str) -> str | None:
+        """Git's name of a file's content on a branch, or None if there is no such file."""
         ...
 
     def approvals(self, run: str) -> list[Approval]:
@@ -159,8 +163,9 @@ class Fixes(Protocol):
         """Those with exactly this name, the newest first."""
         ...
 
-    def event_of(self, run: int) -> str:
-        """What started a workflow run. With `workflow_run` it used the default branch's file."""
+    def origin_of(self, run: int) -> tuple[str, str]:
+        """(what started a workflow run, its workflow's file). With `workflow_run` that is the
+        default branch's."""
         ...
 
     def download(self, artefact: int) -> bytes:

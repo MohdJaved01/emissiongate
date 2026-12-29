@@ -8,7 +8,7 @@ Same engine, two triggers. The gate reuses the factors, energy model, policy, pa
 and ledger. What is new is how it collects facts (from a plan diff, not from billing) and where it
 reports (a PR comment and a check, not a new PR).
 
-> This is the gate's specification, including parts designed but not built (`sync-feedback`). How the built gate behaves on a real PR, and what another
+> This is the gate's specification. How the built gate behaves on a real PR, and what another
 > repository needs: [USING_THE_GATE.md](USING_THE_GATE.md). Status of everything:
 > [SWEEP.md](SWEEP.md#status-built-vs-designed).
 
@@ -235,7 +235,7 @@ emissiongate sync-feedback --repo OWNER/NAME --predictions predictions/   # GITH
 For each pull request that was merged in the last 90 days it takes the prediction for the commit that was merged:
 
 1. The artefact `emissiongate-gate-<PR>` of that commit says which run evaluated it. The pull request's own workflow made it, so nothing else in it is used.
-2. The prediction comes from `emissiongate-publish-<run>`, and only if GitHub says that a `workflow_run` event started the run that made it: such a run always uses the default branch's workflow.
+2. The prediction comes from `emissiongate-publish-<run>`, and only if GitHub says that a `workflow_run` event started the run that made it, and that its workflow is `emissiongate-publish.yml`: such a run always uses the default branch's file. If yours has another name, give it with `--publish-workflow`. What `publish` refused is not taken.
 3. The record must be as its evidence says, and for this repository, pull request and commit. It is saved as `predictions/<PR>-<commit>/prediction.json`.
 
 The result is in `feedback.json`: `fetched`, `here_already`, `no_prediction`, `prediction_expired` or `unusable`.

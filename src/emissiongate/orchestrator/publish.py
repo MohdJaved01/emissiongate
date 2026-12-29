@@ -46,7 +46,7 @@ from emissiongate.core.consumer import ConfigError
 from emissiongate.core.factors import FACTORS_FILE, Factors
 from emissiongate.core.judge import accepted
 from emissiongate.core.ledger import Ledger
-from emissiongate.core.methodology import METHODOLOGY_VERSION
+from emissiongate.core.methodology import GATE_VERSIONS, METHODOLOGY_VERSION
 from emissiongate.core.verdict import conclusion
 from emissiongate.orchestrator import evidence
 from emissiongate.orchestrator.acceptance import accept
@@ -167,7 +167,7 @@ def load_evaluation(path: Path) -> tuple[GateEvaluation, str, int]:
         (r.accepted_by, r.accepted_reason, r.accepted_how, r.not_accepted)
     ):
         raise InvalidEvaluation("an evaluation cannot carry an acceptance")
-    if r.methodology_version != METHODOLOGY_VERSION:
+    if r.methodology_version not in GATE_VERSIONS:
         # Its figures would be explained with rules that did not make them.
         raise InvalidEvaluation("evaluation was made by another version of the gate")
     names = {p.name for p in r.projects}

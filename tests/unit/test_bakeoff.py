@@ -120,9 +120,8 @@ def test_a_good_model_is_chosen(ready, monkeypatch, tmp_path: Path) -> None:
     model = Model()
     doc = _run(ready, monkeypatch, tmp_path, model, ["m:1b"])
     (row,) = doc["rows"]
-    assert doc["chosen"] == "m:1b" and row["think"] == "low/medium" == "/".join(
-        sorted(model.levels)
-    )
+    assert doc["chosen"] == {"model": "m:1b", "think": "low/medium"}
+    assert row["think"] == "low/medium" == "/".join(sorted(model.levels))
     assert (row["cases"], row["schema_valid_first_try"], row["decision_agreement"]) == (12, 1, 1)
     assert (row["prompt_tokens"], row["completion_tokens"]) == (1200, 120)  # not the first, warming
     assert (row["energy_kwh"], row["energy_label"], row["median_latency_ms"]) == (
@@ -153,6 +152,28 @@ def test_a_model_that_cannot_be_asked_gives_no_result(ready, monkeypatch, tmp_pa
     with pytest.raises(bakeoff.BakeoffError, match="could not be asked: down"):
         _run(ready, monkeypatch, tmp_path, Down(), ["m"])
     assert not list(tmp_path.glob("*.json"))
+
+
+def test_a_limit_ends_it_and_what_was_done_is_kept(ready, monkeypatch, tmp_path: Path) -> None:
+    """Each model has the ceilings of the policy. Nothing is chosen from a part."""
+    settings, policy = ready
+    few = policy.raw | {"ceilings": policy.ceilings | {"max_llm_calls_per_run": 5}}
+    small = settings, Policy.from_docs(few, settings.suppressions())
+    with pytest.raises(bakeoff.BakeoffError, match="max_llm_calls_per_run"):
+        _run(small, monkeypatch, tmp_path / "a", Model(), ["m"])
+    assert not list((tmp_path / "a").glob("*.json"))
+
+    class Breaks(Model):
+        def chat(self, model, *more) -> dict:
+            if model == "second":
+                raise ConnectionError("down")
+            return super().chat(model, *more)
+
+    with pytest.raises(bakeoff.BakeoffError, match="what there is"):
+        _run(ready, monkeypatch, tmp_path / "b", Breaks(), ["first", "second"])
+    (file,) = (tmp_path / "b").glob("*.json")
+    doc = json.loads(file.read_text(encoding="utf-8"))
+    assert [r["model"] for r in doc["rows"]] == ["first"] and doc["chosen"] is None
 
 
 def test_a_hosted_model_has_no_energy(ready, monkeypatch, tmp_path: Path) -> None:

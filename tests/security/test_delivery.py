@@ -58,6 +58,8 @@ def test_a_draft_that_was_changed_after_the_run_is_not_opened(tmp_path: Path) ->
         {"candidate_id": "web:delete"},
         {"body_md": "x" * 60_001},
         {"kg_co2e_saved_yr": None},
+        {"addresses": []},
+        {"addresses": ["aws_db_instance.other"]},
     ],
 )
 def test_a_draft_that_the_sweep_would_not_write_is_refused(tmp_path: Path, changes: dict) -> None:
@@ -72,6 +74,43 @@ def test_a_new_file_is_never_written(tmp_path: Path) -> None:
         done, host = _run(tmp_path / f"b{base}", new)
         assert done.delivery.drafts[0].reason == "envs/new.tf is not as the run read it"
         assert host.calls == []
+
+
+@pytest.mark.parametrize("what", ["other content", "no change shown", "cut short", "other file"])
+def test_a_person_approves_what_would_be_written(tmp_path: Path, what: str) -> None:
+    """The text that people read has the whole change, and is the one in the file."""
+    more = d.NEW + 'data "external" "x" {}\n'
+    long = d.NEW + "# x\n" * 6000
+    changes: dict = {
+        "other content": {"files": {"web.tf": more}},
+        "no change shown": {"body_md": "It gets smaller.\n"},
+        "cut short": {"files": {"web.tf": long}, "body_md": d.shown("web.tf", d.OLD, long)},
+        "other file": {},
+    }[what]
+    s, repo = d.settings(tmp_path), tmp_path / "repo"
+    sha = d.commit(repo, {"envs/web.tf": d.OLD, ".emissiongate/config.yml": d.ALLOWED})
+    code, host, asked = CodeRef(commit=sha, directory="envs"), d.Host(repo), []
+    written = d.sweep(s, code, [d.draft(**changes)], text="Else.\n" if what == "other file" else "")
+
+    def ask(drafts: list[PullRequestDraft]) -> str:
+        asked.append(drafts)
+        return "a-person"
+
+    done = Deliverer(s, written, d.REPO, repo, host, ask, clock=lambda: d.NOW).run()
+    assert "does not show all" in done.delivery.drafts[0].reason
+    assert host.calls == [] and asked == []
+
+
+def test_a_branch_from_an_earlier_time_is_left_alone(tmp_path: Path) -> None:
+    """It is empty, and from a commit where the file had something else in it."""
+    s, repo = d.settings(tmp_path), tmp_path / "repo"
+    before = d.commit(repo, {"envs/web.tf": "# before\n", ".emissiongate/config.yml": d.ALLOWED})
+    sha = d.commit(repo, {"envs/web.tf": d.OLD})
+    folder = d.sweep(s, CodeRef(commit=sha, directory="envs"), [d.draft()])
+    host = d.Host(repo)
+    host.branches[d.draft().branch], host.bases[d.draft().branch] = {}, before
+    done = Deliverer(s, folder, d.REPO, repo, host, lambda x: "p", clock=lambda: d.NOW).run()
+    assert "from an earlier time" in done.delivery.drafts[0].reason and host.calls == []
 
 
 def test_a_branch_with_something_else_in_it_is_left_alone(tmp_path: Path) -> None:
@@ -135,14 +174,15 @@ def test_nothing_that_the_delivery_can_call_merges_or_approves() -> None:
 def test_the_text_of_a_pull_request_names_no_other_fix() -> None:
     """Anybody can edit it, so what it says must follow from the name of the branch."""
     mine = Marker("a--> <b", "web", "rightsize", "aws_autoscaling_group.web")
-    name = delivery.branch(mine.directory, mine.resource_id, mine.intervention)
+    name = delivery.branch(mine.directory, mine.resource_id, mine.intervention, mine.address)
     text = delivery.write_marker(mine)
     assert text.count("-->") == 1 and "<b" not in text
     assert delivery.read_marker(f"x\n{text}\n", name) == mine
     other = Marker("a--> <b", "db", "rightsize", "aws_db_instance.db")
     assert delivery.read_marker(delivery.write_marker(other), name) is None
-    lying = Marker("a--> <b", "web", "rightsize", "aws_db_instance.db")
-    assert delivery.read_marker(delivery.write_marker(lying), name) is None
+    for address in ("aws_db_instance.db", "module.other.aws_autoscaling_group.web"):
+        lying = Marker("a--> <b", "web", "rightsize", address)
+        assert delivery.read_marker(delivery.write_marker(lying), name) is None
     for bad in ("", "<!-- emissiongate-fix {} -->", '<!-- emissiongate-fix {"fix": [1]} -->'):
         assert delivery.read_marker(bad, name) is None
 

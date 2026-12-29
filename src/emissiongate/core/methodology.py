@@ -7,7 +7,11 @@ have their own version. `tests/unit/test_methodology.py` holds it to the documen
 
 from __future__ import annotations
 
-METHODOLOGY_VERSION = "1.1"
+METHODOLOGY_VERSION = "1.2"
+# The versions by which the same facts give the same figures in the gate as now, so its older runs
+# can still be replayed, published and compared. 1.2 changed how the sweep values a fix, and what
+# counts as a fact. `tests/unit/test_compat.py` replays runs of the versions before.
+GATE_VERSIONS = ("1.1", "1.2")
 # One sentence for every comment and check: what a figure is, and what it leaves out.
 SCOPE = (
     "Operational emissions of the electricity that the resources use, location-based. Not counted: "

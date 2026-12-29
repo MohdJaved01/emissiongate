@@ -9,6 +9,7 @@ inside the mask.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -50,7 +51,7 @@ def _weighted_mean(values: list[float], weights: list[int]) -> float | None:
 def summarise(
     resource_id: str,
     start: datetime,
-    running: list[int] | None,
+    running: Sequence[float] | None,  # the mean number in each hour
     cpu: list[float | None] | None,
     gpu: list[float | None] | None,
     requests: list[int] | None,
@@ -138,7 +139,7 @@ def summarise(
         resource_id=resource_id,
         window_days=window_days,
         datapoints=known,
-        mask_instances=largest if same and largest else None,
+        mask_instances=int(largest) if same and largest and largest == int(largest) else None,
         cpu_avg=cpu_avg,
         cpu_p95=p95(cpu_up) if cpu_up else None,
         gpu_avg=gpu_avg,

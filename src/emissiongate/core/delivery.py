@@ -21,6 +21,7 @@ from emissiongate.core.policyfile import QuietHours, Sweep
 PREFIX = "emissiongate/"
 FEEDBACK = f"{PREFIX}feedback-"
 WEEK = timedelta(days=7)
+LOOK_BACK = timedelta(days=35)
 MAX_AGE = timedelta(days=7)  # of a run: what it measured is that old
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 Rejection = Literal["eg/false-positive", "eg/needs-context", "eg/wrong-fix"]
@@ -44,10 +45,12 @@ class Opened:
     url: str = ""
 
 
-def branch(directory: str, resource_id: str, intervention: Intervention) -> str:
+def branch(directory: str, resource_id: str, intervention: Intervention, address: str) -> str:
     """The branch of one fix. The same for every run, so a second pull request is noticed. The hash
-    tells apart two projects that have a resource of the same name."""
-    key = hashlib.sha256(f"{directory}\n{resource_id}\n{intervention}".encode()).hexdigest()[:10]
+    tells apart two projects that have a resource of the same name, and holds the marker to the
+    address."""
+    about = f"{directory}\n{resource_id}\n{intervention}\n{address}"
+    key = hashlib.sha256(about.encode()).hexdigest()[:10]
     name = re.sub(r"[^a-z0-9]+", "-", resource_id.lower()).strip("-")[:60] or "resource"
     return f"{PREFIX}{intervention.replace('_', '-')}-{name}-{key}"
 
@@ -103,6 +106,19 @@ def seen_before(name: str, ours: Iterable[Opened]) -> str | None:
     return None
 
 
+def too_soon(address: str, directory: str, ours: Iterable[Opened], now: datetime) -> str | None:
+    """Why a fix has to wait: the loads are of 35 days, and in a part of them the resource was not
+    yet what a merged fix made it."""
+    for o in ours:
+        about = read_marker(o.body, o.branch) if o.outcome == "merged" else None
+        if about is None or o.closed_at is None or now - o.closed_at > LOOK_BACK:
+            continue
+        if (about.address, about.directory) == (address, directory):
+            again = o.closed_at + LOOK_BACK
+            return f"#{o.number} changed it: its loads are of what it is now from {again:%Y-%m-%d}"
+    return None
+
+
 def touches(directory: str, changed: Iterable[str]) -> list[str]:
     """Files that changed and may matter to what was planned in `directory`. A module can be
     anywhere in the repository, so every OpenTofu file counts, and everything in the directory."""
@@ -141,10 +157,9 @@ def read_marker(body: str, name: str) -> Marker | None:
             continue
         if not all(isinstance(x, str) for x in (directory, rid, kind, address)):
             continue
-        if kind not in get_args(Intervention) or branch(directory, rid, kind) != name:
+        if kind not in get_args(Intervention) or name != branch(directory, rid, kind, address):
             continue
-        if address.rsplit(".", 1)[-1].replace("_", "-") == rid:
-            return Marker(directory, rid, kind, address)
+        return Marker(directory, rid, kind, address)
     return None
 
 

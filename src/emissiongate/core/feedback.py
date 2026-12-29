@@ -5,11 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from datetime import date, timedelta
 
 import yaml
 
-from emissiongate.contracts import FeedbackRow
+from emissiongate.contracts import DataOrigin, FeedbackRow
 from emissiongate.core import consumer
 from emissiongate.core.consumer import ConfigError
 from emissiongate.core.delivery import FEEDBACK, Opened, read_marker, rejected
@@ -18,10 +19,20 @@ from emissiongate.core.policyfile import Suppression
 FOR_DAYS = timedelta(days=180)  # then somebody decides again
 
 
-def row(o: Opened, figures: dict[int, float]) -> FeedbackRow:
+@dataclass(frozen=True)
+class Figure:
+    """What `deliver` recorded for a pull request, and where that is from."""
+
+    kg_co2e_saved_yr: float
+    origin: DataOrigin
+    run_id: str
+    event_id: int | None
+
+
+def row(o: Opened, figures: dict[int, Figure]) -> FeedbackRow:
     """`figures`: what was proposed, by the records of `deliver`. The text of a pull request has a
     figure too, but anybody can edit that."""
-    about = read_marker(o.body, o.branch)
+    about, known = read_marker(o.body, o.branch), figures.get(o.number)
     return FeedbackRow(
         number=o.number,
         url=o.url,
@@ -33,7 +44,10 @@ def row(o: Opened, figures: dict[int, float]) -> FeedbackRow:
         intervention=about.intervention if about else None,
         created_at=o.created_at,
         closed_at=o.closed_at,
-        kg_co2e_saved_yr=figures.get(o.number),
+        kg_co2e_saved_yr=known.kg_co2e_saved_yr if known else None,
+        data_origin=known.origin if known else None,
+        sweep_run_id=known.run_id if known else "",
+        ledger_event_id=known.event_id if known else None,
     )
 
 

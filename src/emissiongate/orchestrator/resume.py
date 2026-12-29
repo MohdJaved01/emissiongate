@@ -70,6 +70,7 @@ def key(
     resource: Resource,
     code: CodeRef | None,
     models: dict[str, str],
+    tools: str,
 ) -> str:
     """The same only if a run now would decide, plan and write the same."""
     where: Any = code.model_dump() if code else _files(ctx.estate_dir)
@@ -81,6 +82,8 @@ def key(
                 "policy": policy_key(ctx.policy.raw),
                 "mode": ctx.mode,
                 "models": models,
+                "tools": tools,  # OpenTofu and its providers
+                "suppressions": [s.model_dump(mode="json") for s in ctx.policy.suppressions],
                 "inject": list(ctx.inject),
                 "origin": ctx.origin,
                 "code": where,

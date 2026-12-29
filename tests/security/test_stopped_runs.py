@@ -133,8 +133,10 @@ def test_a_run_that_was_killed_can_be_resumed(case: Case, monkeypatch: pytest.Mo
     assert len(resume.read(case.settings.runs_dir, run_id).finished) == 1
 
 
-@pytest.mark.parametrize("what", ["code", "policy", "mode", "load"])
-def test_nothing_is_taken_if_the_work_would_be_another(case: Case, what: str) -> None:
+@pytest.mark.parametrize("what", ["code", "policy", "mode", "load", "tools", "suppression"])
+def test_nothing_is_taken_if_the_work_would_be_another(
+    case: Case, what: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     first = case.run()
     case.stop_after, before = 9, len(case.planned)
     if what == "code":
@@ -143,6 +145,16 @@ def test_nothing_is_taken_if_the_work_would_be_another(case: Case, what: str) ->
     elif what == "policy":
         (case.repo / ".emissiongate").mkdir()
         text = "version: 1\nschedule_allowed_environments: [dev]\n"
+        (case.repo / ".emissiongate" / "config.yml").write_text(text, encoding="utf-8")
+        commit(case.repo, ".emissiongate/config.yml")
+    elif what == "tools":
+        monkeypatch.setattr(machines.tf, "identity", lambda *_: "another OpenTofu")
+    elif what == "suppression":
+        (case.repo / ".emissiongate").mkdir()
+        text = (
+            "version: 1\nsuppressions:\n  - {resource_id: x, intervention: rightsize, owner: o, "
+            "reason: synthetic, until: 2027-01-01}\n"
+        )
         (case.repo / ".emissiongate" / "config.yml").write_text(text, encoding="utf-8")
         commit(case.repo, ".emissiongate/config.yml")
     elif what == "load":
@@ -178,21 +190,50 @@ def test_a_run_that_is_not_as_it_was_or_finished_is_refused(case: Case) -> None:
     assert ran.exit_code == 1
 
 
+class Meter:
+    error = None
+
+    def __init__(self, *_: object) -> None: ...
+
+    def start(self) -> None: ...
+
+    def stop(self) -> Measurement:
+        return Measurement(0.001, 0.001, 0, 0, 0.0007, 1.0, "x", "estimated", "t", 700.0, "g")
+
+
+def test_a_run_that_took_fixes_has_no_payback(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The energy that the earlier run used is not in the figure."""
+    monkeypatch.setattr(machines, "Tracker", Meter)
+    first = case.run()
+    assert first.manifest.sci is not None and first.manifest.sci.payback_ratio_proposed
+    case.stop_after = 9
+    sci = case.run(case.read(first)).manifest.sci
+    assert sci is not None and sci.missing == ["earlier_run"]
+    assert sci.payback_ratio_proposed is None
+
+
+def test_the_repository_can_forbid_the_model(case: Case) -> None:
+    """Its policy is only read after the start, when whoever runs it has allowed the model."""
+
+    class Never:
+        def chat(self, *_: object) -> dict:
+            raise AssertionError("it was asked")
+
+    (case.repo / ".emissiongate").mkdir()
+    text = json.dumps(case.settings.policy() | {"llm": {"providers": [], "hosts": []}})
+    (case.repo / ".emissiongate" / "policy.yaml").write_text(text, encoding="utf-8")
+    commit(case.repo, ".emissiongate/policy.yaml")
+    case.stop_after, tier = 9, Tier("m", "low")
+    run = case.run(llm=LLM(Never(), tier, tier, "ollama", False))
+    assert len(run.drafts) == 2 and run.manifest.llm["calls"] == 0
+    assert any("by the repository's policy" in n for n in run.manifest.notes)
+
+
 @pytest.mark.parametrize("elsewhere", [True, False])
 def test_the_report_says_if_the_model_ran_elsewhere(
     case: Case, monkeypatch: pytest.MonkeyPatch, elsewhere: bool
 ) -> None:
     """Its energy is then in no figure, and a payback would look better than it is."""
-
-    class Meter:
-        error = None
-
-        def __init__(self, *_: object) -> None: ...
-
-        def start(self) -> None: ...
-
-        def stop(self) -> Measurement:
-            return Measurement(0.001, 0.001, 0, 0, 0.0007, 1.0, "x", "estimated", "t", 700.0, "g")
 
     class Down:
         def chat(self, *_: object) -> dict:

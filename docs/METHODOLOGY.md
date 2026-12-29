@@ -3,7 +3,7 @@
 How EmissionGate turns usage into kWh and kgCO2e, how it values each intervention, and how it
 measures its own footprint.
 
-**Version 1.1** (26 December 2026). Every comment, check, ledger and prediction names it; the history is in §8.
+**Version 1.2** (29 December 2026). Every comment, check, ledger and prediction names it; the history is in §8.
 
 Every coefficient here comes from
 `src/emissiongate/data/factors/ccf_aws_f584c54_all.json`, which `scripts/extract_factors.py` extracts from
@@ -99,7 +99,9 @@ All savings are annual, location-based, and computed in `core/`. The sweep's cos
 customer's own price for the type in the region of the resource, from `prices.json`, and name its source and date. If a price is
 not known the saving is "unknown", and has no rank by cost. The demo uses synthetic list prices, labelled synthetic (ADR-0067).
 
-What a resource runs in a year is `sum(running) / hours × 8760` over the look-back window. A Multi-AZ database counts twice,
+What a resource runs in a year is `sum(running) / hours × 8760` over the last whole weeks of the look-back window, because a part of a week
+has too many or too few weekends. With less than a week it is all hours. `running` is the mean number in the hour and not rounded: one instance for 25 minutes is 0.417.
+The hours of a single machine begin with its first value, so it is taken to run on as since then. With less load than `thresholds.min_datapoints` hours there is no figure. A Multi-AZ database counts twice,
 as in §3d. An hour without a value for the load is no evidence: it does not count as a datapoint, and as active for a schedule.
 
 | Template | kWh saving | Notes |
@@ -306,7 +308,8 @@ same seed; tokens by model, cache hits, LLM calls, tool calls, repair attempts, 
 success rate.
 
 If the model runs on another machine, at a hosted endpoint or on a remote Ollama server, E does not include inference.
-The report then says "inference energy not measured", SCI is incomplete, and no payback ratio is given (ADR-0071).
+The report then says "inference energy not measured", SCI is incomplete, and no payback ratio is given (ADR-0071). The same holds for a
+run with `--resume` that took fixes of a stopped one: their energy is in that run's E.
 
 ## 6. Golden values (tests must match to 3 decimal places)
 
@@ -410,5 +413,6 @@ factors have their own version.
 
 | Version | Date | What changed |
 |---|---|---|
+| 1.2 | 29 Dec 2026 | the sweep on a customer's own data (§3): instance-hours of whole weeks, with a mean number of instances that is not rounded; no figure with too few hours. What the own footprint leaves out is named, and then there is no payback (§5). In the gate only hours with a known load count towards `min_datapoints`; from the same facts its figures are as in 1.1, so older runs can still be replayed. No figure of §6 changed |
 | 1.1 | 26 Dec 2026 | scope written down (§0); a range from the other published values (§3c, ADR-0042); prices from the customer's files (§3b); comparison after deploy (§3d) and with AWS's report (§4). A series must have the load of a GPU, and only its last 35 days count. No figure of §6 changed |
 | 1.0 | 24 Dec 2026 | as released with EmissionGate 0.3.0, which did not name it |

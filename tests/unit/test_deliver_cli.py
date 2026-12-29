@@ -30,7 +30,7 @@ def ready(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, d.Host
         init(self, *args, clock=lambda: d.NOW, **kw)  # type: ignore[arg-type, misc]
 
     monkeypatch.setattr(deliver.Deliverer, "__init__", with_clock)
-    for name in ("GITHUB_ACTIONS", "GITHUB_RUN_ID", "GITHUB_REPOSITORY"):
+    for name in ("CI", "GITHUB_ACTIONS", "GITHUB_RUN_ID", "GITHUB_REPOSITORY"):
         monkeypatch.delenv(name, raising=False)
     return folder, host
 
@@ -59,11 +59,36 @@ def test_in_actions_the_option_approves_nothing(
     folder, host = ready
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setenv("GITHUB_RUN_ID", "12")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
     said = _call(folder, "--approve", "--environment", "sweep")
     assert said.exit_code == 1 and "nobody approved" in said.output and host.calls == []
     host.approved = [Approval("ann", ("sweep",))]
     assert _call(folder, "--environment", "sweep").exit_code == 0
     assert "approved by `ann`" in host.pulls[0].body
+
+
+@pytest.mark.parametrize("attempt", ["2", ""])
+def test_the_approval_of_a_run_is_not_used_again(
+    ready: tuple[Path, d.Host], monkeypatch: pytest.MonkeyPatch, attempt: str
+) -> None:
+    """GitHub keeps the approvals when somebody starts the same run again."""
+    folder, host = ready
+    host.approved = [Approval("ann", ("sweep",))]
+    for name, value in {"ACTIONS": "true", "RUN_ID": "12", "RUN_ATTEMPT": attempt}.items():
+        monkeypatch.setenv(f"GITHUB_{name}", value)
+    said = _call(folder, "--environment", "sweep")
+    assert said.exit_code == 1 and host.calls == []
+    assert "start a new one" in " ".join(said.output.split())
+
+
+def test_another_ci_has_no_person_who_approves(
+    ready: tuple[Path, d.Host], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder, host = ready
+    monkeypatch.setenv("CI", "true")
+    said = _call(folder, "--approve")
+    assert said.exit_code == 1 and host.calls == []
+    assert "person in a terminal" in " ".join(said.output.split())
 
 
 def test_the_repository_must_be_named(ready: tuple[Path, d.Host]) -> None:

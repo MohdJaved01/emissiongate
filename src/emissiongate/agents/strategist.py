@@ -91,7 +91,7 @@ def _storage_tier(ctx: RunContext, f: iv.ResourceFacts, reasons: list[str]) -> O
     if f.resource.kind != "s3" or f.meta.get("lifecycle", True):
         return None
     if f.resource.storage_class not in WARM:
-        reasons.append("storage_tier: it is in a class for archives already")
+        reasons.append("storage_tier: it is not in a class that this change is for")
         return None
     opts = [
         ParamOption(name="transition_days", allowed=list(iv.STORAGE_TIER_DAYS)),

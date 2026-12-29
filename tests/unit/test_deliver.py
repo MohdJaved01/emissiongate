@@ -10,8 +10,9 @@ import deliveries as d
 import pytest
 
 from emissiongate.core import delivery
-from emissiongate.core.delivery import Opened
+from emissiongate.core.delivery import Marker, Opened
 from emissiongate.orchestrator import evidence
+from emissiongate.tools.scm import ScmError
 
 
 def test_an_approved_draft_becomes_one_pull_request(tmp_path: Path) -> None:
@@ -144,3 +145,35 @@ def test_the_record_can_be_read_as_json(tmp_path: Path) -> None:
     done = d.Case(tmp_path).deliver()
     doc = json.loads((done.run_dir / "delivery.json").read_text(encoding="utf-8"))
     assert doc["drafts"][0]["url"] == "https://x/1" and doc["repo"] == d.REPO
+
+
+def test_a_fix_waits_until_the_loads_are_of_what_it_is_now(tmp_path: Path) -> None:
+    """A type that was made smaller three weeks ago looks idle, by the loads from before."""
+    marker = Marker("envs", "web", "graviton", "aws_autoscaling_group.web")
+    name = delivery.branch("envs", "web", "graviton", marker.address)
+    for days, opened in ((34, False), (36, True)):
+        case = d.Case(tmp_path / str(days))
+        long_ago, closed = d.NOW - timedelta(days=90), d.NOW - timedelta(days=days)
+        body = delivery.write_marker(marker)
+        case.host.pulls = [Opened(7, name, "merged", long_ago, closed_at=closed, body=body)]
+        done = case.deliver()
+        assert (len(case.host.pulls) == 2) is opened
+        assert opened or "#7 changed it" in done.delivery.drafts[0].reason
+    other = d.Case(tmp_path / "other")
+    other.host.pulls = [Opened(7, name, "merged", long_ago, closed_at=d.NOW, body=body)]
+    assert other.deliver(d.draft("api")).delivery.drafts[0].outcome == "opened"
+
+
+def test_a_branch_that_someone_was_faster_on_does_not_stop_the_others(tmp_path: Path) -> None:
+    class Busy(d.Host):
+        def commit(self, branch: str, *more: object) -> str:
+            if "-web-" in branch:
+                raise ScmError("PUT envs/web.tf: HTTP 409", 409)
+            return super().commit(branch, *more)  # type: ignore[arg-type]
+
+    case = d.Case(tmp_path)
+    case.host = Busy(case.repo)
+    done = case.deliver(d.draft(), d.draft("api"))
+    outcomes = {x.candidate_id: x.outcome for x in done.delivery.drafts}
+    assert outcomes == {"web:rightsize": "skipped", "api:rightsize": "opened"}
+    assert done.exit_code == 0

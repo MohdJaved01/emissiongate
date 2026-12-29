@@ -221,7 +221,8 @@ class SciResult(Frozen):
     kg_co2e_per_accepted_recommendation: float | None
     payback_ratio_merged: float | None
     payback_ratio_proposed: float | None
-    inference_elsewhere: bool = False  # the model ran on another machine: E is without it
+    missing: list[Literal["inference", "earlier_run"]] = []  # what E is without: a model on
+    # another machine, or the fixes taken from a stopped run
 
 
 class RunManifest(Frozen):
@@ -263,6 +264,7 @@ class Delivered(Frozen):
     number: int | None = None
     url: str = ""
     kg_co2e_saved_yr: float | None = None  # proposed, never "saved": nobody merged it yet
+    ledger_event_id: int | None = None  # of the sweep's run
 
 
 class Delivery(Frozen):
@@ -295,6 +297,9 @@ class FeedbackRow(Frozen):
     created_at: datetime
     closed_at: datetime | None = None
     kg_co2e_saved_yr: float | None = None  # from the record of `deliver`; None: that is not here
+    data_origin: DataOrigin | None = None  # these three: where the figure is from
+    sweep_run_id: str = ""
+    ledger_event_id: int | None = None
 
 
 class PredictionRow(Frozen):
@@ -314,6 +319,7 @@ class Feedback(Frozen):
     run_id: str
     created_at: datetime
     repo: str
+    data_origin: DataOrigin | None = None  # of the two sums; None: no row has a figure
     rows: list[FeedbackRow]
     proposed_kg_co2e_yr: float  # of the rows that have a figure
     merged_kg_co2e_yr: float
@@ -799,7 +805,7 @@ class Score(Frozen):
 - 29 Dec 2026 (E11, ADR-0069): an advisory can be `by_hand`. `PredictedMachine.telemetry` is empty if only a file named by the address has its metrics.
 - 29 Dec 2026 (E11, ADR-0068): `Delivery` and `Feedback` are new, with their kinds of evidence. A draft has the names of the blobs it replaces (`base`), the addresses it is about and its figure with the ledger event. `RunManifest` has `policy_sha256`.
   A saving or a rank by cost can be `None`. In a metrics file `stored_gb` and `unattached_days` need `as_of`.
-- 29 Dec 2026 (E11, ADR-0071): `LlmCase` and `LlmLoad` are new, for the bake-off. `SciResult.inference_elsewhere` says that the model's energy is not in the figures.
+- 29 Dec 2026 (E11, ADR-0071): `LlmCase` and `LlmLoad` are new, for the bake-off. `SciResult.missing` says what is not in the figure: the energy of a model on another machine, or of a stopped runs.
 - 29 Dec 2026 (E10, ADR-0066): the reason `not_mergeable`. `base_sha` and `head_sha` are still the tip of the target branch and the last commit of the pull request. What was planned as the head is the result of merging the two: its tree is in the ledger event
   `git.merge_tree`, with both commits.
 - 29 Dec 2026 (E10, ADR-0065): `PilotSummary` and `Totals`, what `evidence summary --json` prints. Computed in `core/pilot.py`: `proposed…` are sums over the last result of each pull request, `merged…` over the result of its merged commit, `suggestions…` over all its

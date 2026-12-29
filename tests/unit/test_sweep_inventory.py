@@ -263,6 +263,25 @@ def test_the_size_is_that_of_the_same_hours_as_the_load(tmp_path: Path, collect:
     assert (facts["web"].resource.count, facts["web"].instance_hours_yr) == (2, 17_520.0)
 
 
+def test_a_year_is_made_of_whole_weeks(tmp_path: Path, collect: Collect) -> None:
+    """Three weeks and two days: 100 hours at work in each week, and the two days are at work too.
+    By hand: 100 / 168 of 8760 hours is 5214.286, and not (300 + 48) / 552 of them."""
+    running = [1] * 48 + ([1] * 100 + [0] * 68) * 3
+    start = "2026-09-10T00:00:00Z"
+    _metrics(tmp_path, "web", running=running, cpu=[0.1] * 552, hours=552, start=start)
+    facts, _ = collect(*_group())
+    assert facts["web"].instance_hours_yr == pytest.approx(5214.286, abs=0.001)
+
+
+def test_a_few_hours_give_no_figure(tmp_path: Path, collect: Collect, factors: Factors) -> None:
+    """Also if none ran in them: three hours of nothing do not make a year of it."""
+    for running in ([0] * 499, [2] * 499):
+        _metrics(tmp_path, "web", running=running, cpu=[0.1] * 499, start="2026-09-10T00:00:00Z")
+        facts, _ = collect(*_group())
+        with pytest.raises(ValueError, match="499 hourly datapoints"):
+            footprint(facts["web"], factors)
+
+
 def test_other_kinds_are_listed_and_their_names_count(tmp_path: Path, collect: Collect) -> None:
     """`web.json` could be the load of either, and nothing disappears without a word."""
     _metrics(tmp_path, "web")

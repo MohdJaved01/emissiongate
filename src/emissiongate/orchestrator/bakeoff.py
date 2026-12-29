@@ -22,6 +22,7 @@ from emissiongate.core.ledger import Ledger
 from emissiongate.core.policy import Policy
 from emissiongate.llm import calls, factory
 from emissiongate.llm.client import LLMTransport, Tier
+from emissiongate.orchestrator.budget import Budget, BudgetExceeded
 from emissiongate.orchestrator.measure import Tracker
 
 log = logging.getLogger(__name__)
@@ -106,10 +107,11 @@ def compare(
     cases: list[tuple[str, LlmCase]],
     ledger: Ledger,
     tracker: Tracker | None,
+    budget: Budget,
 ) -> BakeoffRow:
     """One model. `tracker` None: its energy cannot be measured here."""
     llm = factory.LLM(transport, small, large)
-    ctx = SimpleNamespace(llm=llm, ledger=ledger, budget=None, state="WARMING")
+    ctx = SimpleNamespace(llm=llm, ledger=ledger, budget=budget, state="WARMING")
     ask(ctx, cases[0][1])  # it is loaded into memory, which is not part of the comparison
     before = len(ledger.events())
     ctx.state = "COMPARING"
@@ -118,6 +120,7 @@ def compare(
     right = []
     try:
         for name, case in cases:
+            budget.check()
             right.append(ask(ctx, case))
             ledger.append(
                 state=ctx.state,
@@ -127,6 +130,9 @@ def compare(
                 model=small.model,
                 detail={"case": name, "right": right[-1]},
             )
+    except BudgetExceeded as exc:
+        ledger.append(state=ctx.state, kind="budget", detail={"ceiling": exc.ceiling})
+        raise BakeoffError(f"{small.model}: {exc}") from exc
     finally:
         spent = tracker.stop() if tracker else None
     asked = [e for e in ledger.events()[before:] if e.kind == "llm_call"]
@@ -191,24 +197,31 @@ def run(
         raise BakeoffError(str(exc)) from exc
     run_id = clock().strftime("%Y%m%dT%H%M%SZ")
     ledger = Ledger(out / run_id / "ledger.sqlite", f"bakeoff-{run_id}", clock)
-    rows = []
+    rows, failed = [], None
     try:
         for small, large in chosen:
             print_(f"{small.model}: {len(cases)} cases")
             tracker = None if factory.elsewhere(settings) else Tracker(settings.country_iso)
-            rows.append(compare(transport, small, large, cases, ledger, tracker))
+            budget = Budget(policy.ceilings)
+            rows.append(compare(transport, small, large, cases, ledger, tracker, budget))
+    except BakeoffError as exc:
+        failed = exc  # what the others did is kept, but nothing is chosen from a part
     finally:
         ledger.close()
-    best, why = rule.choose(rows)
+    if failed is not None and not rows:
+        raise failed
+    best, why = rule.choose(rows) if failed is None else (None, f"Not finished: {failed}")
     doc = {
         "cases": [name for name, _ in cases],
         "rows": [r.model_dump(mode="json") for r in rows],
-        "chosen": best.model if best else None,
+        "chosen": {"model": best.model, "think": best.think} if best else None,
         "why": why,
     }
     (out / f"{run_id}.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
     text = out / f"{run_id}.md"
     text.write_text(table(rows, why), encoding="utf-8", newline="\n")
+    if failed is not None:
+        raise BakeoffError(f"{failed} (what there is: {text})") from failed
     return text
 
 

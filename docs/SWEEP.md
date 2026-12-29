@@ -82,6 +82,8 @@ export EG_ESTATE_DIR=~/code/infra        # the directory that was planned, check
 emissiongate run --mode offline --plan-json ~/sweep-data/plan.json --approve
 ```
 
+Start it from a directory outside the repository. It reads no `.env` here and no `policy.yaml` next to you, only what you export, and it stops if metrics, prices or [providers](LOCAL.md) (`EG_TOFU_PLUGIN_DIR`) are inside the repository: anybody with a commit there could change them.
+
 It reads the code from the commit that is checked out, not from the disk, so a file that is not committed does not count. The repository's `.emissiongate/config.yml` applies as in the gate.
 
 Then open `runs/<run_id>/report.html`. It lists each resource without a figure, and the reason:
@@ -127,7 +129,7 @@ export GITHUB_TOKEN=...                               # contents and pull reques
 emissiongate deliver runs/<run_id> --repo OWNER/NAME --checkout ~/code/infra
 ```
 
-It lists what it will open and asks you. In GitHub Actions a person approves the job instead: put it in an [environment](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/reviewing-deployments) with required reviewers, and name that with `--environment`. The token also needs *Actions: read* then, to ask who approved.
+It lists what it will open and asks you. In GitHub Actions a person approves the job instead: put it in an [environment](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/reviewing-deployments) with required reviewers, and name that with `--environment`. The token also needs *Actions: read* then, to ask who approved. Somebody else than who started the job should: turn on *Prevent self-review*. If you start the same run again, nothing is opened, because GitHub keeps the old approval. Start a new one.
 Take the token of a GitHub App: GitHub starts no workflows, so also not the gate, on a pull request that `github.token` opened.
 
 It opens nothing, and says why, if
@@ -135,6 +137,8 @@ It opens nothing, and says why, if
 - the run is older than seven days, or was changed;
 - the planned directory, a module or the policy has changed on the default branch since the run;
 - a suppression covers the fix now;
+- the text of a draft does not show the whole change, for example because it is very long;
+- a fix for the same resource was merged in the last 35 days, because the loads are partly from before it;
 - a pull request for the same fix is open, or somebody closed one without merging it. To get that one again, reopen it.
 
 Each fix is one branch, `emissiongate/…`, and one pull request. It never merges, approves or pushes to a branch of yours. The record is `runs/<id>/delivery.json`, with [evidence](EVIDENCE.md) as for every run.
@@ -171,7 +175,7 @@ export EG_MODEL_LARGE=...                  # for choices
 
 It has to support JSON schemas and say how many tokens it used. The names, types and regions of your resources go there. Its energy is not measured, and the report says so.
 
-**To compare models**, run `emissiongate bakeoff --models gpt-oss:20b,qwen3.5:9b@off` in a clone of this repository. It asks each the same twelve questions and applies [our rule](adr/0013-gpt-oss-runtime-model.md). `@off` switches a model's reasoning off.
+**To compare models**, export the same variables, and run `emissiongate bakeoff --models gpt-oss:20b,qwen3.5:9b@off` in a clone of this repository. It asks each the same twelve questions and applies [our rule](adr/0013-gpt-oss-runtime-model.md). `@off` switches a model's reasoning off.
 
 ## Every week, in GitHub Actions
 
@@ -182,9 +186,9 @@ It has to support JSON schemas and say how many tokens it used. The names, types
 | `sweep` | makes the plan, asks CloudWatch for the loads, and runs the sweep | read your state and metrics; not write anything in GitHub |
 | `deliver` | waits for a person, then opens the drafts | write in GitHub; it has no access to your cloud |
 
-1. **Make the role** from [`sweep-role.tf`](../examples/aws/sweep-role.tf). It can read one state file and metrics, and nothing else. If your code has data sources, add what these read. Put its ARN in the repository's variable `EMISSIONGATE_SWEEP_ROLE`, and the region in `AWS_REGION`.
+1. **Make the role** from [`sweep-role.tf`](../examples/aws/sweep-role.tf). It can read one state file and metrics, and nothing else. Every workflow on your default branch that has `id-token: write` can use it. If your code has data sources, add what these read. Put its ARN in the repository's variable `EMISSIONGATE_SWEEP_ROLE`, and the region in `AWS_REGION`.
 2. **Copy the workflow** to `.github/workflows/`, and start it by hand once. The artefact `emissiongate-sweep-<number>` has the report and the drafts. If that is all you want, delete the job `deliver`.
-3. **To have them opened**, make the environment `emissiongate-sweep`. Give it required reviewers, and allow it only for the default branch. Then create a GitHub App with *Contents* and *Pull requests: write* and *Actions: read*, install it on this repository, and put its private key in a secret of the environment.
+3. **To have them opened**, make the environment `emissiongate-sweep`. Give it required reviewers, turn on *Prevent self-review*, and allow it only for the default branch. Then create a GitHub App with *Contents* and *Pull requests: write* and *Actions: read*, install it on this repository, and put its private key in a secret of the environment.
 4. **Allow it in the repository's file**, as [above](#open-the-pull-requests).
 
 Whoever approves should read the drafts in the artefact first. They approve all of them. To leave one out, add a [suppression](CONFIGURATION.md) and start the workflow again.

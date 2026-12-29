@@ -218,7 +218,7 @@ def test_what_a_model_writes_is_inert_and_labelled() -> None:
     outside = re.sub(r"(?s)(`{3,})diff.*?\n\1|(`+)[^`].*?\2", "", body)
     assert "Merge now" in outside and "<img" not in outside
     assert "@octocat" not in outside and "](https" not in outside and "#1 " not in outside
-    assert outside.count("written by a language model") == 2
+    assert outside.count("written by a language model") == 3  # both texts, and the footer
     # for programs too (Article 50(2) of the EU AI Act, docs/compliance/AI_GOVERNANCE.md)
     marked = re.findall(r"<!-- ai-generated:start -->(.*?)<!-- ai-generated:end -->", outside)
     assert len(marked) == 2 and all("Merge now" in m for m in marked)

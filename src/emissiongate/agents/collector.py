@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import re
 from collections import Counter
 from dataclasses import dataclass
@@ -25,7 +26,7 @@ from emissiongate.core.utilisation import summarise
 from emissiongate.tools import metrics
 
 log = logging.getLogger(__name__)
-HOURS_PER_YEAR = 8760.0
+HOURS_PER_YEAR, WEEK = 8760.0, 168
 GB_PER_TB = 1000.0  # decimal, as in METHODOLOGY G4 (500 GB = 0.5 TB)
 SCHEDULE = "aws_autoscaling_schedule"
 BUCKET, LIFECYCLE = "aws_s3_bucket", "aws_s3_bucket_lifecycle_configuration"
@@ -209,9 +210,13 @@ def _load(ctx: RunContext, f: Found, only: bool) -> tuple[dict | None, str | Non
 
 
 def _ran(tel: dict, window_days: int) -> tuple[int, float] | None:
-    """(the most instances at one time, instance-hours in a year), as in the look-back period."""
+    """(the most instances at one time, instance-hours in a year), as in the look-back period. The
+    hours are of whole weeks: a part of a week has too many or too few weekends."""
     running = (tel["running"] or [])[-window_days * 24 :]
-    return (max(running), sum(running) / len(running) * HOURS_PER_YEAR) if running else None
+    if not running:
+        return None
+    weeks = running[-(len(running) // WEEK * WEEK) :] if len(running) >= WEEK else running
+    return math.ceil(max(running)), sum(weeks) / len(weeks) * HOURS_PER_YEAR
 
 
 def _facts(

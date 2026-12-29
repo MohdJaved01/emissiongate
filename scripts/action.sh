@@ -412,6 +412,7 @@ deliver() {
   need RESTRICT_EGRESS 'true|false' "restrict-egress must be true or false"
   need ENVIRONMENT '[A-Za-z0-9_][A-Za-z0-9_. -]*' "deliver needs environment, whose reviewers approved this job"
   need GITHUB_RUN_ID '[0-9]+' "deliver runs in GitHub Actions"
+  need GITHUB_RUN_ATTEMPT 1 "a run that is started again has its old approval: start a new one"
   [ -n "${GITHUB_TOKEN:-}" ] || fail "deliver needs github-token, best of a GitHub App"
   local estate source runs run img code=0 ca=() org=()
   checkout "${TARGET:?}"
@@ -437,7 +438,8 @@ deliver() {
   fi
   said docker run "${locked[@]}" ${network[@]+"${network[@]}"} -v "$estate:/estate:ro" -v "$source:/in:ro" \
     -v "$work/out:/work" ${ca[@]+"${ca[@]}"} ${org[@]+"${org[@]}"} \
-    -e GITHUB_TOKEN -e "GITHUB_API_URL=$api_url" -e GITHUB_ACTIONS=true -e GITHUB_RUN_ID -e EG_DATA_ORIGIN -e EG_LOG \
+    -e GITHUB_TOKEN -e "GITHUB_API_URL=$api_url" -e GITHUB_ACTIONS=true -e GITHUB_RUN_ID -e GITHUB_RUN_ATTEMPT \
+    -e EG_DATA_ORIGIN -e EG_LOG \
     -e "EG_IMAGE=$img" "$img" \
     deliver "/in/$run" --repo "${GITHUB_REPOSITORY:?}" --checkout /estate --environment "$ENVIRONMENT" || code=$?
   "$here/collect.sh" "$work/out/runs" "$evidence"

@@ -22,7 +22,9 @@ Nobody could make these files either, except by writing a program. The roadmap o
 - **What was not measured is not guessed.**
   - The number of instances of an Auto Scaling group comes from `GroupInServiceInstances`, which the customer has to switch on. Without it there is no file.
   - A single machine sends nothing while it is off, so an hour without data after the first one with data counts as off.
-  - An hour without a load is unknown. A machine with a GPU has a load only if both are known.
+  - An hour without a load is unknown. A machine with a GPU has a load only if both are known, and several machines only if all that ran have one.
+  - Hours in which none ran count. So a group that worked one hour in four has a quarter of the hours in a year.
+  - A storage class counts only if the bucket still sends its size. An old size is history.
   - An answer that is not complete, or a load above 100%, stops the import, and no file is written.
 - **What is in a module gets a figure and no pull request.** The sweep names the best change and its saving, and says why somebody has to make it by hand. The code of a module may be used elsewhere, also by other repositories.
   The same holds for instances that differ but share their code, and for two resources of one name.
@@ -32,7 +34,7 @@ Nobody could make these files either, except by writing a program. The roadmap o
 - With loads for modules the gate's figures get narrower, and they can be compared after deploy (`calibrate`).
 - If the instances of one `count` start to differ, they are looked up one by one, and their load is assumed until the metrics are fetched again.
 - Azure Monitor and Google Cloud Monitoring wait until the engine has factors for these clouds.
-- The hour a machine was started or stopped in counts as a whole one. The number of a group is its mean of the hour, rounded.
+- The hour a machine was started or stopped in counts as a whole one. The number of a group is its mean of the hour, not rounded: one instance for 25 minutes in each hour would otherwise be none at all.
 
 ## Alternatives
 

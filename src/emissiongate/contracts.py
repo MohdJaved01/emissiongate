@@ -194,6 +194,7 @@ class Delivered(Frozen):
     number: int | None = None
     url: str = ""
     kg_co2e_saved_yr: float | None = None  # proposed, never "saved": nobody merged it yet
+    ledger_event_id: int | None = None  # of the sweep, for that figure
 
 
 class Delivery(Frozen):
@@ -226,6 +227,9 @@ class FeedbackRow(Frozen):
     created_at: datetime
     closed_at: datetime | None = None
     kg_co2e_saved_yr: float | None = None  # from the record of `deliver`; None: that is not here
+    data_origin: DataOrigin | None = None  # of the figure, and the run and event that it is from
+    sweep_run_id: str = ""
+    ledger_event_id: int | None = None
 
 
 class PredictionRow(Frozen):
@@ -245,6 +249,7 @@ class Feedback(Frozen):
     run_id: str
     created_at: datetime
     repo: str
+    data_origin: DataOrigin | None = None  # of the two sums; None: no row has a figure
     rows: list[FeedbackRow]
     proposed_kg_co2e_yr: float  # of the rows that have a figure
     merged_kg_co2e_yr: float
@@ -292,7 +297,8 @@ class SciResult(Frozen):
     kg_co2e_per_accepted_recommendation: float | None
     payback_ratio_merged: float | None
     payback_ratio_proposed: float | None
-    inference_elsewhere: bool = False  # the model ran on another machine: E is without it
+    # What E is without: a model on another machine, or the stopped run whose fixes were taken.
+    missing: list[Literal["inference", "earlier_run"]] = Field(default_factory=list)
 
 
 class CodeRef(Frozen):

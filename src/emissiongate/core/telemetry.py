@@ -18,7 +18,7 @@ from emissiongate.contracts import MetricQuery, MetricsIndex
 
 MAX_FILE = 240  # with `.json`, below what file systems take
 QUERIES_MAX = 500  # in one GetMetricData request
-HOUR = timedelta(hours=1)
+HOUR, DAY = timedelta(hours=1), timedelta(days=1)
 BYTES_PER_GB = 1e9  # decimal, as in METHODOLOGY G4
 NAME = re.compile(r"[A-Za-z0-9-]{1,240}")
 # S3's StorageType -> the class that its objects are in. What S3 adds to an object is not in it.
@@ -259,8 +259,11 @@ def _together(
     begins = min((t for p in instances.values() for t in p.get("cpu", {})), default=end)
     known: dict[str, dict[datetime, list[tuple[float, float]]]] = {"cpu": {}, "gpu": {}}
     for parts in instances.values():
+        # A class that is empty now sends nothing more. Its last size is history.
+        sizes = [t for name, p in parts.items() if name.startswith("stored:") for t in p]
+        newest = max(sizes, default=end)
         for name, points in parts.items():
-            if name.startswith("stored:") and points:
+            if name.startswith("stored:") and points and newest - max(points) <= DAY:
                 latest = max(points)
                 klass = STORED.get(name.removeprefix("stored:"))
                 if klass is None:
@@ -286,7 +289,8 @@ def _together(
     for name, hours in known.items():
         for t, pairs in hours.items():
             weight = sum(w for _, w in pairs)
-            if weight:
+            # The load of some of them says nothing about the others.
+            if weight and math.isclose(weight, out.running.get(t, weight)):
                 getattr(out, name)[t] = sum(v * w for v, w in pairs) / weight
     return out
 
@@ -318,6 +322,11 @@ def prometheus(docs: Iterable[Any]) -> dict[tuple[str, str], Hourly]:
     return out
 
 
+def _count(x: float) -> float:
+    """The mean number in an hour: a group that starts one for 25 minutes ran 0.417."""
+    return round(x) if abs(x - round(x)) < 1e-6 else round(x, 6)
+
+
 def document(h: Hourly, address: str, project: str, synthetic: bool) -> dict | str:
     """The file, or why there is none. It has the latest hours without a gap in the number of
     instances; a load that is not known stays unknown."""
@@ -330,11 +339,12 @@ def document(h: Hourly, address: str, project: str, synthetic: bool) -> dict | s
             "stored_gb": dict(sorted(h.stored_gb.items())),
             "as_of": _iso(h.as_of),
         }
-    if not h.cpu:
+    if not h.cpu and (not h.running or any(h.running.values())):
         return "it is not known how busy it was, or how many instances ran"
-    first, last = min(h.cpu), max(max(h.cpu), max(h.running, default=max(h.cpu)))
     if not h.running:
         return "it is not known how many instances ran"
+    # Hours in which none ran count too: without them the year has too many.
+    first, last = min([*h.cpu, *h.running]), max([*h.cpu, *h.running])
     hours = [first + i * HOUR for i in range(round((last - first) / HOUR) + 1)]
     unknown = [i for i, t in enumerate(hours) if t not in h.running]
     hours = hours[unknown[-1] + 1 :] if unknown else hours
@@ -345,12 +355,12 @@ def document(h: Hourly, address: str, project: str, synthetic: bool) -> dict | s
     out |= {
         "start": _iso(hours[0]),
         "interval_hours": 1,
-        "running": [int(h.running[t] + 0.5) for t in hours],
+        "running": [_count(h.running[t]) for t in hours],
         "cpu": cpu,
     }
     out |= {"gpu": [gpu.get(t) for t in hours]} if gpu else {}
     if h.requests:
         if any(t not in h.requests for t in hours):
             return "its requests are not known for every hour"
-        out["requests"] = [int(h.requests[t]) for t in hours]
+        out["requests"] = [math.ceil(h.requests[t]) for t in hours]
     return out

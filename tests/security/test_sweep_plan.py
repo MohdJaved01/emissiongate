@@ -8,8 +8,10 @@ from pathlib import Path
 
 import plandocs as d
 import pytest
+import typer
 from sweeprepo import HOURS, commit, metrics_file
 
+from emissiongate import cli
 from emissiongate.config import load_settings
 from emissiongate.core import telemetry
 from emissiongate.core.factors import Factors
@@ -191,3 +193,29 @@ def test_the_report_shows_text_of_a_customer_as_text() -> None:
     evil = "<img src=x onerror=alert(1)>"
     page = env(True).from_string("{{ x }}").render(x=evil)
     assert "<img" not in page and "&lt;img" in page
+
+
+def test_a_repository_cannot_configure_the_sweep_that_looks_at_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A committed `.env` could name a program for OpenTofu, a committed policy.yaml allow a model
+    anywhere (B9.14)."""
+    repo, data = tmp_path / "code", tmp_path / "data"
+    repo.mkdir()
+    data.mkdir()
+    (repo / ".env").write_text("EG_TOFU_BIN=./evil\nEG_LLM_PROVIDER=openai_compat\n", "utf-8")
+    (repo / "policy.yaml").write_text("llm: {providers: [openai_compat]}\n", encoding="utf-8")
+    commit(repo, ".env", "policy.yaml")
+    monkeypatch.chdir(repo)
+    for name in ("EG_TOFU_BIN", "EG_LLM_PROVIDER", "EG_POLICY", "EG_DATA_DIR"):
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("EG_ESTATE_DIR", str(repo))
+    monkeypatch.setenv("EG_DATA_DIR", str(data))
+    monkeypatch.setenv("EG_TOFU_PLUGIN_DIR", str(tmp_path / "mirror"))
+    s = cli._own_settings(customer=True)
+    assert (s.tofu_bin, s.llm_provider) == ("tofu", "ollama")
+    assert repo not in s.policy_path.parents and s.model_small  # the package's defaults
+    monkeypatch.setenv("EG_DATA_DIR", str(repo / "data"))
+    with pytest.raises(typer.Exit):
+        cli._own_settings(customer=True)

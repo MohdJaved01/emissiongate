@@ -32,7 +32,7 @@ All three exit with 0 if everything is in order, 1 if something was changed or d
 In a run of the gate, an added file is found too. The directory of a sweep, `calibrate` or `reconcile` can hold other files of yours, so there it is not.
 
 `--replay` computes every figure, the status and the comment again from `inputs.json`, and they must be exactly the same. It also judges
-again, by the policy of the run, whether whoever accepted was allowed to. It needs the same factors and methodology. If yours
+again, by the policy of the run, whether whoever accepted was allowed to. It needs the same factors and a methodology that agrees for the gate, as 1.1 and 1.2 do. If yours
 differ, it says which image to use:
 
 ```bash

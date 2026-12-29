@@ -66,7 +66,7 @@ class GitHubFixes(Rest):
             url=_said(item["html_url"]),
         )
 
-    def _pulls(self, **params: str) -> Iterator[Opened | None]:
+    def _pulls(self, **params: str) -> Iterator[dict]:
         """Page by page, so that who reads can stop."""
         path = f"/repos/{self.repo}/pulls"
         for page in range(1, MAX_PAGES + 1):
@@ -74,7 +74,7 @@ class GitHubFixes(Rest):
             items = self._request("GET", path, params=asked).json()
             if not isinstance(items, list):
                 raise TypeError
-            yield from (self._opened(x) for x in items)
+            yield from items
             if len(items) < 100:
                 return
         raise ScmError(f"GET {path}: more than {MAX_PAGES} pages", code="incomplete")
@@ -82,22 +82,23 @@ class GitHubFixes(Rest):
     @_understood
     def pulls_of(self, branch: str) -> list[Opened]:
         owner = self.repo.split("/")[0]
-        found = self._pulls(state="all", head=f"{owner}:{branch}")
+        found = map(self._opened, self._pulls(state="all", head=f"{owner}:{branch}"))
         return [o for o in found if o is not None and o.branch == branch]
 
     @_understood
     def ours(self, since: datetime) -> list[Opened]:
         found: dict[int, Opened] = {}
-        for o in self._pulls(state="open"):
+        for x in self._pulls(state="open"):
+            o = self._opened(x)
             if o is not None and o.branch.startswith(PREFIX):
                 found[o.number] = o
-        newest_first = {"state": "all", "sort": "created", "direction": "desc"}
-        for o in self._pulls(**newest_first):
-            if o is None:
-                continue
-            if o.created_at < since:
+        for x in self._pulls(state="closed", sort="updated", direction="desc"):
+            if _time(x["updated_at"]) < since:  # nothing after it was opened or closed since
                 break
-            if o.branch.startswith(PREFIX):
+            o = self._opened(x)
+            if o is None or not o.branch.startswith(PREFIX):
+                continue
+            if max(o.created_at, o.closed_at or o.created_at) >= since:
                 found[o.number] = o
         return [found[n] for n in sorted(found)]
 
@@ -113,6 +114,17 @@ class GitHubFixes(Rest):
             if f.get("previous_filename"):
                 out[_said(f["previous_filename"])] = None
         return out
+
+    @_understood
+    def blob(self, branch: str, path: str) -> str | None:
+        where = f"/repos/{self.repo}/contents/{quote(path)}"
+        try:
+            found = self._request("GET", where, params={"ref": f"refs/heads/{branch}"}).json()
+        except ScmError as exc:
+            if exc.status == 404:
+                return None
+            raise
+        return _said(found["sha"])
 
     @_understood
     def approvals(self, run: str) -> list[Approval]:
@@ -161,8 +173,9 @@ class GitHubFixes(Rest):
         return sorted(kept, key=lambda k: -k.id)
 
     @_understood
-    def event_of(self, run: int) -> str:
-        return _said(self._request("GET", f"/repos/{self.repo}/actions/runs/{run}").json()["event"])
+    def origin_of(self, run: int) -> tuple[str, str]:
+        found = self._request("GET", f"/repos/{self.repo}/actions/runs/{run}").json()
+        return _said(found["event"]), _said(found["path"]).partition("@")[0]
 
     def download(self, artefact: int) -> bytes:
         """GitHub answers with an address at its storage. The token does not go there."""

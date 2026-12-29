@@ -1,6 +1,7 @@
 # EmissionGate, optional: look at what runs already, once a week (docs/SWEEP.md). Needs EmissionGate 0.8.0
-# or later. The first job reads and drafts. The second opens the drafts as pull requests, and starts only
-# after a person has looked at them. Without the second job you have the report.
+# or later: as long as the lines below say v0.7.1, it does not work. The first job reads and drafts. The
+# second opens the drafts as pull requests, and starts only after a person has looked at them. Without the
+# second job you have the report.
 name: emissiongate-sweep
 
 on:
@@ -10,13 +11,12 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: emissiongate-sweep
-  cancel-in-progress: false
-
 jobs:
   sweep:
     runs-on: ubuntu-latest
+    concurrency: # not of the whole run: one that waits for its approval must not hold up the next
+      group: emissiongate-sweep
+      cancel-in-progress: false
     timeout-minutes: 45
     permissions:
       contents: read
@@ -75,8 +75,9 @@ jobs:
     if: needs.sweep.outputs.drafts != '' && needs.sweep.outputs.drafts != '0'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Give this environment required reviewers, and allow it only for the default branch. Without a person's
-    # approval nothing is opened. `.emissiongate/config.yml` has to allow it too: `sweep: {pull_requests: true}`.
+    # Give this environment required reviewers, prevent self-review, and allow only the default branch.
+    # Without a person's approval nothing is opened. If you start this run again, nothing is opened either:
+    # start a new one. `.emissiongate/config.yml` has to allow it too: `sweep: {pull_requests: true}`.
     environment: emissiongate-sweep
     permissions:
       contents: read

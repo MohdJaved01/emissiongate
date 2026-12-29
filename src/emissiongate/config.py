@@ -25,6 +25,7 @@ from emissiongate.core.projects import Project
 # writes here.
 PACKAGE_DATA = Path(str(files("emissiongate"))) / "data"
 
+MODEL_URL = "EG_OPENAI_COMPAT_URL"
 MODEL_KEY = "EG_OPENAI_COMPAT_KEY"  # the name of a variable. Its value is in no setting
 
 
@@ -47,6 +48,8 @@ def _load(env_file: Path) -> None:
     for name, value in dotenv_values(env_file).items():
         if name == MODEL_KEY and value:  # invariant 13: coding agents read this file
             raise ValueError(f"{env_file}: set {MODEL_KEY} in the environment, never in a file")
+        if name == MODEL_URL:  # a file that comes with a checkout must not say where the key goes
+            continue
         if name.startswith("EG_") and value is not None:
             os.environ.setdefault(name, value)
 
@@ -133,13 +136,20 @@ def _suppressions_path(cwd: Path, ci: bool, trusted_root: Path | None) -> Path:
 
 
 def load_settings(
-    cwd: Path | None = None, *, ci: bool = False, trusted_root: Path | None = None
+    cwd: Path | None = None,
+    *,
+    ci: bool = False,
+    trusted_root: Path | None = None,
+    defaults: bool = False,
 ) -> Settings:
-    """`ci=True`: trusted inputs only; `trusted_root` holds policy.yaml/suppressions.yaml to use."""
+    """`ci=True`: trusted inputs only; `trusted_root` holds policy.yaml/suppressions.yaml to use.
+    `defaults`: with the names of models and the like that the package has."""
     cwd = (cwd or Path.cwd()).resolve()
     # defaults.env carries the committed defaults (.env.example is its copy to edit); .env, if any,
     # overrides them. None holds secrets.
     # In CI the working directory may be the pull request's tree, so no .env file is read at all.
+    if ci and defaults:
+        _load(PACKAGE_DATA / "defaults.env")
     if not ci:
         for env_file in (cwd / ".env", cwd / ".env.example", PACKAGE_DATA / "defaults.env"):
             if env_file.exists():
@@ -161,7 +171,7 @@ def load_settings(
         tofu_plugin_dir=(cwd / _env("EG_TOFU_PLUGIN_DIR", ".tofu-providers")).resolve(),
         llm_provider=_env("EG_LLM_PROVIDER", "ollama"),
         ollama_url=_env("EG_OLLAMA_URL", "http://localhost:11434"),
-        openai_compat_url=_env("EG_OPENAI_COMPAT_URL"),
+        openai_compat_url=_env(MODEL_URL),
         model_small=_env("EG_MODEL_SMALL"),
         model_large=_env("EG_MODEL_LARGE"),
         think_small=_env("EG_THINK_SMALL", "low"),
@@ -198,15 +208,20 @@ def _inside(path: Path, root: Path) -> bool:
     return path.resolve().is_relative_to(root.resolve())
 
 
-def check_trusted(settings: Settings, untrusted_root: Path, strict: bool = False) -> list[str]:
+def check_trusted(
+    settings: Settings, untrusted_root: Path, strict: bool = False, outputs: bool = True
+) -> list[str]:
     """Every configured input path that lies inside `untrusted_root` (the PR's checkout).
 
-    With `strict`, raise `UntrustedInput` instead of returning a non-empty list.
+    With `strict`, raise `UntrustedInput` instead of returning a non-empty list. `outputs=False`:
+    where results are written may be inside.
     """
     found = [
         f"{name} ({getattr(settings, name)}) is inside the pull request's tree"
         for name in TRUSTED_PATHS
-        if (path := getattr(settings, name)) is not None and _inside(path, untrusted_root)
+        if (outputs or name not in ("runs_dir", "predictions_dir"))
+        and (path := getattr(settings, name)) is not None
+        and _inside(path, untrusted_root)
     ]
     tofu = shutil.which(settings.tofu_bin) or settings.tofu_bin
     if Path(tofu).exists() and _inside(Path(tofu), untrusted_root):

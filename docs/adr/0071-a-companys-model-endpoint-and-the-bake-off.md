@@ -16,7 +16,8 @@ ADR-0013 was never built either, so `gpt-oss:20b` is the default without evidenc
 
 - **`EG_LLM_PROVIDER=openai_compat`** sends the same prompts to `EG_OPENAI_COMPAT_URL`. Everything around the call stays: allowed options, schema, one second try, the rules when it fails, the ledger, the budget.
 - **Off until the policy allows both** the provider (`llm.providers`) and the host (`llm.hosts`). The default allows neither.
-- **The key comes only from the environment**, `EG_OPENAI_COMPAT_KEY`. If it is in a `.env` file, the program stops. It is sent only by https or to this machine, and no redirect is followed. No setting, error, report or ledger has it.
+- **The key and the address come only from the environment**, `EG_OPENAI_COMPAT_KEY` and `EG_OPENAI_COMPAT_URL`. If the key is in a `.env` file, the program stops. An address there is ignored: the file may come with somebody's code, and would say where the key goes. It is sent only by https or to this machine, and no redirect is followed. No setting, error, report or ledger has it.
+- **For a customer's code no `.env` and no policy.yaml of the current directory is read at all**, by the sweep and the bake-off. Such a file could also name the program that runs as OpenTofu. The policy of the repository's default branch has a say as well: if it does not allow the model, none is asked.
 - **An answer without token counts is not used**, because the ledger and the budget need them.
 - **Its energy is not measured, and the report says so.** The run's own footprint is then marked as incomplete, and there is no payback ratio, which would look too good. The same now holds for an Ollama server on another machine.
 
@@ -25,7 +26,8 @@ ADR-0013 was never built either, so `gpt-oss:20b` is the default without evidenc
 - **`emissiongate bakeoff`** asks each model the twelve questions in `fixtures/llm_cases/`, with the prompts of a real run: six choices, three repairs, three texts. Everything in them is made up. A person runs it, because it needs a model.
 - **It covers only calls that exist.** The plan for M1.5 also had two classifications and a trap. The sweep asks no model for either: rules decide them.
 - **The rule of ADR-0013 stays, and code applies it**: at least 95% valid answers at once and 90% right ones, then the least energy per case. With twelve questions, 95% means all of them.
-- **If the energy of a model that qualifies is not known**, as with a hosted one, the rule does not choose. A person does.
+- **If the energy of a model that qualifies is not known**, as with a hosted one, the rule does not choose. A person does. A figure that is estimated, and not measured, is enough for the comparison; the table says which it is.
+- **Each model has the limits of the policy.** If one of them cannot finish, the others' results are kept and nothing is chosen.
 
 ## Consequences
 

@@ -33,7 +33,7 @@ def _archive(files: dict[str, bytes]) -> bytes:
     return out.getvalue()
 
 
-def _kept(tmp_path: Path, **changes: object) -> bytes:
+def _kept(tmp_path: Path, status: str = "pass", **changes: object) -> bytes:
     """What `publish` keeps, as an archive: a run with the evaluation beside it."""
     s = d.settings(tmp_path)
     made = GatePrediction.model_validate(
@@ -53,7 +53,7 @@ def _kept(tmp_path: Path, **changes: object) -> bytes:
     ledger.append(state="DONE", kind="decision")
     (run_dir / "evaluation").mkdir()
     evidence.write(run_dir / "evaluation" / "prediction.json", made)
-    evidence.seal(ledger, "publish", s, d.NOW, About("pass"))
+    evidence.seal(ledger, "publish", s, d.NOW, About(status))
     files = [p for p in run_dir.rglob("*") if p.is_file()]
     return _archive({p.relative_to(run_dir.parent).as_posix(): p.read_bytes() for p in files})
 
@@ -98,6 +98,27 @@ def test_an_artefact_of_another_workflow_is_not_believed(tmp_path: Path) -> None
     branch's, and GitHub says what started it."""
     row = _fetch(tmp_path, _host(_kept(tmp_path), event="pull_request"))
     assert row.status == "no_prediction" and not (tmp_path / "got").exists()
+
+
+def test_only_the_publish_workflow_is_believed(tmp_path: Path) -> None:
+    """Another workflow that follows a run may work with what a pull request wrote."""
+    host = _host(_kept(tmp_path))
+    host.workflow = ".github/workflows/something-else.yml"
+    assert _fetch(tmp_path, host).status == "no_prediction"
+
+
+@pytest.mark.parametrize("status", ["refused", "not_evaluated", "failed"])
+def test_what_publish_refused_is_not_taken(tmp_path: Path, status: str) -> None:
+    """It keeps what it refused, as evidence."""
+    row = _fetch(tmp_path, _host(_kept(tmp_path, status)))
+    assert row.status == "no_prediction" and not (tmp_path / "got").exists()
+
+
+def test_a_broken_archive_is_only_that_ones_problem(tmp_path: Path) -> None:
+    good = _kept(tmp_path)
+    middle = len(good) // 3
+    for bad in (good[:-30], good[:middle] + b"\0" * 40 + good[middle + 40 :]):
+        assert _fetch(tmp_path, _host(bad)).status == "unusable"
 
 
 def test_an_expired_one_is_said_to_be(tmp_path: Path) -> None:

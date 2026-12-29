@@ -611,6 +611,7 @@ def _swept(tmp: Path, *runs: str) -> dict[str, str]:
         "SWEEP_RUN": (tmp / "swept").as_posix(),
         "ENVIRONMENT": "emissiongate-sweep",
         "GITHUB_RUN_ID": "7",
+        "GITHUB_RUN_ATTEMPT": "1",
         "GITHUB_TOKEN": "synthetic-token",
     }
 
@@ -632,7 +633,8 @@ def test_deliver_never_puts_the_token_on_a_command_line(tmp_path: Path) -> None:
     assert not [c for c in _calls(tmp_path) if "synthetic-token" in c]
     (call,) = [c for c in _calls(tmp_path) if " deliver /in/r1 " in c]
     assert "--checkout /estate --environment emissiongate-sweep" in call
-    assert "-e GITHUB_ACTIONS=true -e GITHUB_RUN_ID" in call and "--approve" not in call
+    assert "-e GITHUB_ACTIONS=true -e GITHUB_RUN_ID -e GITHUB_RUN_ATTEMPT" in call
+    assert "--approve" not in call
     assert ":/estate:ro" in call and ":/in:ro" in call
 
 
@@ -642,6 +644,8 @@ def test_deliver_never_puts_the_token_on_a_command_line(tmp_path: Path) -> None:
         ({"ENVIRONMENT": ""}, "whose reviewers approved"),
         ({"GITHUB_TOKEN": ""}, "needs github-token"),
         ({"GITHUB_RUN_ID": "x"}, "GitHub Actions"),
+        ({"GITHUB_RUN_ATTEMPT": "2"}, "start a new one"),
+        ({"GITHUB_RUN_ATTEMPT": ""}, "start a new one"),
         ({"SWEEP_RUN": "/no/such"}, "sweep-run is missing"),
     ],
 )

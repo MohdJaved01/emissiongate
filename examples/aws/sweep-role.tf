@@ -5,7 +5,9 @@
 variable "subject" {
   type        = string
   description = <<-EOT
-    The `sub` claim of GitHub's token for this workflow, in full. For a repository that has the old form:
+    The `sub` claim of GitHub's token, in full. It names the repository and the branch, not the workflow: any
+    workflow on that branch that may ask for a token can use this role, and read the state.
+    For a repository that has the old form:
     `repo:OWNER/REPO:ref:refs/heads/main`. Repositories made after 15 July 2026 have the ids in it too:
     `repo:OWNER@OWNER_ID/REPO@REPO_ID:ref:refs/heads/main`.
   EOT

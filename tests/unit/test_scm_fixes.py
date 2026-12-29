@@ -33,6 +33,7 @@ def _pull(number: int, **changes: object) -> dict:
         "merged_at": None,
         "closed_at": None,
         "created_at": "2026-10-05T10:00:00Z",
+        "updated_at": "2026-10-05T12:00:00Z",
         "labels": [{"name": "b"}, {"name": "a"}],
         "head": {"ref": BRANCH, "sha": SHA, "repo": {"full_name": "Example/Infra"}},
         "html_url": f"https://example.invalid/{number}",
@@ -51,17 +52,23 @@ def test_a_branch_that_is_not_there_is_none(host: GitHubFixes) -> None:
 
 
 @respx.mock
-def test_ours_are_the_open_ones_and_the_new_ones(host: GitHubFixes) -> None:
+def test_ours_are_the_open_ones_and_those_of_the_time_asked_for(host: GitHubFixes) -> None:
     other = {"ref": "feature", "sha": SHA, "repo": {"full_name": REPO}}
     old = _pull(1, created_at="2026-01-01T00:00:00Z")
     new = _pull(3, state="closed", closed_at="2026-10-05T11:00:00Z")
+    closed = {"state": "closed", "created_at": "2026-01-01T00:00:00Z"}
+    merged = _pull(5, **closed, closed_at="2026-10-04T11:00:00Z")  # opened long before
+    talked = _pull(6, **closed, closed_at="2026-02-01T00:00:00Z")  # somebody wrote a comment
+    before = _pull(7, **closed, updated_at="2026-02-01T00:00:00Z")
 
     def answer(request: httpx.Request) -> httpx.Response:
         opened = request.url.params["state"] == "open"
-        return httpx.Response(200, json=[old] if opened else [_pull(4, head=other), new, old])
+        return httpx.Response(
+            200, json=[old] if opened else [_pull(4, head=other), new, merged, talked, before]
+        )
 
     respx.get(f"{AT}/pulls").mock(side_effect=answer)
-    assert [p.number for p in host.ours(datetime(2026, 9, 29, tzinfo=UTC))] == [1, 3]
+    assert [p.number for p in host.ours(datetime(2026, 9, 29, tzinfo=UTC))] == [1, 3, 5]
 
 
 @respx.mock

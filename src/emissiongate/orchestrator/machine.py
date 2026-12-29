@@ -158,6 +158,7 @@ class Machine:
         self._tree: code.Tree | None = None  # of a customer's code
         self._project = Project()
         self._code: CodeRef | None = None
+        self._taken = 0  # fixes of an earlier run
         self.origin = settings.data_origin or "synthetic"
         if plan is not None and settings.data_origin is None:
             raise ValueError("with a plan, say whose data it is: EG_DATA_ORIGIN")
@@ -222,7 +223,6 @@ class Machine:
         strategy = strategist.Strategy()
         facts: list = []
         skipped: list = []
-        taken = 0
         stack = ExitStack()  # what is open until the run ends
         try:
             self._transition(ctx, "COLLECTING")
@@ -249,13 +249,14 @@ class Machine:
             self._transition(
                 ctx, "DELIVERING", {"candidates": [c.candidate_id for c in strategy.candidates]}
             )
+            tools = tf.identity(ctx.tofu)
             for cand in strategy.candidates:
                 ctx.budget.check()
                 if not ctx.budget.pr_slot():
                     self.progress("budget", {"reason": "max_prs_per_run"})
                     break
                 resource = strategy.facts[cand.resource_id].resource
-                key = resume.key(ctx, cand, resource, self._code, self._models())
+                key = resume.key(ctx, cand, resource, self._code, self._models(), tools)
                 got = resume.taken(ctx, self.earlier, key, cand) if self.earlier else None
                 if got is None:
                     if (ws := self._workspace(ctx, stack)) is None:
@@ -264,7 +265,7 @@ class Machine:
                     said = None
                 else:
                     v, decided_by, said = got
-                    taken += 1
+                    self._taken += 1
                 validations.append(v)
                 valuation = strategist.revalue(ctx, strategy, v.decision)
                 if v.ok:
@@ -280,7 +281,9 @@ class Machine:
                 self.progress("validated", {"candidate": cand, "validation": v, "row": row})
             if self.earlier:
                 n = len(self.earlier.finished)
-                ctx.notes.append(f"{taken} of {n} finished fixes are from {self.earlier.run_id}")
+                ctx.notes.append(
+                    f"{self._taken} of {n} finished fixes are from {self.earlier.run_id}"
+                )
             self._transition(ctx, "DONE")
         except BudgetExceeded as exc:
             final_state = "BUDGET_STOPPED"
@@ -398,12 +401,26 @@ class Machine:
             self.settings, gitrefs.toplevel(where), tree.commit, tmp, ctx.ledger, ctx.state
         )
         ctx.budget = Budget(ctx.policy.ceilings)
+        self._ask_no_model_that_the_repository_forbids(ctx)
         self._project = next(
             (p for p in s.projects if p.dir == tree.directory), Project(tree.directory)
         )
         self._tree, ctx.estate_dir = tree, tree.folder
         ctx.project, ctx.alone = self._project.name or tree.directory, len(s.projects) < 2
         self._code = CodeRef(commit=tree.commit, directory=tree.directory)
+
+    def _ask_no_model_that_the_repository_forbids(self, ctx: RunContext) -> None:
+        """The policy of whoever runs this allowed it. The repository's own has a say too."""
+        if self.llm is None:
+            return
+        from emissiongate.llm.factory import refusal
+
+        if why := refusal(self.settings, ctx.policy):
+            self.llm = ctx.llm = None
+            self.llm_note = (
+                f"{why}, by the repository's policy; rule-based choices, templated prose."
+            )
+            ctx.notes.append(self.llm_note)
 
     def _open(self, ctx: RunContext, stack: ExitStack) -> tf.Workspace:
         """The code, ready to be planned: the demo's as it is, a customer's only if the gate would
@@ -571,7 +588,10 @@ class Machine:
                 proposed_kg_yr=proposed_kg,
                 merged_kg_yr=None,
                 accepted_recommendations=0,
-                inference_elsewhere=getattr(self.llm, "elsewhere", False),
+                missing=[
+                    *(["inference"] if getattr(self.llm, "elsewhere", False) else []),
+                    *(["earlier_run"] if self._taken else []),
+                ],  # type: ignore[arg-type]
             )
         return RunManifest(
             run_id=ctx.run_id,

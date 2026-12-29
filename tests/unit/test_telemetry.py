@@ -94,7 +94,7 @@ def test_a_group_says_how_many_ran() -> None:
         "resource_id": GROUP,
         "start": "2026-10-01T01:00:00Z",
         "interval_hours": 1,
-        "running": [3, 3, 0],
+        "running": [2.5, 3, 0],  # a mean of the hour: rounded, a year has too many or too few
         "cpu": [0.4, None, None],  # with nobody running, a load is of nothing
     }
     got = doc_of(ix, answer({0: 50, 1: 40}, {0: 2}))  # it ends where nobody knows any more
@@ -110,6 +110,35 @@ def test_a_machine_that_sends_nothing_is_off() -> None:
     assert isinstance(got, dict)
     assert (got["start"], got["running"]) == ("2026-10-01T01:00:00Z", [2, 1, 0, 0])
     assert got["cpu"] == [pytest.approx(0.3), 0.2, None, None]
+
+
+def test_hours_in_which_none_ran_count() -> None:
+    """Without them, one that worked one hour in four would run all the year."""
+    ix = index((GROUP, "cpu", 0), (GROUP, "running", 0))
+    got = doc_of(ix, answer({2: 50}, {0: 0, 1: 0, 2: 1, 3: 0}))
+    assert isinstance(got, dict)
+    assert (got["start"], got["running"]) == ("2026-10-01T00:00:00Z", [0, 0, 1, 0])
+    assert got["cpu"] == [None, None, 0.5, None]
+    got = doc_of(ix, answer({}, {0: 0, 1: 0}))  # it never ran, and that is known
+    assert isinstance(got, dict) and (got["running"], got["cpu"]) == ([0, 0], [None, None])
+    assert metrics.checked(got, "x") == got
+    got = doc_of(ix, answer({1: 50}, {0: 0, 1: 0.4}))  # not none: it ran for 24 minutes
+    assert isinstance(got, dict) and (got["running"], got["cpu"]) == ([0, 0.4], [None, 0.5])
+
+
+def test_the_load_of_some_is_not_the_load_of_all() -> None:
+    """Two machines of a group ran, and only one says how busy it was."""
+    ix = index((WEB, "cpu", 0), (WEB, "running", 0), (WEB, "cpu", 1), (WEB, "running", 1))
+    got = doc_of(ix, answer({0: 40, 1: 40}, {0: 1, 1: 1}, {1: 20}, {0: 1, 1: 1}))
+    assert isinstance(got, dict) and got["running"] == [2, 2]
+    assert got["cpu"] == [None, pytest.approx(0.3)]
+
+
+def test_a_class_that_a_bucket_has_no_more_is_history() -> None:
+    kinds = ("StandardStorage", "GlacierInstantRetrievalStorage")
+    ix = index(*(("aws_s3_bucket.logs", f"stored:{k}", 0) for k in kinds), hours=96)
+    got = doc_of(ix, answer({0: 5e12, 24: 5e12}, {48: 5e12, 72: 5e12}))
+    assert isinstance(got, dict) and got["stored_gb"] == {"GLACIER_IR": 5000.0}
 
 
 def test_a_gpu_whose_load_is_not_known_leaves_the_hour_unknown() -> None:
