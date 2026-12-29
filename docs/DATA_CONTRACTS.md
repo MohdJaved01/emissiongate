@@ -221,6 +221,7 @@ class SciResult(Frozen):
     kg_co2e_per_accepted_recommendation: float | None
     payback_ratio_merged: float | None
     payback_ratio_proposed: float | None
+    inference_elsewhere: bool = False  # the model ran on another machine: E is without it
 
 
 class RunManifest(Frozen):
@@ -717,9 +718,47 @@ class MetricsIndex(Frozen):
 # ---------- model bake-off (ADR-0013) ----------
 
 
+class LlmLoad(Frozen):
+    """What a prompt says about the load of a resource."""
+
+    cpu_avg: float | None = None
+    cpu_p95: float | None = None
+    gpu_avg: float | None = None
+    active_hour_share: float | None = None
+    weekly_regularity: float | None = None
+
+
+class LlmCase(Frozen):
+    """A question with known answers: fixtures/llm_cases/*.json."""
+
+    synthetic: Literal[True]
+    call: Literal["decide_patch", "repair_params", "narrative"]
+    resource: Resource
+    load: LlmLoad = LlmLoad()
+    intervention: Intervention
+    options: list[ParamOption] = Field(min_length=1)
+    tried: dict[str, str] = Field(default_factory=dict)  # repair: what did not pass
+    plan_error: str = ""  # repair: what OpenTofu said
+    accepted: dict[str, list[str]] = Field(default_factory=dict)  # which values are right
+
+    @model_validator(mode="after")
+    def _answerable(self) -> LlmCase:
+        allowed = {o.name: set(o.allowed) for o in self.options}
+        if self.call == "narrative":
+            if self.accepted:
+                raise ValueError("a narrative has no accepted values: it must have no figure")
+        elif set(self.accepted) != set(allowed) or any(
+            not v or not set(v) <= allowed[k] for k, v in self.accepted.items()
+        ):
+            raise ValueError("accepted: some of the allowed values, for each option")
+        if (self.call == "repair_params") != bool(self.tried and self.plan_error):
+            raise ValueError("tried and plan_error belong to a repair")
+        return self
+
+
 class BakeoffRow(Frozen):
     model: str  # "gpt-oss:20b"
-    think: str  # "low" | "medium" | "high" | "off"
+    think: str  # "low/medium" (narrative/decisions), or "off"
     cases: int
     schema_valid_first_try: float  # 0..1
     schema_valid_after_reask: float
@@ -727,7 +766,7 @@ class BakeoffRow(Frozen):
     prompt_tokens: int
     completion_tokens: int  # includes thinking tokens
     median_latency_ms: int
-    energy_kwh: float | None
+    energy_kwh: float | None  # of all cases together. None: not known, as with a hosted model
     energy_label: Literal["measured", "estimated"] | None
 
 
@@ -760,6 +799,7 @@ class Score(Frozen):
 - 29 Dec 2026 (E11, ADR-0069): an advisory can be `by_hand`. `PredictedMachine.telemetry` is empty if only a file named by the address has its metrics.
 - 29 Dec 2026 (E11, ADR-0068): `Delivery` and `Feedback` are new, with their kinds of evidence. A draft has the names of the blobs it replaces (`base`), the addresses it is about and its figure with the ledger event. `RunManifest` has `policy_sha256`.
   A saving or a rank by cost can be `None`. In a metrics file `stored_gb` and `unattached_days` need `as_of`.
+- 29 Dec 2026 (E11, ADR-0071): `LlmCase` and `LlmLoad` are new, for the bake-off. `SciResult.inference_elsewhere` says that the model's energy is not in the figures.
 - 29 Dec 2026 (E10, ADR-0066): the reason `not_mergeable`. `base_sha` and `head_sha` are still the tip of the target branch and the last commit of the pull request. What was planned as the head is the result of merging the two: its tree is in the ledger event
   `git.merge_tree`, with both commits.
 - 29 Dec 2026 (E10, ADR-0065): `PilotSummary` and `Totals`, what `evidence summary --json` prints. Computed in `core/pilot.py`: `proposed…` are sums over the last result of each pull request, `merged…` over the result of its merged commit, `suggestions…` over all its

@@ -49,7 +49,7 @@ What this means for you: it can inform on a pull request today. Do not let it bl
 | Packaging | factors, policy and `tofu/versions.tf` are found relative to the repo root (`config.py`, editable install); the wheel ships only prompts and templates | a self-contained wheel, a signed image and a GitHub Action (E2) |
 | Coverage | 18 instance types vendored (every type CCF rates since 24 Dec, ADR-0036); the gate reads modules, monorepos and the main compute, database, search, cache and container types since E3 (ADR-0031, ADR-0036 to ADR-0040) | regions and storage factors reviewed (E4) |
 | Untrusted input | the gate plans pull-request code after a regex-based screen | parser-based screening, sandboxing and trusted configuration (E1) |
-| Delivery | live PRs, `sync-feedback`, calibration, `--resume` and the bake-off are designed, not built | built and tested (E11) |
+| Delivery | live PRs, `sync-feedback`, `--resume` and the bake-off are built since 29 Dec (E11) | tried on a customer's repository; the bake-off run |
 | Repository hygiene | no `LICENSE`, `NOTICE`, `SECURITY.md`, `CONTRIBUTING.md`, `CODEOWNERS` or Dependabot config; workflow actions pinned by tag | E7, E8 |
 | SCM | an SCM interface with a GitHub adapter, also for GitHub Enterprise; a comment and a check run (ADR-0032) | GHES and check runs (E2); other SCMs later (E12) |
 
@@ -144,13 +144,13 @@ Boxes are ticked only when an item is complete. Partial work is listed here.
 | E2 | everything that can be built (ADR-0026 to ADR-0035), and release 0.2.0, 23 Dec | for the owner: PyPI trusted publisher, Marketplace listing. Not tested on a real system: GitHub Enterprise Server, and the plan recipes other than GitHub Actions |
 | E3 | everything (ADR-0036 to ADR-0040), 24 Dec, released as 0.3.0, 26 Dec | — |
 | E4 | everything that can be built (ADR-0041 to ADR-0046, accepted), 26 Dec, released as 0.4.0; reviewed by the invariant and methodology agents, findings fixed | the methodology review, by a person outside the project; a second grid value for the US (EPA's site could not be reached) |
-| E5 | everything that has something to guard today (ADR-0047 to ADR-0051), 26 Dec, released as 0.5.0 | for E11, with live pull requests: `sync-feedback`, the sweep's opt-in, rate limit, quiet hours and kill switch, an enterprise model endpoint |
+| E5 | everything that has something to guard today (ADR-0047 to ADR-0051), 26 Dec, released as 0.5.0 | — (what depended on live pull requests came with E11) |
 | E6 | everything in the engine and the Action (ADR-0052 to ADR-0054, accepted), 26 Dec, released as 0.6.0: chained ledger, `evidence.json`, replay, export, copies without names, and an example workflow that signs and stores | signing and storing for real: needs a release with E6, and a bucket with Object Lock in the owner's account |
 | E7 | everything that can be built (ADR-0055 to ADR-0057), 28 Dec, released as 0.6.1: scans of code, packages, secrets, licences and the image; fuzzing; rules for `main` and release tags as files; runbook; security reviewer | for the owner: the Best Practices badge, PyPI. The Scorecard is 6.9 of 10, and 8 needs a second maintainer who reviews |
 | E8 | everything that can be built (ADR-0058, ADR-0059), 28 Dec, released as 0.6.2: sign-off, notices of the Go code, `docs/compliance/`, tests that nothing phones home | for the owner: a lawyer's review and the trademark search |
 | E9 | everything (ADR-0060 to ADR-0063), 28 Dec, released as 0.7.0: budgets with load tests, GitHub's limits and failures, codes for reasons, logs, OpenTelemetry spans as a file, runbooks, files of the version before | runbooks not yet tried in a real incident; the pilot (E10) will show |
 | E10 | everything that can be built (ADR-0064 to ADR-0066), 29 Dec, released as 0.7.1: docs site, example repositories, pilot guide with `evidence summary`, go/no-go | the pilot itself, and what [is missing for 1.0](#where-we-stand) |
-| E11 | the sweep reads a plan, metrics and prices, of a customer or of the demo (ADR-0067, proposed), 29 Dec | everything else: modules, live pull requests, `sync-feedback`, scheduling, telemetry for the gate, the bake-off, a run on real data |
+| E11 | everything that can be built (ADR-0067 to ADR-0071, proposed), 29 Dec: the sweep on a customer's plan, metrics and prices; loads from CloudWatch and Prometheus, also for the gate; pull requests after an approval, `sync-feedback`; `--resume`; a schedule in GitHub Actions; a company's model endpoint; the bake-off | for the owner: a run on real data with a labelled sample, the example role in IAM Access Analyzer, the scheduled workflow and `deliver` on a real repository, and the bake-off with Ollama |
 
 Behaviour changes in E1: a PR whose plan has resource changes but none carbon-relevant now gets a comment
 stating coverage (before, no comment); an acknowledgement is the label plus a pull-request review on the
@@ -432,11 +432,11 @@ data origin and uncertainty. *(26 Dec: all but the review. Coverage is 34 of 34 
   evidence export.
 - [x] **Error semantics.** `min_coverage` (ADR-0050). `on_error` is `gate.not_evaluated_conclusion`, whose default is
   `failure` (ADR-0022).
-- [ ] **Suppressions.** Built, except `sync-feedback`, which needs live pull requests (E11). Owner, reason and expiry are required. Expired entries are reported.
+- [x] **Suppressions.** `sync-feedback` came with E11 (ADR-0068). Owner, reason and expiry are required. Expired entries are reported.
   `sync-feedback` proposes changes by PR, never by a direct commit.
-- [ ] **Sweep guardrails.** Moved to E11: the sweep opens no pull requests yet (ADR-0051). Opt-in per repository, a PR rate limit per repository, quiet hours, and an
+- [x] **Sweep guardrails.** Built in E11 (ADR-0068). Opt-in per repository, a PR rate limit per repository, quiet hours, and an
   organisation kill switch. Advisory-only kinds stay advisory.
-- [x] **LLM guardrails.** (ADR-0051; an enterprise endpoint comes with E11) These apply to the sweep only; the gate stays free of any LLM.
+- [x] **LLM guardrails.** (ADR-0051; an enterprise endpoint since E11, ADR-0071) These apply to the sweep only; the gate stays free of any LLM.
   - A provider allowlist: local by default; enterprise endpoints through the existing
     OpenAI-compatible path.
   - Typed facts only in prompts, with tag values allowlisted.
@@ -574,17 +574,16 @@ behave as documented; the runbooks are reviewed.
 
 ## E11 — Sweep on real data (1.x)  `[ ]`
 
-- [ ] **Connectors behind protocols.**
+- [x] **Connectors behind protocols.** *(ADR-0069: files, which the customer fetches. CloudWatch and Prometheus are built. Azure and Google Cloud wait for factors of these clouds. Billing is not read: the cost comes from a file with the customer's prices, ADR-0067.)*
   - Billing: AWS Data Exports (CUR 2.0), and FOCUS exports where the provider offers them.
   - Utilisation: CloudWatch, Azure Monitor, Google Cloud Monitoring, and Prometheus (DCGM for GPUs).
   - The customer stages the data in storage they control, or it is read through the read-only path
     from ADR-0019.
-- [ ] **Identity.** OIDC federation from CI to cloud roles scoped to repository, branch and environment.
+- [ ] **Identity.** *(ADR-0070: an [example role](../examples/aws/sweep-role.tf) that can only read, with a test. Not yet checked with IAM Access Analyzer: that needs an account.)* OIDC federation from CI to cloud roles scoped to repository, branch and environment.
   Ship a least-privilege read-only IAM policy and a Terraform module, validated with IAM Access
   Analyzer. No static keys.
-- [ ] **Resource-to-code mapping.** *Decided in ADR-0067 (proposed): the inventory is a plan of the default
-  branch, made against real state, so no cloud ids are mapped. Built for the top directory; modules are
-  still open.* Ambiguity fails closed.
+- [x] **Resource-to-code mapping.** *(ADR-0067: the inventory is a plan of the default branch, made against real
+  state, so no cloud ids are mapped. What is in a module gets a figure and no fix, ADR-0069.)* Ambiguity fails closed.
 - [x] **Remove synthetic-only paths.** These are:
   - the `synthetic` checks in `tools/metrics.py`, `agents/collector.py` and `core/interventions.py`;
   - `WINDOW_END` in `orchestrator/machine.py`;
@@ -592,18 +591,18 @@ behave as documented; the runbooks are reviewed.
 
   Replace them with data-origin provenance. Keep the synthetic estate and `make demo-offline score` as
   the regression suite.
-- [ ] **Live PRs (M8).**
+- [x] **Live PRs (M8).** *(ADR-0068: `emissiongate deliver`. Not yet tried on a real repository.)*
   - GitHub App installation tokens with least privilege: contents and pull requests write, on selected
     repositories only.
   - A duplicate check, branch naming and labels; CODEOWNERS respected.
   - `sync-feedback` proposes suppressions by PR.
   - Opt-in per repository, a rate limit, quiet hours and an organisation's kill switch, from E5.
   - Gate 1 approval through a GitHub Environment with required reviewers, instead of `--approve`.
-- [ ] **Scheduling and resume.** Run from the customer's scheduler with the budgets from policy. Build
+- [x] **Scheduling and resume.** *(ADR-0070)* Run from the customer's scheduler with the budgets from policy. Build
   `--resume`, the gap left in M6.
-- [ ] **Utilisation for the gate.** The sweep publishes per-address utilisation summaries to a trusted
+- [x] **Utilisation for the gate.** *(ADR-0069: both read the same files, one for each address.)* The sweep publishes per-address utilisation summaries to a trusted
   store, which the gate reads (E1 trusted configuration).
-- [ ] **Model bake-off (M1.5).** Run it before relying on LLM choices in production. Include enterprise
+- [ ] **Model bake-off (M1.5).** *(ADR-0071: built, with an enterprise endpoint. A person has to run it.)* Run it before relying on LLM choices in production. Include enterprise
   endpoints if they are allowed.
 
 **Done when:** a pilot runs the sweep on real data in a non-production account; precision is measured
