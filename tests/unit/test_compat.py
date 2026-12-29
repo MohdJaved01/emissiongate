@@ -1,5 +1,5 @@
 """What a version wrote and what was written for it can still be used (ADR-0063). The folders in
-`tests/compat` were made with 0.6.2 and 0.7.0 and are not made again."""
+`tests/compat` were made with 0.6.2, 0.7.0 and 0.8.0 and are not made again."""
 
 from __future__ import annotations
 
@@ -17,15 +17,16 @@ from emissiongate.core.replay import judged
 from emissiongate.orchestrator.publish import load_evaluation
 
 COMPAT = Path(__file__).resolve().parents[1] / "compat"
+VERSIONS = ["0.6", "0.7", "0.8"]
 
 
-@pytest.fixture(params=["0.6", "0.7"])
+@pytest.fixture(params=VERSIONS)
 def old(request: pytest.FixtureRequest) -> Path:
     return COMPAT / request.param
 
 
 def test_every_folder_is_tested() -> None:
-    assert sorted(p.name for p in COMPAT.iterdir() if p.name[0].isdigit()) == ["0.6", "0.7"]
+    assert sorted(p.name for p in COMPAT.iterdir() if p.name[0].isdigit()) == VERSIONS
 
 
 @pytest.mark.parametrize("command", [["evidence", "verify"], ["gate", "--replay"]])
@@ -57,7 +58,7 @@ def test_old_configurations_are_read(old: Path) -> None:
     own, org = ((old / f"{n}.yml").read_bytes() for n in ("config", "organisation"))
     known = {"config": consumer.parse(own), "organisation": consumer.parse(org)}
     said = {k for c in known.values() for k in c.model_dump(exclude_unset=True)}
-    newer = {"sweep"}  # keys that these versions did not have
+    newer = {"sweep"} if old.name in ("0.6", "0.7") else set()  # keys that they did not have
     assert said == set(consumer.ConsumerConfig.model_fields) - newer
     s = load_settings(ci=True)
     for c, o in ((known["config"], None), (None, known["organisation"])):

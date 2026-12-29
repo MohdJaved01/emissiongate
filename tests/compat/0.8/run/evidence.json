@@ -1,0 +1,91 @@
+{
+ "schema_version": 1,
+ "kind": "publish",
+ "run_id": "20261228T120000Z-publish-aaaaaaaaaaaa",
+ "created_at": "2026-12-28T12:00:00Z",
+ "status": "accepted",
+ "reason_code": null,
+ "repo": "example/estate",
+ "pr_number": 7,
+ "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+ "engine": {
+  "version": "0.8.0",
+  "image": null,
+  "methodology_version": "1.2",
+  "factors_version": "f584c549ee358d5980d36513267d007ecd3ee716",
+  "factors_sha256": "0e3c93191c727b38d76f1c4652895f7c09f3cc6269a70c670dea38cee3ea3bee"
+ },
+ "inputs": [
+  {
+   "read_by": "artefact.read_evaluation",
+   "name": "",
+   "sha256": "561d6a43af04df051575b4980408e069a039d7af6d8d39166dd65f2327a34cb1"
+  }
+ ],
+ "ledger_events": 12,
+ "ledger_head": "4a62ddb224e7ad42e82abc471e9c8f5a5a765074effcb16fb4e84a52bf15464c",
+ "files": [
+  {
+   "path": "comment.md",
+   "sha256": "299630347d2f4ac17c968e66a0fcc1a90e698def27e08607dd3e5f220bb713f5",
+   "bytes": 2194
+  },
+  {
+   "path": "evaluation/blobs/411f704fd080f85c5268c01aa886485abc26a3b4991f48f4bf7796fc2ee0a42b.json",
+   "sha256": "411f704fd080f85c5268c01aa886485abc26a3b4991f48f4bf7796fc2ee0a42b",
+   "bytes": 1452
+  },
+  {
+   "path": "evaluation/comment.md",
+   "sha256": "41b6c822f65772a1f92f3ee332c3f87f578bc88b0d317f704cc8bf8b8164b497",
+   "bytes": 2471
+  },
+  {
+   "path": "evaluation/evaluation.json",
+   "sha256": "561d6a43af04df051575b4980408e069a039d7af6d8d39166dd65f2327a34cb1",
+   "bytes": 3750
+  },
+  {
+   "path": "evaluation/evidence.json",
+   "sha256": "771fa3cec5fc526613605a2e261f110f7d0901763d085e1368b10259bb37b2cb",
+   "bytes": 1854
+  },
+  {
+   "path": "evaluation/gate_result.json",
+   "sha256": "bb893a68d799b1861f99c9e31564141dc1f19007abf0d128e1d22bdcf0e51671",
+   "bytes": 3296
+  },
+  {
+   "path": "evaluation/inputs.json",
+   "sha256": "637b1321f69f27b6bfe4ca84e00f33c568e5f5fe1ae2a106a49dae827733594e",
+   "bytes": 3727
+  },
+  {
+   "path": "evaluation/ledger.sqlite",
+   "sha256": "9f2013b6867b9ec9b07b21936e4bef9d306252a23cf91b4ad4fb414917408ce4",
+   "bytes": 12288
+  },
+  {
+   "path": "evaluation/prediction.json",
+   "sha256": "f0da40d4e99da05efbdcdfcf1d95c295c429fac50856f3e3bc4c81140296d8e6",
+   "bytes": 2621
+  },
+  {
+   "path": "gate_result.json",
+   "sha256": "3d31b6b63695432e263bbd19505ebd178d3b9ea4ac9aa5ff694398bba1a05d2b",
+   "bytes": 3327
+  },
+  {
+   "path": "inputs.json",
+   "sha256": "561c15eb87303d31d43c4dab632e7ac91f046978d67226a85f7a4a22f1a0f549",
+   "bytes": 2714
+  },
+  {
+   "path": "ledger.sqlite",
+   "sha256": "7911438bb9aefa6037b8c945576d933d17d7abf493c29b3822cbfeac3769170d",
+   "bytes": 20480
+  }
+ ],
+ "pseudonymised_from": null,
+ "without_evaluation": null
+}
