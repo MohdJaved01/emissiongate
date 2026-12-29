@@ -60,6 +60,7 @@ published beside the image ([THIRD_PARTY.md](../../THIRD_PARTY.md)).
 ## Still open
 
 - One maintainer, so nobody else reviews changes.
+- On GitLab and in Jenkins the check is only as strong as the rule about who may change the pipeline's file ([PIPELINES.md](../PIPELINES.md#can-people-get-around-it)). A GitLab token with the scope `api` can do more than the gate does.
 - People with write access to your repository can create a check with the gate's name from a workflow of their own. Protect `.github/` with a ruleset, or let a GitHub App of your own report the check.
 - Evidence is only as safe as the place where you keep it.
 - The whole list: [residual risks](../THREAT_MODEL.md#residual-risks-and-assumptions).

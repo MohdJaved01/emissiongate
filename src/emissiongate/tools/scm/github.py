@@ -53,8 +53,11 @@ class GitHubRest(Rest):
         r"https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?(?:/api/v3)?/?"
     )
 
-    def __init__(self, token: str, repo: str, api_url: str = API, members_token: str = "") -> None:
-        """`members_token` only reads team members, which the Actions token may not."""
+    def __init__(
+        self, token: str, repo: str, api_url: str = API, members_token: str = "", app_id: str = ""
+    ) -> None:
+        """`members_token` only reads team members, which the Actions token may not. `app_id` is
+        the App whose installation token this is, if it is one."""
         super().__init__(
             {"GITHUB_TOKEN": token, "EG_MEMBERS_TOKEN": members_token},
             repo,
@@ -66,6 +69,7 @@ class GitHubRest(Rest):
             },
         )
         self._members_token = members_token
+        self._app_id = app_id
         self._login: str | None = None  # looked up once, only if needed
 
     def _limit(self, resp: httpx.Response) -> float | None:
@@ -209,6 +213,15 @@ class GitHub(GitHubRest):
 
     # ---- the only writes -----------------------------------------------------------------------
 
+    def _mine(self, comment: dict) -> bool:
+        """Did the account of this token write it? An App cannot ask for its login, but knows its
+        ID. A person who uses the same App is not a bot, and could change the comment later."""
+        author = comment.get("user") or {}
+        if self._app_id:
+            app = (comment.get("performed_via_github_app") or {}).get("id")
+            return author.get("type") == "Bot" and str(app) == self._app_id
+        return author.get("login") == self._own_login()
+
     def _own_login(self) -> str:
         """The account this token writes as. The Actions token may not read /user (HTTP 403), and
         writes as `github-actions[bot]`. Any other failure propagates: guessing would post a second
@@ -232,8 +245,7 @@ class GitHub(GitHubRest):
             raise ScmError("gate comment must start with the sticky marker")
         for last in (False, True):
             for c in self.comments(pr):
-                author = (c.get("user") or {}).get("login")
-                if (c.get("body") or "").startswith(MARKER) and author == self._own_login():
+                if (c.get("body") or "").startswith(MARKER) and self._mine(c):
                     path = f"/repos/{self.repo}/issues/comments/{int(c['id'])}"
                     resp = self._request("PATCH", path, json={"body": body})
                     return str(resp.json()["html_url"])

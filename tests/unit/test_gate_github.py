@@ -60,6 +60,18 @@ def test_upsert_with_a_personal_token_reuses_only_its_own_comment() -> None:
 
 
 @respx.mock
+def test_an_app_knows_its_comment_by_its_id() -> None:
+    app = {"performed_via_github_app": {"id": 77}, "body": f"{MARKER}\n"}
+    person = app | {"id": 1, "user": {"login": "you", "type": "User"}}  # may edit it later
+    other = app | {"id": 2, "user": BOT, "performed_via_github_app": {"id": 78}}
+    ours = app | {"id": 3, "user": {"login": "carbon[bot]", "type": "Bot"}}
+    respx.get(f"{BASE}/issues/7/comments").respond(json=[person, other, ours])
+    patch = respx.patch(f"{BASE}/issues/comments/3").respond(json={"html_url": "https://x.invalid"})
+    GitHub("test-token-not-real", REPO, app_id="77").upsert_comment(7, f"{MARKER}\nnew")
+    assert patch.called
+
+
+@respx.mock
 def test_unknown_own_login_fails_instead_of_guessing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("emissiongate.tools.scm.rest.time.sleep", lambda _s: None)
     respx.get("https://api.github.com/user").mock(return_value=httpx.Response(502))

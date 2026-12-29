@@ -115,6 +115,8 @@ jobs:
           tar -xzf "$RUNNER_TEMP/actionlint.tgz" -C "$RUNNER_TEMP" actionlint
       - name: actionlint (with shellcheck on every run step)
         run: '"$RUNNER_TEMP/actionlint" .github/workflows/*.yml estate-repo/.github/workflows/*.yml examples/workflows/*.yml examples/repositories/*/repository/.github/workflows/*.yml'
+      - name: shellcheck, for the script that Jenkins runs
+        run: shellcheck examples/jenkins/resources/emissiongate/gate.sh
       - name: zizmor (offline; any finding fails, suppressions are inline with a reason)
         run: zizmor --offline .github/workflows estate-repo/.github/workflows examples/workflows/*.yml examples/repositories/*/repository/.github/workflows action.yml
 

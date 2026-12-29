@@ -91,6 +91,10 @@ The publish workflow waits for a workflow named `emissiongate-gate` in the file 
 a job in another workflow, change both in `emissiongate-publish.yml`. A fork's pull request is
 skipped, so a required check stays pending there and a maintainer has to decide.
 
+## GitLab and Jenkins
+
+They have [a page of their own](PIPELINES.md).
+
 ## Other platforms
 
 These need the `emissiongate` command where the plan runs. Install the wheel of a [release](https://github.com/MohdJaved01/emissiongate/releases), or

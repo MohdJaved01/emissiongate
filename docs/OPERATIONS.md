@@ -48,6 +48,7 @@ beside it says what exactly. The sentence may change with any version; a code ch
 | Command | 1 means |
 |---|---|
 | `gate` | with `--post`: the check fails |
+| `gate-job` | a person has to accept the increase, or nothing could be evaluated ([GitLab and Jenkins](PIPELINES.md)) |
 | `gate --local` | with `--strict`: the check would fail |
 | `gate --replay`, `evidence verify`, `ledger verify` | it is not as it was written |
 | `gate-publish` | the check fails, or the evaluation was refused and the check says so |
@@ -65,7 +66,7 @@ A job that ends with 2 is red as well. So nothing that went wrong looks like a p
 - **Never twice.** If the answer to a new comment or a new check gets lost, the gate looks for it before it sends it again.
 - **An open question is never a yes.** Who accepted, which files changed, whether the pull request has moved: without an answer, the check fails or nothing is published.
 
-The workflow's token may make 1,000 requests an hour for each repository. One run makes about ten, more on a pull request with many comments, files or reviews. The event `github.usage` in the ledger has the
+The workflow's token may make 1,000 requests an hour for each repository. One run makes about ten, more on a pull request with many comments, files or reviews. On GitLab it works the same way, with GitLab's `Retry-After` and `RateLimit-Reset`. The event `github.usage` (`gitlab.usage`) in the ledger has the
 requests, retries and seconds waited of each run. Why it works this way: [ADR-0060](adr/0060-github-api-behaviour-and-errors.md).
 
 ## Speed and size

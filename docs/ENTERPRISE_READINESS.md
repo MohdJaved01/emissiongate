@@ -608,10 +608,12 @@ behave as documented; the runbooks are reviewed.
 **Done when:** a pilot runs the sweep on real data in a non-production account; precision is measured
 against a human-labelled sample; no PR touches a protected resource; no role has a mutating permission.
 
-## E12 — More platforms; optional GitHub App or hosted service (2.0)  `[ ]`
+## E12 — More platforms; optional GitHub App or hosted service (2.0)  `[~]`
 
 - [ ] **Other CI platforms.** A GitLab CI/CD component, an Azure DevOps extension, a Bitbucket Pipe and a
   Jenkins shared library. Each is a thin wrapper over the image plus an SCM adapter.
+  *(29 Dec, ADR-0072, proposed: GitLab and Jenkins, [as one job that reads a plan](PIPELINES.md). Not tried on a real server. Azure DevOps and
+  Bitbucket wait for a decision: neither can show an acceptance as invariant 14 asks for it.)*
 - [ ] **Self-hosted GitHub App.** Webhook signature verification, installation tokens, the private key in
   KMS or a secret manager, organisation-wide policy, check runs. It supersedes ADR-0009.
 - [ ] **Terraform Cloud and Enterprise run task.** It needs an HTTPS endpoint, so it comes with the App.

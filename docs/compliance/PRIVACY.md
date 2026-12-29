@@ -10,7 +10,8 @@ You run it, so the data stays with you and with the providers you already use.
 | Address | When | What is sent |
 |---|---|---|
 | `api.github.com`, or your own GitHub Enterprise Server | the gate's publish job | the comment, the check, and questions about the pull request, its reviews, and the rights and teams of people who accept |
-| the same address | `deliver` and `sync-feedback`, which you run with a token of yours | the fixes as branches and pull requests, with the names, figures and evidence in them, and questions about them, the gate's predictions and who approved |
+| your GitLab, at the address that you give | the gate's job, if you [use GitLab](../PIPELINES.md) | the comment, and questions about the merge request, its labels and comments, and the rights and groups of people who accept |
+| `api.github.com`, or your GitHub Enterprise Server | `deliver` and `sync-feedback`, which you run with a token of yours | the fixes as branches and pull requests, with the names, figures and evidence in them, and questions about them, the gate's predictions and who approved |
 | the model's server, `localhost:11434` unless you set another | the sweep, if you switch a model on | names, types, regions and average load of resources, and what is to be decided ([what exactly](../adr/0051-what-the-sweeps-model-may-see.md)). Your policy has to allow any other machine |
 | your company's model endpoint, if you set one | the sweep, if your policy allows it | the same, and the key that you give ([ADR-0071](../adr/0071-a-companys-model-endpoint-and-the-bake-off.md)) |
 | your S3 bucket, and Sigstore's public log if the repository is public | only if you add our [example workflow for evidence](../../examples/workflows/emissiongate-evidence.yml) | the evidence to your bucket; to Sigstore a signature with the repository's name and a hash |
@@ -48,7 +49,7 @@ It makes no decisions about people: what it judges is a change to infrastructure
 
 | Where | How long | Who decides |
 |---|---|---|
-| Artefacts of the workflow run | 90 days, unless you set `retention-days`; GitHub's own limits apply | you |
+| Artefacts of the workflow run | 90 days, unless you set `retention-days`; GitHub's own limits apply. In our GitLab template 90 days, in Jenkins as long as the build | you |
 | Log and summary of the workflow run; both show the comment | GitHub's retention for logs, a setting of the repository. `retention-days` does not change it | you |
 | Comment, check and review on the pull request | as long as the pull request exists | you |
 | Files on a machine where somebody runs it, `runs/` | until somebody deletes them | you |
@@ -58,7 +59,7 @@ Do not put names into an archive that nobody can delete from: `emissiongate evid
 
 ## Who is responsible
 
-- **You are the controller** of the data in your repositories, as you are without EmissionGate. GitHub is your processor, under your contract with GitHub.
+- **You are the controller** of the data in your repositories, as you are without EmissionGate. GitHub or GitLab is your processor, under your contract with them.
 - **We are neither controller nor processor of it**: we never have it. So there is no data processing agreement to sign and there are no subprocessors. That is our reading; [a lawyer has to confirm it](LEGAL_QUESTIONS.md).
 - **The documentation site** is on GitHub Pages. It loads nothing from other hosts and has no analytics. GitHub sees the address of whoever opens it, under its own privacy statement.
 - **For this project's own repository it is different.** Whoever opens an issue or a pull request, or signs off a commit, publishes their name, login and address on GitHub, for good:

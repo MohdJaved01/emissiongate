@@ -78,7 +78,7 @@ src/emissiongate/
   core/                DETERMINISTIC: energy, factors, grid tiers, projection, policy, ranking, patches/, ledger, sci, scoring
   llm/                 LLM client protocol, Ollama client (structured output), prompts/ (jinja)
   tools/               side effects: metrics, prices (duckdb), tf (tofu subprocess), grid_uk (httpx),
-                       scm/ (code host: GitHub over httpx, ADR-0032)
+                       scm/ (code hosts over httpx: GitHub, ADR-0032; GitLab, ADR-0072)
   data/                shipped inputs (ADR-0026): factors/ (Cloud Carbon Footprint, never edit by hand),
                        default policy.yaml + suppressions.yaml, config.schema.json (generated from
                        core/consumer.py, ADR-0033; scripts/config_reference.py makes its page), tofu/versions.tf (provider constraint),
@@ -247,7 +247,7 @@ Single test: `.venv/bin/pytest tests/unit/test_energy.py -k gpu -q`
 | Intervention templates and their HCL | `docs/INTERVENTIONS.md` |
 | Synthetic estate, traps, ground truth | `docs/SYNTHETIC_ESTATE.md` |
 | PR gate behaviour, thresholds, security | `docs/GATE.md` |
-| Reading a customer's own plan, recipes | `docs/PLAN_JSON.md` |
+| Reading a customer's own plan, recipes · GitLab and Jenkins | `docs/PLAN_JSON.md` · `docs/PIPELINES.md` |
 | A repository's or organisation's `config.yml` | `docs/CONFIGURATION.md` |
 | The gate before a push, pre-commit hooks | `docs/LOCAL.md` |
 | What a run leaves, checking and replaying it, names in it | `docs/EVIDENCE.md` |

@@ -4,6 +4,17 @@ What changes for people who use EmissionGate. Versions follow [semantic versioni
 before 1.0 a minor version may break things, and says so here. A release cannot be made without a section
 in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
+## [Unreleased]
+
+### Added
+
+- **GitLab and Jenkins**, as a first version: `emissiongate gate-job` is the whole gate in one job. It reads the plan that your pipeline has made, writes the comment and passes or fails. There is a [template for GitLab](examples/gitlab/templates/gate.yml) and a [shared library for Jenkins](examples/jenkins). Nobody has tried them on a real server yet ([PIPELINES.md](docs/PIPELINES.md)).
+- With `EG_GITHUB_APP_ID`, the gate updates its own comment when its token is from a GitHub App of yours. Until now it wrote a new one each time.
+
+### Changed
+
+- `users` in a policy may have a `.` in the name, as on GitLab.
+
 ## [0.8.0]
 
 ### Added

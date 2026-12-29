@@ -35,7 +35,7 @@ It cannot apply, merge, approve or push anything. The part that plans a pull req
 
 - **AWS only**, and only what has servers or disks behind it. Lambda, S3 and other services that are paid by use have no figure. [The list](docs/COMPATIBILITY.md).
 - **Estimates, not meter readings.** Hardware production, network traffic and green electricity contracts are not in it. [What may be said with the figures](docs/compliance/CARBON_CLAIMS.md).
-- **GitHub only**, for now.
+- **GitHub first.** [GitLab and Jenkins](docs/PIPELINES.md) are new and nobody has tried them on a real server yet. Azure DevOps and Bitbucket are not supported.
 
 ## Documentation
 
@@ -51,7 +51,7 @@ It cannot apply, merge, approve or push anything. The part that plans a pull req
 | try it in your organisation | [Pilot guide](docs/PILOT.md) |
 | know what changed | [Changelog](CHANGELOG.md) |
 
-**The sweep.** The same engine can look for waste in infrastructure that already runs, and draft the fix. It is a first version: it writes a report and drafts, and opens no pull requests yet. [The sweep](docs/SWEEP.md).
+**The sweep.** The same engine can look for waste in infrastructure that already runs, and draft the fix. It is a first version: it writes a report and drafts, and opens pull requests only if the repository allows it and a person approves. [The sweep](docs/SWEEP.md).
 
 EmissionGate began in a hackathon in October 2026. [That material](docs/hackathon/README.md) is kept as it was.
 

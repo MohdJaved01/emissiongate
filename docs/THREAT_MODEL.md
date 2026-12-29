@@ -48,6 +48,7 @@ flowchart LR
   T -.->|"B6 names, tags"| LLM["Local model<br/>sweep only"]
   ENG -->|"B5 comment, check"| SCM
   ENG -->|"B9 fixes, approved"| SCM
+  PIPE["Pipeline of one job<br/>GitLab, Jenkins"] -->|"B10 their plan"| ENG
   ENG -->|"B7 evidence"| STORE[("The customer's<br/>archive")]
 ```
 
@@ -211,6 +212,23 @@ Whoever gets code, a dependency or a tool into this repository reaches everyone 
 | B9.12 | The role for the sweep can change something in the cloud | E | It has four reading actions, for one repository and branch. Any workflow there that may ask for a token can read the state with it | built | `test_workflows.py::test_the_example_role_can_change_nothing` |
 | B9.13 | A stopped run is changed, and `--resume` takes a fix from it that nobody planned | T | Its ledger has to be intact, and a fix is taken only if program, policy, code and loads are the same. Whoever can write both the ledger and its hashes can fool it: only a [signature](EVIDENCE.md) shows that | built | `test_stopped_runs.py::test_a_run_that_is_not_as_it_was_or_finished_is_refused`<br>`test_stopped_runs.py::test_nothing_is_taken_if_the_work_would_be_another` |
 | B9.14 | The repository that the sweep looks at has a `.env`, `policy.yaml` or OpenTofu data directory that names a program to run, or lets a model's key go elsewhere | T, E, I | For a customer's code only the environment counts. It does not start inside that repository, and nothing that is trusted may be there. OpenTofu gets a new data directory, so no list of modules comes with the code. Its policy can forbid a model, not allow one | built | `test_sweep_plan.py::test_a_repository_cannot_configure_the_sweep_that_looks_at_it`<br>`test_sweep_plan.py::test_a_list_of_modules_that_was_there_is_not_used`<br>`test_stopped_runs.py::test_the_repository_can_forbid_the_model` |
+
+### B10 — a pipeline of one job (GitLab, Jenkins)
+
+There is no second workflow here that a pull request cannot change, so the job is the check ([ADR-0072](adr/0072-the-gate-as-one-job-gitlab-and-jenkins.md)). What B4, B5 and B7 say about the comment, the acceptance and the evidence holds here too.
+
+| ID | Threat | STRIDE | Control | Status | Tests |
+|---|---|---|---|---|---|
+| B10.1 | A merge request takes the job out of the pipeline, or changes what it does | T, E | The pipeline's file is in another project, or is reviewed. This is the customer's setting, and [PIPELINES.md](PIPELINES.md#can-people-get-around-it) says so first | open | — |
+| B10.2 | Code of the merge request runs in the job that has the token | E, I | The job only reads a plan and runs no OpenTofu. On GitLab the token is for an environment that the plan job does not have | built | `test_pipelines.py::test_the_gitlab_job_reads_a_plan_and_decides_by_itself`<br>`test_pipelines.py::test_the_gitlab_token_is_for_this_job_alone_and_goes_to_a_written_address` |
+| B10.3 | A merge request brings a finished plan, as a file or a link | T | A plan that git tracks, or that is a link, is refused | built | `test_job.py::test_a_plan_that_the_merge_request_brought_is_not_read` |
+| B10.4 | The job runs for an older push, for a closed merge request, or on code without what others have merged since | T | The platform is asked for the commit and the target; both have to be in what is checked out | built | `test_job.py::test_a_job_for_an_older_push_stops`<br>`test_job.py::test_a_plan_without_the_targets_commits_is_not_read`<br>`test_job.py::test_without_a_plan_or_an_open_merge_request_there_is_no_result` |
+| B10.5 | A merge request has a `config.yml` with higher thresholds | T, E | It is read from the target branch | built | `test_job.py::test_the_thresholds_are_those_of_the_target_branch` |
+| B10.6 | Somebody accepts on GitLab without the right to, or for another commit, or a bot does | S, E | Label and reason from the same person, who may push; the comment names the commit; an error or a missing answer is no acceptance | built | `test_gitlab.py::test_what_is_not_an_acceptance`<br>`test_gitlab.py::test_an_acceptance_does_not_carry_over_to_a_later_push`<br>`test_gitlab.py::test_somebody_who_is_no_member_cannot_accept`<br>`test_gitlab.py::test_an_error_is_never_a_no_or_a_yes`<br>`test_gitlab.py::test_a_server_that_does_not_say_who_is_a_bot_is_not_trusted` |
+| B10.7 | A name in the plan makes our comment merge or approve: GitLab runs a line that begins with `/`, with the rights of the token | E, T | Such a line is encoded, and references are switched off | built | `test_gitlab.py::test_no_line_of_the_comment_is_a_command`<br>`test_gitlab.py::test_text_links_to_nothing_on_gitlab` |
+| B10.8 | The token goes to another address | I | The address is in the trusted file, not in a variable, and has to be https and a GitLab API | built | `test_gitlab.py::test_the_token_goes_only_to_an_api_by_https`<br>`test_pipelines.py::test_the_gitlab_template_refuses` |
+| B10.9 | A variable that somebody sets when they start the pipeline replaces the merge request's number, or a setting of the gate | T, E | GitLab's setting *Minimum role to use pipeline variables*. The gate cannot see where a variable comes from | open | — |
+| B10.10 | The Jenkins step gives the container more than it needs, or shows the token in the log or the list of processes | E, I | Read-only, no capabilities, the checkout read-only, the image by digest; the token only as a variable, and no value inside the script's text | built | `test_pipelines.py::test_jenkins_runs_the_job_locked_down_and_the_token_is_not_an_argument`<br>`test_pipelines.py::test_the_jenkins_library_puts_no_value_into_the_script`<br>`test_pipelines.py::test_jenkins_refuses_what_it_cannot_use` |
 
 ## Residual risks and assumptions
 

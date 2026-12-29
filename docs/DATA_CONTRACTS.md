@@ -533,6 +533,7 @@ class RunInputs(Frozen):
     factors_sha256: str
     methodology_version: str
     data_origin: DataOrigin | None = None
+    platform: Platform = "github"  # or "gitlab": the comment says how to accept there
     prices: dict | None = None  # only the prices that a figure used (core/prices.py)
     facts: list[Fact] = Field(default_factory=list)
     savings: list[SavingFact] = Field(default_factory=list)

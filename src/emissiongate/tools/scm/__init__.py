@@ -210,6 +210,7 @@ def connect(repo: str) -> Scm:
         repo,
         os.environ.get("GITHUB_API_URL") or API,
         os.environ.get("EG_MEMBERS_TOKEN", ""),
+        os.environ.get("EG_GITHUB_APP_ID", ""),
     )
 
 

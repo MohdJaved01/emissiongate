@@ -89,6 +89,7 @@ gate:
 
 **Teams need a token.** `github.token` cannot read who is in a team. Give the publish step `members-token`, an installation token of a GitHub App
 with *Members: read* and nothing else. Without it nobody counts as a member, and the comment says that the acceptance does not count.
+On GitLab a team is a group directly below the project's top group ([more](PIPELINES.md#4-accept-an-increase)).
 
 ## Rules for a part
 
