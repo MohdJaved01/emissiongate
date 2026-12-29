@@ -52,7 +52,9 @@ def test_the_gate_on_an_example(
     git("add", "-A")
     git("commit", "-q", "-m", "example")
     git("checkout", "-q", "-b", "change")
-    shutil.copytree(tmp_path / "out" / f"{name}.pull-request", repo, dirs_exist_ok=True)
+    # with a new time: the size can be the same, and git would see no change
+    change = tmp_path / "out" / f"{name}.pull-request"
+    shutil.copytree(change, repo, dirs_exist_ok=True, copy_function=shutil.copy)
     git("commit", "-q", "-a", "-m", "change")
 
     monkeypatch.setattr(local, "folder", lambda: tmp_path / "home")
