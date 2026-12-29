@@ -83,13 +83,6 @@ def test_the_quickstart_has_the_commands_that_ci_runs() -> None:
     assert "--network none" in found["local"]
 
 
-def test_the_pilot_guide_takes_only_what_publish_made() -> None:
-    """An artefact's name proves nothing: a pull request's own workflow can use ours (B7.10)."""
-    page = (DOCS / "PILOT.md").read_text(encoding="utf-8")
-    assert "/actions/workflows/emissiongate-publish.yml/runs?event=workflow_run&" in page
-    assert "/actions/artifacts" not in page
-
-
 def test_the_pages_name_a_released_version() -> None:
     """The newest one with a section in the changelog: after a release, RELEASING.md step 6."""
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")

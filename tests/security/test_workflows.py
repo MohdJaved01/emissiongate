@@ -283,3 +283,10 @@ def test_ci_lints_every_workflow_it_ships() -> None:
         assert "examples/workflows/*.yml" in run and "estate-repo/.github/workflows" in run
         assert "examples/repositories/*/repository/.github/workflows" in run
     assert "action.yml" in zizmor
+
+
+def test_the_pilot_guide_takes_only_what_publish_made() -> None:
+    """An artefact's name proves nothing: a pull request's own workflow can use ours (B7.10)."""
+    page = (ROOT / "docs" / "PILOT.md").read_text(encoding="utf-8")
+    assert "/actions/workflows/emissiongate-publish.yml/runs?event=workflow_run&" in page
+    assert "/actions/artifacts" not in page
