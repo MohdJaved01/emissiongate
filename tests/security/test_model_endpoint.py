@@ -24,7 +24,7 @@ from emissiongate.llm.openai_compat import OpenAICompatTransport
 ROOT = Path(__file__).resolve().parents[2]
 URL = "https://models.example.com/v1"
 ASKED = f"{URL}/chat/completions"
-KEY = "synthetic-key-1234"
+KEY = "made-up"  # short, so that the secret scan does not take it for a key
 SAID = {
     "choices": [
         {"message": {"content": '{"summary": "Fine.", "risks": []}', "reasoning": "private"}}

@@ -82,9 +82,14 @@ jobs:
       # sees no merge commits and no file that .gitattributes calls binary. All of that is off here.
       - name: Settings of our own
         run: |
-          mkdir "$RUNNER_TEMP/none" "$RUNNER_TEMP/planted"
+          mkdir "$RUNNER_TEMP/known" "$RUNNER_TEMP/planted"
           printf '[extend]\nuseDefault = true\n' > "$RUNNER_TEMP/gitleaks.toml"
-          echo "STRICT=--redact --no-banner --ignore-gitleaks-allow --config $RUNNER_TEMP/gitleaks.toml --gitleaks-ignore-path $RUNNER_TEMP/none" >> "$GITHUB_ENV"
+          # The only exceptions: a made-up key of a test, in two commits. Each names one commit, file,
+          # rule and line, and a commit cannot change, so nothing else is let through.
+          printf '%s:tests/security/test_model_endpoint.py:generic-api-key:23\n' \
+            5fe6aa2a6781558584805c91e62f5970820d1857 \
+            4b3b63c629ce951beff192850a645f76d8695efb > "$RUNNER_TEMP/known/.gitleaksignore"
+          echo "STRICT=--redact --no-banner --ignore-gitleaks-allow --config $RUNNER_TEMP/gitleaks.toml --gitleaks-ignore-path $RUNNER_TEMP/known" >> "$GITHUB_ENV"
       - name: The scan can fail (negative control, with a token made up here)
         run: |
           python3 -c 'import secrets, string as s

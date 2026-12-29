@@ -212,6 +212,9 @@ def test_no_file_silences_a_scanner_unseen() -> None:
     assert "--config .github/accepted-python-vulnerabilities.toml" in text
     for option in ("--ignore-gitleaks-allow", "--gitleaks-ignore-path", "-m --text"):
         assert option in text
+    known = re.findall(r"^ +([0-9a-f]{40})(?: \\| > .*)$", text, re.M)
+    assert [c[:7] for c in known] == ["5fe6aa2", "4b3b63c"]
+    assert text.count("generic-api-key") == text.count('.gitleaksignore"') == 1
     assert '--config "$tools/grype.yaml"' in (ROOT / "scripts" / "scan_image.sh").read_text("utf-8")
 
 
