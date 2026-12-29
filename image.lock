@@ -1,4 +1,4 @@
 # The published image that was built from this commit's files, written by the `image` workflow's summary.
 # `inputs` is what scripts/image_inputs.sh prints. If it does not match, the Action builds the image itself.
-inputs e833df1b882f52be539146a9cf9060244d2f46792c845756d00d2a290ce5b4ee
-image ghcr.io/mohdjaved01/emissiongate@sha256:b2c84c6ee4e803957399520dd373a71e5589207c0e30be871b98cae2b6763dd9
+inputs 0651e90e46fd358678f33e7c1da3839ab5eb34a108aee94ef3526e2f3adbc570
+image ghcr.io/mohdjaved01/emissiongate@sha256:819afda4484fee904436d0e374ee40bbf206338412e12b79905c7fd83dab4583
