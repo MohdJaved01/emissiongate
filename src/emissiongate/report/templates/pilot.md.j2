@@ -44,7 +44,7 @@
 | Decreases | {{ s.merged_decreases.count }} | {{ range(s.merged_decreases) }} |
 | Suggestions taken over, a part of these changes | {{ s.merged_suggestions.count }} | {{ range(s.merged_suggestions) }} |
 
-Of {{ s.merged }} merged pull request{{ "s" if s.merged != 1 }} with a run, {{ s.merged_without_result }} had no result for the commit that was merged, and {{ s.merged_red }} had a red one.
+Of {{ s.merged }} merged pull request{{ "s" if s.merged != 1 }} with a run, {{ s.merged_without_result }} had no result for the commit that was merged, and {{ s.merged_open }} had one that was not accepted or not evaluated.
 {% endif %}
 
 {% if s.methodology_versions | length > 1 or s.factors_versions | length > 1 %}

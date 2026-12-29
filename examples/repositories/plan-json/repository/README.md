@@ -17,6 +17,9 @@ There is no AWS account behind this example and so no state. The workflow theref
 
 **[Pull request 1](../../pull/1)** moves the servers to ARM processors. The comment says how much less electricity that is.
 
+**What to know first:** in this setup the pull request's code runs in your plan job. Whoever may push a branch could make it change the plan, and with it the figure. If your code can be planned without network, the
+[smallest setup](https://github.com/MohdJaved01/emissiongate-example-minimal) is safer.
+
 ## Use it
 
 *Use this template*, or copy the files. Then

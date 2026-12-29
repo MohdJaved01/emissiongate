@@ -28,14 +28,14 @@ has no network, and it cannot write to your directory.
 **It says "not evaluated"?** Without network and credentials it cannot plan remote modules, data sources or providers other than AWS. Make the plan yourself, then:
 
 ```bash
-tofu plan -out=plan.bin
-tofu show -json plan.bin > plan.json
-docker run --rm --network none -v "$PWD/plan.json:/plan.json:ro" \
-  ghcr.io/mohdjaved01/emissiongate:0.7.0 gate --plan-json /plan.json
-rm plan.bin plan.json
+dir="$(mktemp -d)" # not in the repository: a plan holds secrets in plain text
+tofu plan -out="$dir/plan.bin" && tofu show -json "$dir/plan.bin" > "$dir/plan.json" &&
+  docker run --rm --network none -v "$dir/plan.json:/plan.json:ro" \
+    ghcr.io/mohdjaved01/emissiongate:0.7.0 gate --plan-json /plan.json
+rm -r "$dir"
 ```
 
-`terraform` has the same commands. Do remove both files: a plan holds secrets in plain text.
+`terraform` has the same commands.
 
 ## 2. Add it to a repository
 

@@ -62,7 +62,7 @@ Stricter for some environments, some directories, or both. Rules only add up.
 
 | Key | Value | Default | Meaning |
 |---|---|---|---|
-| `name` | text | **must be given** | What the comment calls it. The same name as a default rule replaces that one. |
+| `name` | text | **must be given** | What the comment calls it. The same name as a default rule replaces that one, but never a rule of the organisation. |
 | `environments` | list of text | — | Values of the `Environment` tag, in any case. |
 | `paths` | list of text | — | Directories of projects, with all below them; `.` is everything. |
 | `warn_kg_co2e_yr` | number, 0 or more | — | Net change of what the rule covers that adds a warning, kgCO2e a year. |

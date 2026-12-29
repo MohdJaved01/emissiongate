@@ -16,7 +16,7 @@ from datetime import datetime
 from emissiongate.contracts import GateResult, GateSuggestion, PilotSummary, Totals
 
 NEEDED = ("ack_required", "accepted")
-RED = ("ack_required", "not_evaluated")
+OPEN = ("ack_required", "not_evaluated")  # nobody accepted it, or nobody knows
 GRID_TIERS = {"live", "snapshot", "annual"}
 
 
@@ -45,9 +45,12 @@ class _Sum:
     high: list[float] = field(default_factory=list)
 
     def add(self, kg: float, low: float | None, high: float | None) -> None:
+        """A suggestion's `low` and `high` are at the low and the high load, where a saving is the
+        larger one. So each is sorted before it is added (METHODOLOGY §3b)."""
+        values = [kg if v is None else v for v in (kg, low, high)]
         self.kg.append(kg)
-        self.low.append(kg if low is None else low)
-        self.high.append(kg if high is None else high)
+        self.low.append(min(values))
+        self.high.append(max(values))
 
     def total(self) -> Totals:
         kg, low, high = (math.fsum(x) for x in (self.kg, self.low, self.high))
@@ -118,7 +121,7 @@ def summarise(runs: Iterable[Run], merged: Mapping[int, str] | None = None) -> P
     relevant = quantified = not_assessed = 0
     increases, decreases, offered, taken = _Sum(), _Sum(), _Sum(), _Sum()
     merged_up, merged_down, merged_taken = _Sum(), _Sum(), _Sum()
-    merged_with = merged_without = merged_red = 0
+    merged_with = merged_without = merged_open = 0
 
     for (_, number), of in sorted(pulls.items()):
         done = [r.result for r in of if r.result]
@@ -127,7 +130,7 @@ def summarise(runs: Iterable[Run], merged: Mapping[int, str] | None = None) -> P
         if head:
             merged_with += at_merge is not None
             merged_without += at_merge is None
-            merged_red += at_merge is not None and at_merge.status in RED
+            merged_open += at_merge is not None and at_merge.status in OPEN
         if not done:
             last["no_result"] += 1
             continue
@@ -198,7 +201,7 @@ def summarise(runs: Iterable[Run], merged: Mapping[int, str] | None = None) -> P
         suggestions_taken=taken.total(),
         merged=None if merged is None else merged_with + merged_without,
         merged_without_result=None if merged is None else merged_without,
-        merged_red=None if merged is None else merged_red,
+        merged_open=None if merged is None else merged_open,
         merged_increases=None if merged is None else merged_up.total(),
         merged_decreases=None if merged is None else merged_down.total(),
         merged_suggestions=None if merged is None else merged_taken.total(),

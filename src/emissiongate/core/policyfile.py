@@ -128,7 +128,10 @@ class Rule(Strict):
     """Stricter for some environments, some directories, or both. Rules only add up."""
 
     name: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,49}$")] = Field(
-        description="What the comment calls it. The same name as a default rule replaces that one."
+        description=(
+            "What the comment calls it. The same name as a default rule replaces that one, but "
+            "never a rule of the organisation."
+        )
     )
     environments: Annotated[list[Environment], Field(min_length=1)] | None = Field(
         None, description="Values of the `Environment` tag, in any case."

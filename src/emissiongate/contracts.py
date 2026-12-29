@@ -584,7 +584,7 @@ class PilotSummary(Frozen):
     # What was merged; None if that was not given. Never to be added to the proposed figures.
     merged: int | None
     merged_without_result: int | None  # the merged commit has none
-    merged_red: int | None
+    merged_open: int | None  # merged with ack_required or not_evaluated
     merged_increases: Totals | None
     merged_decreases: Totals | None
     merged_suggestions: Totals | None

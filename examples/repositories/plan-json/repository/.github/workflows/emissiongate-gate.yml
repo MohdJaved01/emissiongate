@@ -17,7 +17,8 @@ concurrency:
 
 jobs:
   evaluate:
-    # Planning runs the pull request's code. With credentials in this job, never for a fork.
+    # Planning runs the pull request's code, with network. Never for a fork, also without credentials:
+    # that code can change the plan, and so the figure.
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 30

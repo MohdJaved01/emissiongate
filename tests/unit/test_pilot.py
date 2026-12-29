@@ -126,7 +126,7 @@ def test_nothing_is_merged_unless_somebody_says_so() -> None:
 def test_merged_is_what_the_merged_commit_had() -> None:
     # 1 with the suggestion, 2 with a commit nobody checked, 3 as accepted; 9 has no run.
     s = summarise(RUNS, {1: B, 2: C, 3: C, 9: A})
-    assert (s.merged, s.merged_without_result, s.merged_red) == (3, 1, 0)
+    assert (s.merged, s.merged_without_result, s.merged_open) == (3, 1, 0)
     assert (s.merged_increases.count, s.merged_increases.kg_co2e_yr) == (2, 260)
     assert s.merged_decreases.count == 0
     assert (s.merged_suggestions.count, s.merged_suggestions.kg_co2e_yr) == (1, -90)
@@ -134,7 +134,7 @@ def test_merged_is_what_the_merged_commit_had() -> None:
 
 def test_a_merge_of_an_earlier_commit_has_that_commits_result() -> None:
     s = summarise(RUNS, {1: A, 5: A})
-    assert (s.merged, s.merged_red) == (2, 2)  # +150 without an acknowledgement, not evaluated
+    assert (s.merged, s.merged_open) == (2, 2)  # +150 without an acknowledgement, not evaluated
     assert s.merged_increases.kg_co2e_yr == 150 and s.merged_suggestions.count == 0
 
 
@@ -158,6 +158,22 @@ def test_ranges_are_added_as_ranges() -> None:
     t = s.proposed_increases
     assert (t.kg_co2e_yr, t.kg_co2e_yr_low, t.kg_co2e_yr_high) == (15, 9, 21)
     assert "+15.0 (+9.0 to +21.0)" in render_pilot(s)
+
+
+def test_the_range_of_a_suggestion_is_sorted_before_it_is_added() -> None:
+    """At a high load a saving is larger: -145 there and -35 at a low one. Another suggestion can
+    go the other way. Unsorted, the ends would be -35 - 20 and -145 - 10."""
+    first = idea("a", -90).model_copy(
+        update={"kg_co2e_yr_delta_low": -35.0, "kg_co2e_yr_delta_high": -145.0}
+    )
+    other = idea("b", -15).model_copy(
+        update={"kg_co2e_yr_delta_low": -20.0, "kg_co2e_yr_delta_high": -10.0}
+    )
+    rows = [row("a", 0, 200), row("b", 0, 50)]
+    made = summarise([run(1, A, result(A, "ack_required", rows, [first, other]))])
+    offered = made.suggestions_offered
+    assert offered.kg_co2e_yr == -105
+    assert (offered.kg_co2e_yr_low, offered.kg_co2e_yr_high) == (-165, -45)
 
 
 def test_the_same_run_given_twice_counts_once() -> None:
@@ -238,6 +254,18 @@ def test_a_list_of_merges_that_is_none(artefacts: Path, tmp_path: Path, text: st
     merges.write_text(text)
     code, out = _cli(artefacts, "--merged", merges)
     assert code == 2 and "headRefOid" in out
+
+
+@pytest.mark.parametrize("how", ["no evidence", "empty artefact"])
+def test_a_run_that_is_not_complete_is_not_left_out_in_silence(artefacts: Path, how: str) -> None:
+    """Without this, deleting one file makes a pilot look better than it was."""
+    if how == "no evidence":
+        shutil.copytree(artefacts / "emissiongate-publish-1", artefacts / "emissiongate-publish-2")
+        next((artefacts / "emissiongate-publish-2").glob("*/evidence.json")).unlink()
+    else:
+        (artefacts / "emissiongate-publish-2").mkdir()
+    code, out = _cli(artefacts)
+    assert code == 2 and "has no evidence.json" in " ".join(out.split())
 
 
 def test_no_run_is_an_error_and_not_an_empty_summary(tmp_path: Path) -> None:

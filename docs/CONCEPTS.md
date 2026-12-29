@@ -4,7 +4,8 @@ What the words in the comment mean, for whoever reads a pull request with one. T
 
 ## What is compared
 
-The gate looks at the infrastructure **before** and **after** the change: two plans, of the point where the branch left the default branch and of its last commit. Or one plan of your own,
+The gate looks at the infrastructure **before** and **after** the change: two plans, one of the default branch and one of the last commit. In a pull request the first is the commit that GitHub names as its base, and on your machine
+the point where your branch began. If the default branch has moved on since your branch began, bring your branch up to date: what others merged can otherwise count as undone. Or one plan of your own,
 which already has both. It reads what a resource is (type, number, region, hours on), not what it does.
 
 **Net change** is everything after minus everything before, for one year of running. A pull request that moves servers to a better region and adds others gets one number for both.
@@ -64,11 +65,11 @@ A resource that your policy [protects](CONFIGURATION.md) gets none, and one with
 
 ## Evidence
 
-Each run leaves a directory with the result, everything it was made from, and a ledger of every step. Anyone can check that nothing was changed, and make the result again. [How](EVIDENCE.md).
+Each run leaves a directory with the result, everything it was made from, and a ledger of every step. Anyone can check that its parts still fit together, and make the result again. Who wrote it, only a [signature](EVIDENCE.md) shows. [How](EVIDENCE.md).
 
 ## Two parts, for safety
 
-A pull request can contain anything, so the part that reads its code has no token and no network. The part that writes the comment has a token and never sees the code. That is why there are two workflows.
+A pull request can contain anything, so the part that reads its code has no token, and no network when it plans. If your own pipeline makes the plan, [that job has to be safe on its own](PLAN_JSON.md#your-plan-job-must-be-safe-on-its-own). The part that writes the comment has a token and never sees the code. That is why there are two workflows.
 [Threat model](THREAT_MODEL.md).
 
 ## The sweep

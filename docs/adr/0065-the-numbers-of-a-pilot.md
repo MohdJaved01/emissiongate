@@ -16,8 +16,10 @@ such numbers to others, us included, only if they hold nothing that it keeps to 
 - **The result has numbers only**: no names of people, repositories, resources or files, and no reasons.
 - **Proposed and merged are apart.** Merged needs a list of merged pull requests with their last commit (`--merged`), which the user fetches. The command has no network. A pull request counts as merged only if the
   run is of that last commit.
-- **For each pull request its last run counts.** The runs before it are counted as runs and add nothing to the figures.
+- **For each pull request the last result counts** as proposed, and the result of the merged commit as merged. Two things look at all of its runs: whether it ever needed an acknowledgement or break-glass, and which
+  suggestions it ever got, the best for each resource.
 - **A suggestion counts as followed** if a later run of the same pull request has what it proposed. That shows that it was done, and not why.
+- **A run that is not complete is an error**, not left out in silence.
 - **It refuses to mix** synthetic and customer data, and with `--merged` runs of several repositories, because pull request numbers are not unique then.
 
 ## Consequences

@@ -67,6 +67,8 @@ It counts for exactly this commit. After a new push, somebody has to review agai
 - Require `EmissionGate / carbon`, and not the job `evaluate`, which passes whatever the figure is.
 - Leave `gate.not_evaluated_conclusion` at `failure`. GitHub counts a neutral check as passing.
 - A pull request that changes `.github/` always fails, because it could have changed the gate. A maintainer merges it.
+- **Protect `.github/**`** with a ruleset, for all branches. Whoever has write access can otherwise push a branch with a workflow that sets a green check of this name on somebody's commit. The other way is a GitHub App of your own that
+  sets the check, required from that source ([threat model](THREAT_MODEL.md), B5.12).
 - Somebody has to know the [runbooks](RUNBOOKS.md).
 
 ## Loads
@@ -95,7 +97,7 @@ Write one file for each resource, `metrics/<name>.json`, and give its parent dir
 | `requests` | optional: requests in each hour, to tell working hours from idle ones |
 
 - All lists have the same length, one value for each hour. The gate uses the last 35 days, and needs at least 500 hours.
-- A file that does not fit, or ended more than 35 days ago, is not used. The comment says so, and the load is assumed.
+- A file that does not fit, or ended more than 35 days ago, is not used. The comment says so, and the load is assumed. With fewer than 500 hours it is assumed too, without a note.
 - **Only for resources in the root module**, and not with several projects. The name of a resource inside a module does not say which one it is.
 - The directory must be outside the checkout. A pull request could otherwise bring its own loads.
 

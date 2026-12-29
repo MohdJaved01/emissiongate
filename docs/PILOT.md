@@ -50,15 +50,20 @@ A wrong figure is worth [telling us](../SUPPORT.md) at once.
 Download the artefacts of the publish workflow and the list of merged pull requests, then add them up. Needs a version after 0.7.0.
 
 ```bash
-gh api --paginate "repos/OWNER/REPO/actions/artifacts?per_page=100" \
-  --jq '.artifacts[] | select(.expired | not) | select(.name | startswith("emissiongate-publish-")) | [.name, .workflow_run.id] | @tsv' |
-  while read -r name run; do gh run download "$run" --repo OWNER/REPO --name "$name" --dir "runs/$name"; done
+gh api --paginate "repos/OWNER/REPO/actions/workflows/emissiongate-publish.yml/runs?event=workflow_run&created=>=2027-01-04&per_page=100" \
+  --jq '.workflow_runs[] | select(.conclusion != "skipped") | .id' |
+  while read -r run; do
+    gh run download "$run" --repo OWNER/REPO --name "emissiongate-publish-$run" --dir "runs/$run" || echo "no result from run $run"
+  done
 gh pr list --repo OWNER/REPO --state merged --limit 1000 --json number,headRefOid > merged.json
 
 emissiongate evidence summary runs --merged merged.json
 ```
 
-It checks every run first, and stops if one was changed. The summary has numbers only: no names of people, repositories or resources. `--json` gives the same for a program.
+Take the artefacts of exactly this workflow, as above. Its runs use the file of the default branch, so no pull request can write one. An artefact of another workflow can have the same name and anything in it. GitHub lists at
+most 1,000 runs for a question, so for more, ask for shorter periods.
+
+The command checks every run first, and stops if one was changed or is not complete. That does not show *who* wrote a run. The summary has numbers only: no names of people, repositories or resources. `--json` gives the same for a program.
 
 | Question | From |
 |---|---|
@@ -82,7 +87,7 @@ have been written the same way without the gate: a pilot cannot show that. [What
 | Wrong figures | none open | |
 | Seconds, 95th percentile | 60 or less | |
 | The teams | would miss it | |
-| Merged pull requests with a red check | you know why, for each | |
+| Merged pull requests that nobody accepted, or that had no evaluation | you know why, for each | |
 
 The limits are our proposal. Agree on yours before week 1, not after.
 

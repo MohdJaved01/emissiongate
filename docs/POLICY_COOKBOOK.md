@@ -239,5 +239,5 @@ This also makes the check faster, because each suggestion is planned.
 
 ## The same rules in every repository
 
-Put the file into a repository of your own and check it out in both workflows: [an organisation's defaults](CONFIGURATION.md#an-organisations-defaults). A repository can then only be stricter. Break-glass for incidents
-and `not_evaluated_conclusion: neutral` can only be set there.
+Put the file into a repository of your own and check it out in both workflows: [an organisation's defaults](CONFIGURATION.md#an-organisations-defaults). A repository can then only be stricter than what that file sets, and is
+free in what it leaves out. So set `ack_kg_co2e_yr` there too. With such a file, break-glass for incidents and `not_evaluated_conclusion: neutral` can only be set in it.

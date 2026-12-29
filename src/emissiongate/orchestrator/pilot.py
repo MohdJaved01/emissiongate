@@ -22,14 +22,20 @@ class _Merged(BaseModel):
     headRefOid: str = Field(pattern=r"^[0-9a-f]{40,64}$")
 
 
-def find(folder: Path) -> list[Path]:
-    """The publish runs in a directory: itself, or below it as artefacts are downloaded."""
+def find(folder: Path, below: int = 3) -> list[Path]:
+    """The runs in a directory: itself, or below it as artefacts are downloaded. A directory without
+    one is an error: a run that is left out in silence makes the sums look better than they are."""
     if (folder / evidence.EVIDENCE).is_file():
         return [folder]
     if not folder.is_dir():
         raise evidence.EvidenceError(f"{folder} is not a directory")
-    found = [d for pattern in ("*", "*/*") for d in sorted(folder.glob(pattern))]
-    return [d for d in found if (d / evidence.EVIDENCE).is_file() and d.name != evidence.KEPT]
+    inside = sorted(d for d in folder.iterdir() if d.is_dir())
+    if not inside or not below or (folder / "ledger.sqlite").exists():
+        raise evidence.EvidenceError(
+            f"{folder} has no {evidence.EVIDENCE}. If that run did not finish, take its directory "
+            "out and count it yourself"
+        )
+    return [run for d in inside for run in find(d, below - 1)]
 
 
 def _run(folder: Path) -> pilot.Run | None:

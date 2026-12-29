@@ -29,7 +29,7 @@ It prints the comment that a pull request would get. The [quickstart](docs/QUICK
 - **Keeps the evidence**, so that anyone can check a result later, or make it again.
 - **Says what it does not know.** Resources without a figure are listed, and a plan it cannot read is never a pass.
 
-It cannot apply, merge, approve or push anything. The part that reads a pull request's code has no token and no network.
+It cannot apply, merge, approve or push anything. The part that plans a pull request's code has no token and no network. If your own pipeline makes the plan, that job has [rules of its own](docs/PLAN_JSON.md#your-plan-job-must-be-safe-on-its-own).
 
 ## What it does not do
 
