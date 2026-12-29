@@ -587,7 +587,11 @@ def _own_settings(customer: bool) -> Settings:
 
     settings = load_settings(ci=True, defaults=True)
     try:
-        check_trusted(settings, gitrefs.toplevel(settings.estate_dir), strict=True, outputs=False)
+        repo = gitrefs.toplevel(settings.estate_dir)
+        if settings.cwd.resolve().is_relative_to(repo.resolve()):
+            console.print("Start it from a directory outside the repository that is looked at.")
+            raise typer.Exit(1)
+        check_trusted(settings, repo, strict=True, outputs=False)
     except gitrefs.GitError as exc:
         console.print(f"EG_ESTATE_DIR is not in a git repository: {exc}", markup=False)
         raise typer.Exit(1) from exc

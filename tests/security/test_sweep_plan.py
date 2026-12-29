@@ -20,7 +20,7 @@ from emissiongate.core.projects import Project
 from emissiongate.orchestrator import code
 from emissiongate.orchestrator.machine import Machine
 from emissiongate.report.render import env
-from emissiongate.tools import metrics
+from emissiongate.tools import metrics, tf
 
 WEB, TEMPLATE = "aws_autoscaling_group.web", "aws_launch_template.t"
 CODE = """resource "aws_launch_template" "t" {
@@ -195,6 +195,35 @@ def test_the_report_shows_text_of_a_customer_as_text() -> None:
     assert "<img" not in page and "&lt;img" in page
 
 
+def test_a_list_of_modules_that_was_there_is_not_used(
+    tmp_path: Path, factors: Factors, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OpenTofu keeps the list in its data directory. One from the current directory could name
+    code that the safety check has not read (B9.14)."""
+    used = []
+
+    class Seen(tf.Workspace):
+        def __init__(self, cfg: tf.TofuConfig, *more: object) -> None:
+            self.cfg, self.home = cfg, tmp_path / "home"
+
+        def __enter__(self) -> Seen:
+            return self
+
+        def __exit__(self, *_: object) -> None: ...
+
+        def add_file(self, *_: object) -> None: ...
+
+        history = ()
+
+        def baseline(self) -> tuple:
+            used.append(self.cfg.data_dir)
+            raise tf.TofuError("enough")
+
+    monkeypatch.setattr(tf, "Workspace", Seen)
+    _run(tmp_path, factors, monkeypatch)
+    assert used == [tmp_path / "home" / "tofu-data"]
+
+
 def test_a_repository_cannot_configure_the_sweep_that_looks_at_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -213,9 +242,16 @@ def test_a_repository_cannot_configure_the_sweep_that_looks_at_it(
     monkeypatch.setenv("EG_ESTATE_DIR", str(repo))
     monkeypatch.setenv("EG_DATA_DIR", str(data))
     monkeypatch.setenv("EG_TOFU_PLUGIN_DIR", str(tmp_path / "mirror"))
+    with pytest.raises(typer.Exit):  # nothing in the current directory may be somebody else's
+        cli._own_settings(customer=True)
+    away = tmp_path / "away"
+    away.mkdir()
+    for name in (".env", "policy.yaml"):  # it is not read in any directory
+        (away / name).write_bytes((repo / name).read_bytes())
+    monkeypatch.chdir(away)
     s = cli._own_settings(customer=True)
     assert (s.tofu_bin, s.llm_provider) == ("tofu", "ollama")
-    assert repo not in s.policy_path.parents and s.model_small  # the package's defaults
+    assert away not in s.policy_path.parents and s.model_small  # the package's defaults
     monkeypatch.setenv("EG_DATA_DIR", str(repo / "data"))
     with pytest.raises(typer.Exit):
         cli._own_settings(customer=True)

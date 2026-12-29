@@ -48,9 +48,9 @@ class Opened:
 def branch(directory: str, resource_id: str, intervention: Intervention, address: str) -> str:
     """The branch of one fix. The same for every run, so a second pull request is noticed. The hash
     tells apart two projects that have a resource of the same name, and holds the marker to the
-    address."""
+    address: it is long enough that nobody finds a second text for it."""
     about = f"{directory}\n{resource_id}\n{intervention}\n{address}"
-    key = hashlib.sha256(about.encode()).hexdigest()[:10]
+    key = hashlib.sha256(about.encode()).hexdigest()[:32]
     name = re.sub(r"[^a-z0-9]+", "-", resource_id.lower()).strip("-")[:60] or "resource"
     return f"{PREFIX}{intervention.replace('_', '-')}-{name}-{key}"
 

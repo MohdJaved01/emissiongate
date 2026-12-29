@@ -434,6 +434,9 @@ class Machine:
         ws = stack.enter_context(
             tf.Workspace(cfg, self._tree.top, project.dir, project.workspace, project.var_files)
         )
+        # Not the one in the current directory: its list of modules may come with somebody's code,
+        # and name a directory that the check above has not seen (THREAT_MODEL B9.14).
+        ws.cfg = replace(cfg, data_dir=ws.home / "tofu-data")
         try:
             override = safety.offline_override(self._tree.files, project.dir)
         except ValueError as exc:

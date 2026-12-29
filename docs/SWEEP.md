@@ -82,7 +82,7 @@ export EG_ESTATE_DIR=~/code/infra        # the directory that was planned, check
 emissiongate run --mode offline --plan-json ~/sweep-data/plan.json --approve
 ```
 
-Start it from a directory outside the repository. It reads no `.env` here and no `policy.yaml` next to you, only what you export, and it stops if metrics, prices or [providers](LOCAL.md) (`EG_TOFU_PLUGIN_DIR`) are inside the repository: anybody with a commit there could change them.
+Start it from a directory outside the repository; inside it, it stops. It reads no `.env` here and no `policy.yaml` next to you, only what you export, and it stops if metrics, prices or [providers](LOCAL.md) (`EG_TOFU_PLUGIN_DIR`) are inside the repository: anybody with a commit there could change them.
 
 It reads the code from the commit that is checked out, not from the disk, so a file that is not committed does not count. The repository's `.emissiongate/config.yml` applies as in the gate.
 
