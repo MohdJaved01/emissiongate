@@ -1,0 +1,67 @@
+{
+  "synthetic": true,
+  "call": "decide_patch",
+  "resource": {
+    "resource_id": "gpu-inference",
+    "kind": "ec2_asg",
+    "region": "us-east-1",
+    "instance_type": "g5.2xlarge",
+    "count": 4,
+    "tags": {
+      "Environment": "staging",
+      "Owner": "ml-platform"
+    }
+  },
+  "load": {
+    "cpu_avg": 0.05,
+    "cpu_p95": 0.06,
+    "gpu_avg": 0.04,
+    "active_hour_share": 0.36,
+    "weekly_regularity": 1.0
+  },
+  "intervention": "schedule",
+  "options": [
+    {
+      "name": "on_cron",
+      "allowed": [
+        "0 8 * * MON-FRI",
+        "30 7 * * MON-FRI"
+      ]
+    },
+    {
+      "name": "off_cron",
+      "allowed": [
+        "0 20 * * MON-FRI",
+        "30 20 * * MON-FRI"
+      ]
+    },
+    {
+      "name": "time_zone",
+      "allowed": [
+        "America/New_York"
+      ]
+    },
+    {
+      "name": "min_on",
+      "allowed": [
+        "4"
+      ]
+    }
+  ],
+  "accepted": {
+    "on_cron": [
+      "0 8 * * MON-FRI",
+      "30 7 * * MON-FRI"
+    ],
+    "off_cron": [
+      "0 20 * * MON-FRI",
+      "30 20 * * MON-FRI"
+    ],
+    "time_zone": [
+      "America/New_York"
+    ],
+    "min_on": [
+      "4"
+    ]
+  }
+}

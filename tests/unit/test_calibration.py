@@ -278,11 +278,10 @@ def test_a_time_without_a_zone_is_refused(tmp_path: Path, monkeypatch) -> None:
 def test_a_series_that_does_not_fit_is_refused(tmp_path: Path, changes: dict) -> None:
     _series(tmp_path, **changes)
     with pytest.raises(metrics.MetricsError):
-        metrics.load(tmp_path, "gpu", synthetic_only=False)
+        metrics.load(tmp_path, "gpu")
 
 
-def test_only_the_gate_reads_a_customers_series(tmp_path: Path) -> None:
+def test_a_customers_series_is_read_and_says_so(tmp_path: Path) -> None:
     _series(tmp_path, synthetic=False)
-    assert metrics.load(tmp_path, "gpu", synthetic_only=False) is not None
-    with pytest.raises(metrics.MetricsError, match="synthetic"):
-        metrics.load(tmp_path, "gpu")  # the sweep, until E11
+    series = metrics.load(tmp_path, "gpu")
+    assert series is not None and series["synthetic"] is False

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from emissiongate.core.methodology import METHODOLOGY_VERSION, SCOPE
+from emissiongate.core.methodology import GATE_VERSIONS, METHODOLOGY_VERSION, SCOPE
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -16,6 +16,7 @@ def test_the_document_and_the_code_have_one_version() -> None:
     # newest first in its history, so a change of the version is explained
     versions = re.findall(r"^\| (\d+\.\d+) \|", text, re.M)
     assert versions and versions[0] == METHODOLOGY_VERSION
+    assert GATE_VERSIONS[-1] == METHODOLOGY_VERSION and set(GATE_VERSIONS) <= set(versions)
 
 
 def test_the_scope_says_what_is_left_out() -> None:

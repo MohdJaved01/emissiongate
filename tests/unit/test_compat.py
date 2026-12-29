@@ -57,7 +57,8 @@ def test_old_configurations_are_read(old: Path) -> None:
     own, org = ((old / f"{n}.yml").read_bytes() for n in ("config", "organisation"))
     known = {"config": consumer.parse(own), "organisation": consumer.parse(org)}
     said = {k for c in known.values() for k in c.model_dump(exclude_unset=True)}
-    assert said == set(consumer.ConsumerConfig.model_fields)  # no key is left out of the files
+    newer = {"sweep"}  # keys that these versions did not have
+    assert said == set(consumer.ConsumerConfig.model_fields) - newer
     s = load_settings(ci=True)
     for c, o in ((known["config"], None), (None, known["organisation"])):
         consumer.merge(load_yaml(s.policy_path), load_yaml(s.suppressions_path), o, c, 0.5)

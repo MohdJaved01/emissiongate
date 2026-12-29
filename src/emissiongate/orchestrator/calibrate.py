@@ -18,10 +18,10 @@ from emissiongate.contracts import (
     PredictedMachine,
     Projection,
 )
-from emissiongate.core import calibration
+from emissiongate.core import calibration, telemetry
 from emissiongate.core.factors import FACTORS_FILE, Factors
 from emissiongate.core.ledger import Ledger
-from emissiongate.core.methodology import METHODOLOGY_VERSION
+from emissiongate.core.methodology import GATE_VERSIONS, METHODOLOGY_VERSION
 from emissiongate.core.policy import Policy
 from emissiongate.orchestrator import evidence
 from emissiongate.orchestrator.evidence import About
@@ -184,18 +184,19 @@ def _row(
             synthetic=synthetic,
         )
 
-    if (prediction.factor_version, prediction.methodology_version) != (
-        factors.version,
-        METHODOLOGY_VERSION,
-    ):
+    same = prediction.factor_version == factors.version
+    if not same or prediction.methodology_version not in GATE_VERSIONS:
         return without("other_version")
     if machine is None:
         return without("not_comparable")
     if since is None:
         return without("not_deployed")
     series, problem = None, None
+    keys = telemetry.keys(
+        machine.address, machine.project, machine.telemetry, alone=not machine.project
+    )
     try:
-        series = metrics.load(data_dir / "metrics", machine.telemetry, synthetic_only=False)
+        _, series = metrics.find(data_dir / "metrics", keys)
         gpus = factors.instance(machine.instance_type).value.gpu_count
         if series and series["running"] is not None and gpus and series["gpu"] is None:
             problem = "no gpu series, and the type has a GPU"
@@ -206,7 +207,7 @@ def _row(
         kind="tool_call",
         tool="metrics.load",
         detail={
-            "resource_id": machine.telemetry,
+            "resource_id": machine.address,
             "found": series is not None or problem is not None,
             "problem": problem,
         },

@@ -2,11 +2,11 @@
 
 The second mode of EmissionGate, for people who want to try or change it. The sweep looks at infrastructure that already runs, finds what wastes energy, and drafts the fix as a pull request.
 
-> **It works on made-up data only.** Reading a real bill and opening real pull requests are [planned after 1.0](ENTERPRISE_READINESS.md). For your own repository, use the [gate](QUICKSTART.md).
+> **This is a first version.** It works on the made-up estate, and nobody has tried it on [their own infrastructure](#your-own-infrastructure) yet. It drafts pull requests as files, and [opens them](#open-the-pull-requests) only if you say so. To check pull requests, use the [gate](QUICKSTART.md).
 
 ![Two modes, one engine](img/architecture-overview.png)
 
-It reads billing, utilisation and OpenTofu code, computes kWh and kgCO2e for each resource, refuses what a guardrail protects, ranks the rest by carbon, and writes a fix from a fixed set of templates. It drafts a pull request
+It reads a plan, metrics, prices and OpenTofu code, computes kWh and kgCO2e for each resource, refuses what a guardrail protects, ranks the rest by carbon, and writes a fix from a fixed set of templates. It drafts a pull request
 only if `tofu plan` works on it. No code path can change infrastructure.
 
 ## Setup
@@ -67,6 +67,136 @@ make demo           # same pipeline; the model chooses parameters and writes PR 
 | `runs/<id>/evidence.json` | the hash of everything the run left, so a later edit is found ([how](EVIDENCE.md)) |
 
 
+## Your own infrastructure
+
+The sweep needs no cloud account and no network, only files that you make:
+
+1. **A plan of your default branch**, made against real state, as for [the gate](PLAN_JSON.md): `tofu plan -out p`, then `tofu show -json p > plan.json`. It has secrets in plain text. Keep it outside the repository, and delete it afterwards.
+2. **Metrics**: [Measured loads](METRICS.md) says how to get them from CloudWatch or Prometheus. The sweep never assumes a load, so a resource without them gets no figure.
+3. **Prices**, if you want the cost: a [`prices.json`](USING_THE_GATE.md#prices). Without it the cost is "unknown".
+
+```bash
+export EG_DATA_ORIGIN=customer
+export EG_DATA_DIR=~/sweep-data          # has metrics/ and prices.json
+export EG_ESTATE_DIR=~/code/infra        # the directory that was planned, checked out at that commit
+emissiongate run --mode offline --plan-json ~/sweep-data/plan.json --approve
+```
+
+Start it from a directory outside the repository; inside it, it stops. It reads no `.env` here and no `policy.yaml` next to you, only what you export, and it stops if the plan, metrics, prices or [providers](LOCAL.md) (`EG_TOFU_PLUGIN_DIR`) are inside the repository: anybody with a commit there could change them.
+
+It reads the code from the commit that is checked out, not from the disk, so a file that is not committed does not count. The repository's `.emissiongate/config.yml` applies as in the gate.
+
+Then open `runs/<run_id>/report.html`. It lists each resource without a figure, and the reason:
+
+- **A change was not applied.** The code is then not what runs, so a fix of the code would start from the wrong size.
+- **The metrics** are missing, too old, or of another origin or resource.
+- **It is of a kind** that the sweep does not read yet. It reads Auto Scaling groups, instances, databases, volumes and buckets.
+
+**Some resources get a figure, but no pull request.** The report names the best change and what it saves, and somebody has to make it by hand:
+
+- it is in a module, whose code may be used for other resources too;
+- its instances differ, but have the same code;
+- another resource has the same name, or it is not certain where it is written.
+
+A resource without the tags that the [policy](POLICY_COOKBOOK.md) requires is never changed. A schedule is only suggested for a group that has the same size in nearly all of its active hours, because it sets one size.
+A fix is only drafted if the code can be planned without your cloud, with the AWS provider alone, and if the gate's [safety check](GATE.md) allows its code. Otherwise the report has the figures and says so.
+
+**If a limit stops it**, or somebody kills it, start it again with the same command and `--resume <run_id>`. It is a new run with a new budget. It takes the fixes that the first one had finished, unless something has changed that matters to them.
+
+## Open the pull requests
+
+`run` never needs a token. A second command opens the drafts of a finished run. It plans and computes nothing, so what you read in `runs/<run_id>/prs/` is what it opens.
+
+**1. Allow it in the repository**, in `.emissiongate/config.yml` on the default branch:
+
+```yaml
+version: 1
+sweep:
+  pull_requests: true
+  max_open: 3          # at one time
+  max_per_week: 5
+  quiet_hours:         # nothing is opened then
+    - {time_zone: Europe/Berlin, days: [fri], start: "12:00", end: "08:00"}
+```
+
+Without `pull_requests: true` in the repository's own file nothing is opened. An organisation can switch it off for all its repositories with `pull_requests: false`, and set limits that no repository can raise ([all keys](CONFIG_REFERENCE.md#sweep)).
+
+**2. Open them:**
+
+```bash
+git -C ~/code/infra fetch origin                      # it needs the default branch as it is now
+export GITHUB_TOKEN=...                               # contents and pull requests: write
+emissiongate deliver runs/<run_id> --repo OWNER/NAME --checkout ~/code/infra
+```
+
+It lists what it will open and asks you. In GitHub Actions a person approves the job instead: put it in an [environment](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/reviewing-deployments) with required reviewers, and name that with `--environment`. The token also needs *Actions: read* then, to ask who approved. Somebody else than who started the job should: turn on *Prevent self-review*. If you start the same run again, nothing is opened, because GitHub keeps the old approval. Start a new one.
+Take the token of a GitHub App: GitHub starts no workflows, so also not the gate, on a pull request that `github.token` opened.
+
+It opens nothing, and says why, if
+
+- the run is older than seven days, or was changed;
+- the planned directory, a module or the policy has changed on the default branch since the run;
+- a suppression covers the fix now;
+- the text of a draft does not show the whole change, for example because it is very long;
+- a fix for the same resource was merged, and a part of the loads is from before that;
+- a pull request for the same fix is open, or somebody closed one without merging it. To get that one again, reopen it.
+
+Each fix is one branch, `emissiongate/…`, and one pull request. It never merges, approves or pushes to a branch of yours. The record is `runs/<id>/delivery.json`, with [evidence](EVIDENCE.md) as for every run.
+
+**3. See what became of them:**
+
+```bash
+emissiongate sync-feedback --repo OWNER/NAME
+```
+
+`feedback.json` has what was proposed and what was merged, apart. Neither is a measured saving: for that, [compare with the load afterwards](GATE.md#7-calibration-loop--predict-on-the-pr-verify-after-deploy).
+
+When you close a pull request that you do not want, label it `eg/false-positive`, `eg/needs-context` or `eg/wrong-fix`. Then `sync-feedback --propose --checkout ~/code/infra` opens one pull request that adds a [suppression](CONFIGURATION.md) for each, for 180 days.
+
+## With a model
+
+A model is optional. It chooses between options that the rules allow, and writes the paragraph of explanation ([what it sees](compliance/AI_GOVERNANCE.md)). `--mode local` asks one, by default with Ollama on your machine.
+
+To use an endpoint of your company with the OpenAI-compatible API, allow it in the policy. Copy [ours](../src/emissiongate/data/policy.yaml), change this part, and name the copy in `EG_POLICY`:
+
+```yaml
+llm:
+  providers: [openai_compat]
+  hosts: [models.example.com]
+```
+
+```bash
+export EG_LLM_PROVIDER=openai_compat
+export EG_OPENAI_COMPAT_URL=https://models.example.com/v1
+export EG_OPENAI_COMPAT_KEY=...            # never in .env
+export EG_MODEL_SMALL=...                  # the model's name there, for texts
+export EG_MODEL_LARGE=...                  # for choices
+```
+
+It has to support JSON schemas and say how many tokens it used. The names, types and regions of your resources go there. Its energy is not measured, and the report says so.
+
+**To compare models**, export the same variables, and run `emissiongate bakeoff --models gpt-oss:20b,qwen3.5:9b@off` in a clone of this repository. It asks each the same twelve questions and applies [our rule](adr/0013-gpt-oss-runtime-model.md). `@off` switches a model's reasoning off.
+
+## Every week, in GitHub Actions
+
+[`emissiongate-sweep.yml`](../examples/workflows/emissiongate-sweep.yml) does all of this on a schedule, in two jobs. It needs EmissionGate 0.8.0 or later.
+
+| Job | Does | Can |
+|---|---|---|
+| `sweep` | makes the plan, asks CloudWatch for the loads, and runs the sweep | read your state and metrics; not write anything in GitHub |
+| `deliver` | waits for a person, then opens the drafts | write in GitHub; it has no access to your cloud |
+
+1. **Make the role** from [`sweep-role.tf`](../examples/aws/sweep-role.tf). It can read one state file and metrics, and nothing else. Every workflow on your default branch that has `id-token: write` can use it. If your code has data sources, add what these read. Put its ARN in the repository's variable `EMISSIONGATE_SWEEP_ROLE`, and the region in `AWS_REGION`.
+2. **Copy the workflow** to `.github/workflows/`, and start it by hand once. The artefact `emissiongate-sweep-<number>` has the report and the drafts. If that is all you want, delete the job `deliver`.
+3. **To have them opened**, make the environment `emissiongate-sweep`. Give it required reviewers, turn on *Prevent self-review*, and allow it only for the default branch. Then create a GitHub App with *Contents* and *Pull requests: write* and *Actions: read*, install it on this repository, and put its private key in a secret of the environment.
+4. **Allow it in the repository's file**, as [above](#open-the-pull-requests).
+
+Whoever approves should read the drafts in the artefact first. They approve all of them. To leave one out, add a [suppression](CONFIGURATION.md) and start the workflow again.
+
+The plan holds secrets in plain text. It stays on the runner, so do not upload it. The artefact has the names of your resources and the code of the fixes: anyone who can read the repository can download it.
+
+Prices are optional. Put `prices.json` where the job can read it, outside the checkout, and give its directory as `telemetry`. On GitHub Enterprise Server, upload and download the artefacts yourself, as in [the steps for the gate](USING_THE_GATE.md#github-enterprise).
+
 ## Sample data
 
 `make estate` (run by `make demo-offline`) generates everything from `--seed 42`; the same seed gives
@@ -74,8 +204,8 @@ byte-identical files. Generated files are not committed — they appear in `data
 
 | Data | Content |
 |---|---|
-| Billing | CUR-shaped parquet, hourly, 35 days, synthetic prices |
-| Utilisation | hourly CPU, GPU and memory per resource |
+| Metrics | hourly, 35 days: how many instances ran and their CPU, GPU and requests; what a bucket stores |
+| Prices | synthetic list prices |
 | Terraform | 10 resource groups, one `.tf` file each, dummy credentials, plans offline |
 | Ground truth | the expected decision for each resource, used by `make score` |
 
@@ -155,12 +285,12 @@ The design covers more than the code does. This table says which is which. What 
 | Synthetic estate with traps and ground truth | M2 | built — byte-identical per seed, plans offline |
 | Energy and emissions model, golden values G1–G7 | M3, M6.5 | built — G1–G4 (M3) and G5–G7 (M6.5) tested to 3 decimals |
 | Guardrails, carbon ranking, five fix templates, `tofu plan` validation | M4–M5 | built |
-| Sweep end to end, offline, with PR drafts, report and scoring | M6 | built (`--resume` not built) |
+| Sweep end to end, offline, with PR drafts, report and scoring | M6 | built |
 | Agent's own energy and kgCO2e in the report (CodeCarbon) | M10 (part) | built — labelled estimated (RAM is modelled) |
 | PR gate in GitHub Actions with comment, check and acknowledgement label | M6.5 | built |
 | PR gate on plans made elsewhere, OpenTofu or Terraform (plan-JSON mode) | E2 | built |
 | Local LLM for parameter choice and PR narrative, offline fallback | M7 (part) | built (scan planning and classification not built) |
-| Model bake-off (gpt-oss vs Qwen, measured) | M1.5 | designed, not built |
-| Opening real PRs and learning from rejection labels | M8 | designed, not built |
+| Model bake-off (gpt-oss vs Qwen, measured) | M1.5, E11 | built, `emissiongate bakeoff`; nobody has run it yet |
+| Opening pull requests, and learning from rejection labels | M8, E11 | built, `emissiongate deliver` and `sync-feedback`; not yet tried on a customer's repository |
 | Live UK grid API (a committed snapshot is used instead) | M9 | snapshot fetcher built and one real snapshot committed; live tier at run time not built |
 | Calibration of gate predictions against observed load | M10 (part) | built, `emissiongate calibrate`; not yet tried on a real deployment |

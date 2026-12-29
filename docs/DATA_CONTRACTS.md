@@ -38,7 +38,7 @@ ResourceKind = Literal["ec2_asg", "ec2", "rds", "ebs", "s3", "batch"]
 
 
 class Resource(Frozen):
-    resource_id: str  # synthetic, e.g. "eg-gpu-inference"
+    resource_id: str  # its name in the code with "-" for "_", e.g. "gpu-inference"
     kind: ResourceKind
     region: str
     instance_type: str | None = None
@@ -50,7 +50,6 @@ class Resource(Frozen):
     tf_file: str | None = None  # relative to estate root
     tf_address: str | None = None  # "aws_autoscaling_group.gpu_inference"
     schedule_expression: str | None = None  # batch only, "cron(0 2 * * ? *)"
-    synthetic: Literal[True] = True
 
 
 class Utilisation(Frozen):
@@ -61,7 +60,10 @@ class Utilisation(Frozen):
     cpu_p95: float | None = None
     gpu_avg: float | None = None
     active_hour_share: float | None = None  # share of hours above idle threshold
-    active_mask_168: list[bool] | None = None  # hour-of-week activity, Monday 00:00 UTC first
+    active_mask_168: list[bool] | None = (
+        None  # hour-of-week activity, Monday 00:00 of the region first
+    )
+    mask_instances: int | None = None  # how many run in those hours; None if that varies
     sufficient: bool
     reason: str | None = None
     running_hour_share: float | None = None  # share of window hours with instances running
@@ -114,9 +116,9 @@ class Candidate(Frozen):
     default_params: dict[str, str]  # the rule-based choice (offline mode uses this)
     kg_co2e_saved_yr: float
     kwh_saved_yr: float
-    usd_synthetic_saved_yr: float
+    usd_saved_yr: float | None  # None: a price is not known
     rank_carbon: int
-    rank_cost: int
+    rank_cost: int | None  # None: its cost is not known
     confidence: Literal["high", "medium", "low"]
 
 
@@ -175,6 +177,11 @@ class PullRequestDraft(Frozen):
     labels: list[str]
     status: Literal["drafted", "opened", "escalated", "skipped_duplicate"]
     url: str | None = None
+    base: dict[str, str] = Field(default_factory=dict)  # path -> git's name of what it replaces
+    addresses: list[str] = Field(default_factory=list)  # what a suppression of it may name
+    measured_from: AwareDatetime | None = None  # the first hour of its loads; None: storage
+    kg_co2e_saved_yr: float | None = None  # as published in the body
+    ledger_event_id: int | None = None  # of that figure
 
 
 # ---------- ledger ----------
@@ -215,12 +222,19 @@ class SciResult(Frozen):
     kg_co2e_per_accepted_recommendation: float | None
     payback_ratio_merged: float | None
     payback_ratio_proposed: float | None
+    missing: list[Literal["inference", "earlier_run"]] = []  # what E is without: a model on
+    # another machine, or the fixes taken from a stopped run
 
 
 class RunManifest(Frozen):
     run_id: str
-    mode: Literal["offline", "local", "live"]
-    seed: int
+    mode: Literal["offline", "local", "live"]  # "live" only in old files
+    data_origin: DataOrigin
+    price_source: PriceSource | None = None  # None: there was no file with prices
+    price_as_of: str = ""
+    code: CodeRef | None = None  # commit and directory; None: the demo's, which is in no repository
+    notes: list[str]  # what the reader has to know, e.g. why no fix was made
+    seed: int  # of the demo's estate
     started_at: datetime
     finished_at: datetime | None
     final_state: Literal["DONE", "BUDGET_STOPPED", "FAILED"] | None
@@ -232,9 +246,88 @@ class RunManifest(Frozen):
     first_attempt_plan_success: float | None
     factors_version: str
     methodology_version: str  # docs/METHODOLOGY.md (ADR-0041)
+    policy_sha256: str = ""  # of the guardrails and thresholds in force
     models: dict[str, str]  # {"small": "gpt-oss:20b@low", "large": "gpt-oss:20b@medium"}
     tofu_version: str | None
     sci: SciResult | None
+
+
+# ---------- delivery and what became of it (ADR-0068) ----------
+
+
+class Delivered(Frozen):
+    """What became of one draft."""
+
+    candidate_id: str
+    branch: str
+    outcome: Literal["opened", "skipped", "failed"]
+    reason: str = ""
+    number: int | None = None
+    url: str = ""
+    kg_co2e_saved_yr: float | None = None  # proposed, never "saved": nobody merged it yet
+    ledger_event_id: int | None = None  # of the sweep's run
+
+
+class Delivery(Frozen):
+    """runs/<run_id>/delivery.json: what became of the drafts of one sweep (ADR-0068)."""
+
+    schema_version: Literal[1] = 1
+    run_id: str
+    created_at: datetime
+    sweep_run_id: str
+    sweep_evidence_sha256: str
+    data_origin: DataOrigin | None  # None: the run could not be read
+    repo: str
+    base_sha: str = ""  # the commit of the default branch that they are on
+    approved_by: str = ""
+    stopped: str = ""  # why nothing was opened
+    drafts: list[Delivered] = Field(default_factory=list)
+
+
+class FeedbackRow(Frozen):
+    """One pull request of the sweep, as the code host has it now."""
+
+    number: int
+    url: str
+    branch: str
+    outcome: Literal["open", "merged", "closed"]
+    label: Literal["eg/false-positive", "eg/needs-context", "eg/wrong-fix"] | None = None
+    directory: str = ""
+    address: str = ""  # "": its text was changed, so it is not certain what it is about
+    intervention: Intervention | None = None
+    created_at: datetime
+    closed_at: datetime | None = None
+    kg_co2e_saved_yr: float | None = None  # from the record of `deliver`; None: that is not here
+    data_origin: DataOrigin | None = None  # these three: where the figure is from
+    sweep_run_id: str = ""
+    ledger_event_id: int | None = None
+
+
+class PredictionRow(Frozen):
+    """Whether the gate's prediction for a merged pull request could be fetched."""
+
+    pr_number: int
+    head_sha: str
+    status: Literal["fetched", "here_already", "no_prediction", "prediction_expired", "unusable"]
+    reason: str = ""
+
+
+class Feedback(Frozen):
+    """runs/<run_id>/feedback.json: what became of what was proposed (ADR-0068). Proposed and
+    merged are apart, and neither is a measured saving."""
+
+    schema_version: Literal[1] = 1
+    run_id: str
+    created_at: datetime
+    repo: str
+    data_origin: DataOrigin | None = None  # of the two sums; None: no row has a figure
+    rows: list[FeedbackRow]
+    proposed_kg_co2e_yr: float  # of the rows that have a figure
+    merged_kg_co2e_yr: float
+    without_figure: int
+    predictions: list[PredictionRow] = Field(default_factory=list)
+    suppressions_pr: str = ""  # its address, if one was opened
+    notes: list[str] = Field(default_factory=list)
 
 
 # ---------- PR gate (docs/GATE.md) ----------
@@ -337,7 +430,7 @@ class GateResult(Frozen):
     projection_event_id: int | None = None  # ledger event holding every projection
     data_origin: DataOrigin | None = None  # EG_DATA_ORIGIN; None: not declared (invariant 12)
     plan_source: PlanSource = "sandbox"  # "sandbox" | "plan-json" | "plan-pair" (ADR-0031)
-    methodology_version: str  # publish refuses an evaluation made with another one
+    methodology_version: str  # publish refuses one that is not in `GATE_VERSIONS`
     price_source: (
         Literal["aws-price-list", "billing", "synthetic"] | None
     )  # None: no prices (ADR-0043)
@@ -478,7 +571,7 @@ class Evidence(Frozen):
     signs this one file has signed the ledger, the result and everything beside them."""
 
     schema_version: Literal[1] = 1
-    kind: Literal["evaluate", "publish", "sweep", "calibrate", "reconcile"]
+    kind: Literal["evaluate", "publish", "sweep", "delivery", "feedback", "calibrate", "reconcile"]
     run_id: str
     created_at: datetime
     status: str
@@ -608,12 +701,71 @@ class Reconciliation(Frozen):
     rows: list[ReconciliationRow]
 
 
+# ---------- metrics from CloudWatch (ADR-0069) ----------
+
+
+class MetricQuery(Frozen):
+    """What one query is for. What AWS calls the resource is only in the request."""
+
+    address: str
+    series: str  # "cpu", "gpu", "running", or "stored:<S3 storage type>"
+    instance: int = Field(0, ge=0)  # which of the resource's instances
+
+
+class MetricsIndex(Frozen):
+    """index.json beside the requests that `emissiongate metrics queries` writes."""
+
+    schema_version: Literal[1] = 1
+    project: str = ""
+    start: AwareDatetime
+    end: AwareDatetime
+    queries: dict[str, MetricQuery]  # by the id of the query
+
+
 # ---------- model bake-off (ADR-0013) ----------
+
+
+class LlmLoad(Frozen):
+    """What a prompt says about the load of a resource."""
+
+    cpu_avg: float | None = None
+    cpu_p95: float | None = None
+    gpu_avg: float | None = None
+    active_hour_share: float | None = None
+    weekly_regularity: float | None = None
+
+
+class LlmCase(Frozen):
+    """A question with known answers: fixtures/llm_cases/*.json."""
+
+    synthetic: Literal[True]
+    call: Literal["decide_patch", "repair_params", "narrative"]
+    resource: Resource
+    load: LlmLoad = LlmLoad()
+    intervention: Intervention
+    options: list[ParamOption] = Field(min_length=1)
+    tried: dict[str, str] = Field(default_factory=dict)  # repair: what did not pass
+    plan_error: str = ""  # repair: what OpenTofu said
+    accepted: dict[str, list[str]] = Field(default_factory=dict)  # which values are right
+
+    @model_validator(mode="after")
+    def _answerable(self) -> LlmCase:
+        allowed = {o.name: set(o.allowed) for o in self.options}
+        if self.call == "narrative":
+            if self.accepted:
+                raise ValueError("a narrative has no accepted values: it must have no figure")
+        elif set(self.accepted) != set(allowed) or any(
+            not v or not set(v) <= allowed[k] for k, v in self.accepted.items()
+        ):
+            raise ValueError("accepted: some of the allowed values, for each option")
+        if (self.call == "repair_params") != bool(self.tried and self.plan_error):
+            raise ValueError("tried and plan_error belong to a repair")
+        return self
 
 
 class BakeoffRow(Frozen):
     model: str  # "gpt-oss:20b"
-    think: str  # "low" | "medium" | "high" | "off"
+    think: str  # "low/medium" (narrative/decisions), or "off"
     cases: int
     schema_valid_first_try: float  # 0..1
     schema_valid_after_reask: float
@@ -621,7 +773,7 @@ class BakeoffRow(Frozen):
     prompt_tokens: int
     completion_tokens: int  # includes thinking tokens
     median_latency_ms: int
-    energy_kwh: float | None
+    energy_kwh: float | None  # of all cases together. None: not known, as with a hosted model
     energy_label: Literal["measured", "estimated"] | None
 
 
@@ -650,6 +802,11 @@ class Score(Frozen):
 
 ## Validation rules outside the type system
 
+- 29 Dec 2026 (E11, ADR-0067): the sweep's `RunManifest` has `data_origin`, `price_source`, `price_as_of`, `code` and `notes`. `Utilisation` has `mask_instances`, its mask is in the time of the region, and `datapoints` counts only hours whose load is known.
+- 29 Dec 2026 (E11, ADR-0069): an advisory can be `by_hand`. `PredictedMachine.telemetry` is empty if only a file named by the address has its metrics.
+- 29 Dec 2026 (E11, ADR-0068): `Delivery` and `Feedback` are new, with their kinds of evidence. A draft has the names of the blobs it replaces (`base`), the addresses it is about and its figure with the ledger event. `RunManifest` has `policy_sha256`.
+  A saving or a rank by cost can be `None`. In a metrics file `stored_gb` and `unattached_days` need `as_of`.
+- 29 Dec 2026 (E11, ADR-0071): `LlmCase` and `LlmLoad` are new, for the bake-off. `SciResult.missing` says what is not in the figure: the energy of a model on another machine, or of a stopped run.
 - 29 Dec 2026 (E10, ADR-0066): the reason `not_mergeable`. `base_sha` and `head_sha` are still the tip of the target branch and the last commit of the pull request. What was planned as the head is the result of merging the two: its tree is in the ledger event
   `git.merge_tree`, with both commits.
 - 29 Dec 2026 (E10, ADR-0065): `PilotSummary` and `Totals`, what `evidence summary --json` prints. Computed in `core/pilot.py`: `proposed…` are sums over the last result of each pull request, `merged…` over the result of its merged commit, `suggestions…` over all its

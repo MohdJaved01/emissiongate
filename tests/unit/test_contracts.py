@@ -22,8 +22,8 @@ def test_llm_facing_models_have_no_numeric_fields(model: type) -> None:
         assert float not in args and int not in args, f"{model.__name__}.{name} is numeric"
 
 
-def test_resource_is_always_synthetic() -> None:
-    r = c.Resource(resource_id="x", kind="ec2", region="us-east-1", tags={})
-    assert r.synthetic is True
-    with pytest.raises(ValidationError):
-        c.Resource(resource_id="x", kind="ec2", region="us-east-1", tags={}, synthetic=False)
+def test_a_run_says_whose_data_it_is() -> None:
+    """Invariant 12: there is no default, and no third answer."""
+    field = c.RunManifest.model_fields["data_origin"]
+    assert field.is_required()
+    assert set(typing.get_args(field.annotation)) == {"synthetic", "customer"}

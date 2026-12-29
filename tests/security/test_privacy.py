@@ -26,7 +26,9 @@ NETWORK = re.compile(
 MAY_CONNECT = {
     "llm/factory.py",  # reads the address of the model's server, and checks it against the policy
     "llm/ollama.py",
+    "llm/openai_compat.py",  # the same, for a company's own endpoint. It has no address of its own
     "tools/grid_uk.py",
+    "tools/scm/fixes.py",  # the same address, by the class in github.py
     "tools/scm/github.py",
 }
 ADDRESSES = {  # each has to be in PRIVACY.md

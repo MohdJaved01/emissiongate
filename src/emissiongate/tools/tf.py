@@ -386,6 +386,13 @@ class Workspace:
         )
 
 
+def identity(cfg: TofuConfig) -> str:
+    """What plans here: OpenTofu's version, and the providers in the mirror by name and version."""
+    mirror = cfg.plugin_dir
+    names = [p.relative_to(mirror).as_posix() for p in mirror.glob("*/*/*/*")]
+    return "\n".join([version(cfg) or "", *sorted(names)])
+
+
 def version(cfg: TofuConfig) -> str | None:
     path = resolve_bin(cfg.bin)
     if not path:

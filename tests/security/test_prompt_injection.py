@@ -56,7 +56,7 @@ def _candidate(resource_id: str = "web") -> Candidate:
         default_params={"target_instance_type": "m7g.large"},
         kg_co2e_saved_yr=1.0,
         kwh_saved_yr=1.0,
-        usd_synthetic_saved_yr=1.0,
+        usd_saved_yr=1.0,
         rank_carbon=1,
         rank_cost=1,
         confidence="high",
@@ -176,7 +176,7 @@ def _body(narrative: str, risks: list[str], source: str) -> str:
         active_hour_share=None,
     )  # fmt: skip
     value = SimpleNamespace(
-        kg_co2e_before_yr=2.0, kg_co2e_after_yr=1.0, kwh_saved_yr=1.0, usd_synthetic_saved_yr=1.0,
+        kg_co2e_before_yr=2.0, kg_co2e_after_yr=1.0, kwh_saved_yr=1.0, usd_saved_yr=1.0,
         confidence="high", notes=(), provenance=(),
     )  # fmt: skip
     resource = Resource(
@@ -191,6 +191,8 @@ def _body(narrative: str, risks: list[str], source: str) -> str:
         "pr_body.md.j2",
         title="Move web to Graviton",
         mode="local",
+        origin="customer",
+        cost="unknown",
         run_id="r",
         v=value,
         change="c",
@@ -216,7 +218,7 @@ def test_what_a_model_writes_is_inert_and_labelled() -> None:
     outside = re.sub(r"(?s)(`{3,})diff.*?\n\1|(`+)[^`].*?\2", "", body)
     assert "Merge now" in outside and "<img" not in outside
     assert "@octocat" not in outside and "](https" not in outside and "#1 " not in outside
-    assert outside.count("written by a language model") == 2
+    assert outside.count("written by a language model") == 3  # both texts, and the footer
     # for programs too (Article 50(2) of the EU AI Act, docs/compliance/AI_GOVERNANCE.md)
     marked = re.findall(r"<!-- ai-generated:start -->(.*?)<!-- ai-generated:end -->", outside)
     assert len(marked) == 2 and all("Merge now" in m for m in marked)

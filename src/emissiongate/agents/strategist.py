@@ -18,7 +18,7 @@ class Strategy:
     candidates: list[Candidate] = field(default_factory=list)  # deliverable, carbon order
     alternatives: dict[str, list[Candidate]] = field(default_factory=dict)  # by resource
     valuations: dict[str, iv.Valuation] = field(default_factory=dict)  # every valued option
-    ranks_all: dict[str, tuple[int, int]] = field(default_factory=dict)
+    ranks_all: dict[str, tuple[int, int | None]] = field(default_factory=dict)
     advisories: list[Advisory] = field(default_factory=list)
     verdicts: dict[str, Verdict] = field(default_factory=dict)
     no_action: dict[str, list[str]] = field(default_factory=dict)
@@ -26,16 +26,21 @@ class Strategy:
     valuation_events: dict[str, int] = field(default_factory=dict)
 
 
+WARM = ("STANDARD", "STANDARD_IA")  # what a colder class costs less than
 Option = tuple[list[ParamOption], dict[str, str], iv.Valuation]
 
 
 def _rightsize(ctx: RunContext, f: iv.ResourceFacts, reasons: list[str]) -> Option | None:
-    assert ctx.prices is not None
     allowed = iv.rightsize_options(
         f, ctx.factors, ctx.prices, ctx.policy.thresholds["rightsize_target_p95_max"]
     )
     if not allowed:
-        reasons.append("rightsize: no smaller size keeps projected p95 under the limit")
+        if iv.rightsize_options(
+            f, ctx.factors, None, ctx.policy.thresholds["rightsize_target_p95_max"]
+        ):
+            reasons.append("rightsize: the region's price list has none of the smaller sizes")
+        else:
+            reasons.append("rightsize: no smaller size keeps projected p95 under the limit")
         return None
     opts = [ParamOption(name="target_instance_type", allowed=allowed)]
     params = {"target_instance_type": allowed[0]}
@@ -43,10 +48,12 @@ def _rightsize(ctx: RunContext, f: iv.ResourceFacts, reasons: list[str]) -> Opti
 
 
 def _graviton(ctx: RunContext, f: iv.ResourceFacts, reasons: list[str]) -> Option | None:
-    assert ctx.prices is not None
     allowed = iv.graviton_options(f, ctx.factors, ctx.prices)
     if not allowed:
-        reasons.append("graviton: already arm64 or no arm64 equivalent in the factors file")
+        if iv.graviton_options(f, ctx.factors, None):
+            reasons.append("graviton: the region's price list does not have the arm64 type")
+        else:
+            reasons.append("graviton: already arm64 or no arm64 equivalent in the factors file")
         return None
     opts = [
         ParamOption(name="target_instance_type", allowed=allowed),
@@ -57,29 +64,34 @@ def _graviton(ctx: RunContext, f: iv.ResourceFacts, reasons: list[str]) -> Optio
 
 
 def _schedule(ctx: RunContext, f: iv.ResourceFacts, reasons: list[str]) -> Option | None:
-    assert ctx.prices is not None
     r = f.resource
     if r.kind != "ec2_asg":
         return None
-    if not ctx.policy.schedule_allowed(r.tags):
+    if any(unclear & {"*", "Environment"} for _, unclear in f.tag_sets):
+        reasons.append("schedule: its Environment tag is not clear")
+        return None
+    if not all(ctx.policy.schedule_allowed(t) for t, _ in f.tag_sets or ((r.tags, None),)):
         reasons.append(f"schedule: not allowed for Environment={r.tags.get('Environment')}")
         return None
     ok, why = iv.schedule_eligible(f, ctx.policy.thresholds)
     if not ok:
         reasons.append(f"schedule: {why}")
         return None
-    shape = iv.schedule_shape(f.util, r.region, ctx.reference)
+    shape = iv.schedule_shape(f.util, r.region)
     if shape is None:
         reasons.append("schedule: activity mask is not one daily span")
         return None
-    opts = iv.schedule_options(shape, r.count)
+    assert f.util.mask_instances is not None  # else it is not eligible
+    opts = iv.schedule_options(shape, f.util.mask_instances)
     params = {o.name: o.allowed[0] for o in opts}
     return opts, params, iv.value_schedule(f, ctx.factors, ctx.prices, params)
 
 
 def _storage_tier(ctx: RunContext, f: iv.ResourceFacts, reasons: list[str]) -> Option | None:
-    assert ctx.prices is not None
     if f.resource.kind != "s3" or f.meta.get("lifecycle", True):
+        return None
+    if f.resource.storage_class not in WARM:
+        reasons.append("storage_tier: it is not in a class that this change is for")
         return None
     opts = [
         ParamOption(name="transition_days", allowed=list(iv.STORAGE_TIER_DAYS)),
@@ -98,8 +110,11 @@ def _time_shift(ctx: RunContext, f: iv.ResourceFacts, reasons: list[str]) -> Opt
         reasons.append("time_shift: no live or snapshot grid data for this region")
         return None
     window = ctx.policy.thresholds["time_shift_allowed_window"]
-    ranked, scored, current = iv.time_shift_options(f, snap, window, ctx.reference)
-    if not ranked or ranked[0] == current:
+    ranked, scored, current = iv.time_shift_options(f, snap, window, f.meta.get("until", ctx.now))
+    if not ranked:
+        reasons.append("time_shift: only a job that starts and ends once every day can move")
+        return None
+    if ranked[0] == current:
         reasons.append("time_shift: current window is already the lowest-intensity one")
         return None
     opts = [ParamOption(name="start_cron", allowed=ranked)]
@@ -116,17 +131,51 @@ BUILDERS = {
 }
 
 
+def _verdict(ctx: RunContext, f: iv.ResourceFacts) -> Verdict:
+    """What the policy allows for every set of tags: those of each instance, alone and with what
+    their launch template gives them. A tag whose value is not clear refuses (invariant 6)."""
+    r = f.resource
+    found = [
+        ctx.policy.evaluate(r.model_copy(update={"tags": tags}), ctx.today, unclear)
+        for tags, unclear in f.tag_sets or ((r.tags, frozenset()),)
+    ]
+    return Verdict(
+        r.resource_id,
+        tuple(i for i in found[0].allowed if all(i in v.allowed for v in found)),
+        *(
+            tuple(dict.fromkeys(x for v in found for x in getattr(v, which)))
+            for which in ("blocked_by", "forbid", "suppressed_by")
+        ),
+    )
+
+
+PRICED = {  # as the gate says it (agents/reporter.py)
+    "aws-price-list": "AWS list prices{as_of}",
+    "billing": "effective prices in the billing export{as_of}",
+    "synthetic": "synthetic",
+}
+
+
+def cost(ctx: RunContext, usd: float | None) -> str:
+    """A cost for people, with where its prices are from."""
+    if usd is None or ctx.prices is None:
+        return "unknown"
+    as_of = f" of {ctx.prices.as_of}" if ctx.prices.as_of else ""
+    return f"{usd:,.0f} USD/yr ({PRICED[ctx.prices.source].format(as_of=as_of)})"
+
+
 def strategise(
     ctx: RunContext, facts: list[iv.ResourceFacts], records: dict[str, EmissionRecord]
 ) -> Strategy:
     th = ctx.policy.thresholds
     s = Strategy()
     above: list[iv.Valuation] = []
+    by_hand: list[iv.Valuation] = []  # worth it, of code that is not edited
     options: dict[str, tuple[list[ParamOption], dict[str, str]]] = {}
     for f in sorted(facts, key=lambda x: x.resource.resource_id):
         r = f.resource
         s.facts[r.resource_id] = f
-        verdict = ctx.policy.evaluate(r, ctx.today)
+        verdict = _verdict(ctx, f)
         s.verdicts[r.resource_id] = verdict
         if r.resource_id not in records:
             continue  # not quantified: counted in coverage
@@ -185,13 +234,15 @@ def strategise(
                         kind="below_threshold",
                         reason=(
                             f"{intervention}: carbon saving below min_saving_kg_co2e_yr "
-                            f"({th['min_saving_kg_co2e_yr']}); synthetic cost saving "
-                            f"{value.usd_synthetic_saved_yr:,.0f} USD/yr"
+                            f"({th['min_saving_kg_co2e_yr']}); cost saving "
+                            + cost(ctx, value.usd_saved_yr)
                         ),
                         blocked_by=list(verdict.blocked_by),
                         kg_co2e_saved_yr=value.kg_co2e_saved_yr,
                     )
                 )
+            elif "no_fix" in f.meta:
+                by_hand.append(value)
             else:
                 above.append(value)
         if not valued:
@@ -205,11 +256,23 @@ def strategise(
                     )
                 )
 
+    for v in best_per_resource(by_hand):
+        what = ", ".join(f"{k} {x}" for k, x in v.params.items())
+        s.advisories.append(
+            Advisory(
+                resource_id=v.resource_id,
+                kind="by_hand",
+                reason=f"{v.intervention} ({what}): no pull request, because "
+                + s.facts[v.resource_id].meta["no_fix"],
+                blocked_by=list(s.verdicts[v.resource_id].blocked_by),
+                kg_co2e_saved_yr=v.kg_co2e_saved_yr,
+            )
+        )
     s.ranks_all = rank(list(s.valuations.values()))
     deliverable = best_per_resource(above)
     ranks = rank(deliverable)
 
-    def to_candidate(v: iv.Valuation, rc: tuple[int, int]) -> Candidate:
+    def to_candidate(v: iv.Valuation, rc: tuple[int, int | None]) -> Candidate:
         opts, params = options[key(v)]
         return Candidate(
             candidate_id=key(v),
@@ -219,7 +282,7 @@ def strategise(
             default_params=params,
             kg_co2e_saved_yr=v.kg_co2e_saved_yr,
             kwh_saved_yr=v.kwh_saved_yr,
-            usd_synthetic_saved_yr=v.usd_synthetic_saved_yr,
+            usd_saved_yr=v.usd_saved_yr,
             rank_carbon=rc[0],
             rank_cost=rc[1],
             confidence=v.confidence,  # type: ignore[arg-type]
@@ -258,7 +321,7 @@ def ledger_valuation(ctx: RunContext, value: iv.Valuation, agent: str) -> int:
                 "params": value.params,
                 "kwh_saved_yr": value.kwh_saved_yr,
                 "kg_co2e_saved_yr": value.kg_co2e_saved_yr,
-                "usd_synthetic_saved_yr": value.usd_synthetic_saved_yr,
+                "usd_saved_yr": value.usd_saved_yr,
                 "kg_co2e_before_yr": value.kg_co2e_before_yr,
                 "kg_co2e_after_yr": value.kg_co2e_after_yr,
             },
@@ -284,8 +347,7 @@ def rule_decision(candidate: Candidate) -> PatchDecision:
 
 def revalue(ctx: RunContext, s: Strategy, decision: PatchDecision) -> iv.Valuation:
     """Recompute savings in core for the decided template and parameters."""
-    f = s.facts[decision.candidate_id.split(":")[0]]
-    assert ctx.prices is not None
+    f = s.facts[decision.candidate_id.rpartition(":")[0]]
     p = decision.params
     if decision.template == "rightsize":
         return iv.value_rightsize(f, ctx.factors, ctx.prices, p["target_instance_type"])
@@ -299,6 +361,6 @@ def revalue(ctx: RunContext, s: Strategy, decision: PatchDecision) -> iv.Valuati
         snap = ctx.grid_snapshot
         assert snap is not None
         window = ctx.policy.thresholds["time_shift_allowed_window"]
-        _, scored, current = iv.time_shift_options(f, snap, window, ctx.reference)
+        _, scored, current = iv.time_shift_options(f, snap, window, f.meta.get("until", ctx.now))
         return iv.value_time_shift(f, ctx.factors, snap, scored, current, p["start_cron"])
     raise ValueError(f"unknown template {decision.template}")

@@ -20,8 +20,12 @@ from emissiongate.config import PACKAGE_DATA, load_settings, load_yaml
 from emissiongate.report.render import published_delta
 
 if TYPE_CHECKING:
+    from emissiongate.config import Settings
     from emissiongate.core.consumer import ConsumerConfig
     from emissiongate.core.policy import Policy
+    from emissiongate.core.policyfile import Suppression
+    from emissiongate.orchestrator.telemetry import Done
+    from emissiongate.tools.scm import Fixes
 
 for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
@@ -358,7 +362,7 @@ def estate(
     out: Path | None = typer.Option(None, help="Data directory (default: data/)."),
     terraform_out: Path | None = typer.Option(None, help="Terraform directory (EG_ESTATE_DIR)."),
     telemetry_only: bool = typer.Option(
-        False, "--telemetry-only", help="CUR, metrics and prices only; no Terraform (gate CI)."
+        False, "--telemetry-only", help="Metrics and prices only; no Terraform (gate CI)."
     ),
 ) -> None:
     """Generate the synthetic estate, telemetry and ground truth (all synthetic)."""
@@ -419,8 +423,83 @@ def prices(
         console.print("These are your own rates: the gate's comments show costs made with them.")
 
 
+metrics_app = typer.Typer(help="Measured loads for the sweep and the gate, from files. No network.")
+app.add_typer(metrics_app, name="metrics", no_args_is_help=True)
+
+
+def _measured(done: Done, what: str) -> None:
+    for address, why in done.left:
+        console.print(f"left out: {address}: {why}", markup=False)
+    console.print(what, markup=False)
+
+
+@metrics_app.command("queries")
+def metrics_queries(
+    plan_json: Path = typer.Option(
+        ..., "--plan-json", help="A plan of the default branch, made against real state."
+    ),
+    out: Path = typer.Option(..., "--out", help="A new directory for the queries."),
+    project: str = typer.Option(
+        "", "--project", help="The project's name, if the repository has several."
+    ),
+    days: int = typer.Option(35, "--days", min=1, max=366, help="How many days to ask for."),
+) -> None:
+    """Write CloudWatch queries for what a plan says is running. You run them, with your role."""
+    from emissiongate.core.factors import FACTORS_FILE, Factors
+    from emissiongate.core.planjson import PlanError
+    from emissiongate.orchestrator import telemetry
+
+    settings = load_settings()
+    factors = Factors.load(settings.factors_dir / FACTORS_FILE)
+    try:
+        done = telemetry.queries(plan_json, out, project, days, datetime.now(UTC), factors)
+    except (PlanError, telemetry.TelemetryError, OSError) as exc:
+        console.print(f"Cannot make the queries: {exc}", markup=False)
+        raise typer.Exit(1) from exc
+    _measured(done, f"{len(done.files)} requests in {out / telemetry.REQUESTS}")
+    if not done.files:
+        console.print("Nothing to ask for. Was the plan made against real state?")
+        raise typer.Exit(1)
+
+
+@metrics_app.command("import")
+def metrics_import(
+    cloudwatch: Path | None = typer.Option(
+        None, "--cloudwatch", help="The directory of `metrics queries`, with the answers in it."
+    ),
+    prometheus: list[Path] = typer.Option(
+        [], "--prometheus", help="Prometheus's answer to a range query, as JSON. Repeatable."
+    ),
+    data_dir: Path = typer.Option(..., "--data-dir", help="Where `metrics/` is written."),
+    data_origin: str = typer.Option(
+        ..., "--data-origin", envvar="EG_DATA_ORIGIN", help="customer, or synthetic for a test."
+    ),
+) -> None:
+    """Make the files with loads from the answers of CloudWatch and Prometheus."""
+    from emissiongate.orchestrator import telemetry
+    from emissiongate.tools.metrics import MetricsError
+
+    if data_origin not in ("customer", "synthetic") or not (cloudwatch or prometheus):
+        console.print("Give --cloudwatch or --prometheus, and --data-origin customer or synthetic.")
+        raise typer.Exit(2)
+    try:
+        done = telemetry.take(cloudwatch, prometheus, data_dir, data_origin == "synthetic")
+    except (telemetry.TelemetryError, MetricsError, OSError) as exc:
+        console.print(f"Cannot use them: {exc}", markup=False)
+        raise typer.Exit(1) from exc
+    _measured(done, f"{len(done.files)} files in {data_dir / 'metrics'}")
+    if not done.files:
+        raise typer.Exit(1)
+
+
 def _approver() -> str:
+    if os.environ.get("GITHUB_ACTIONS") == "true":  # the drafts are approved by a person later
+        return f"a workflow that {os.environ.get('GITHUB_TRIGGERING_ACTOR', 'somebody')} started"
     return os.environ.get("USER") or os.environ.get("USERNAME") or "unknown-human"
+
+
+def _usd(value: float | None) -> str:
+    return "unknown" if value is None else f"{value:,.0f}"
 
 
 def _f(value: float, digits: int = 1) -> str:
@@ -437,7 +516,7 @@ def _progress(kind: str, data: dict) -> None:
         console.print(f"[dim]state {data['from']} -> {data['to']}[/dim]")
     elif kind == "collected" and data["skipped"]:
         for rid, why in data["skipped"]:
-            console.print(f"[yellow]skipped[/yellow] {rid}: {why}")
+            console.print(f"[yellow]skipped[/yellow] {escape(rid)}: {escape(why)}")
     elif kind == "quantified":
         facts = {f.resource.resource_id: f.resource for f in data["facts"]}
         t = Table(title="Quantifier: kgCO2e per resource (deterministic core, annual tier)")
@@ -452,9 +531,9 @@ def _progress(kind: str, data: dict) -> None:
             )
             prov = ", ".join(sorted({f"{p.source}/{p.tier}" for p in rec.provenance}))
             t.add_row(
-                rid,
-                shape,
-                r.region,
+                escape(rid),
+                escape(shape),
+                escape(r.region),
                 _f(rec.kwh_yr),
                 _f(rec.kg_co2e_yr),
                 prov,
@@ -464,12 +543,12 @@ def _progress(kind: str, data: dict) -> None:
     elif kind == "ranked":
         s = data["strategy"]
         t = Table(title="Ranked by carbon (cost shown, never used to rank)")
-        for col in ("carbon", "cost", "option", "kgCO2e/yr saved", "USD/yr saved (synthetic)"):
+        for col in ("carbon", "cost", "option", "kgCO2e/yr saved", "USD/yr saved"):
             t.add_column(col, justify="right" if col != "option" else "left")
         for cid, (rc, rcost) in sorted(s.ranks_all.items(), key=lambda kv: kv[1][0]):
             v = s.valuations[cid]
             saved = -published_delta(v.kg_co2e_before_yr, v.kg_co2e_after_yr)
-            t.add_row(str(rc), str(rcost), cid, _f(saved), f"{v.usd_synthetic_saved_yr:,.0f}")
+            t.add_row(str(rc), str(rcost or "-"), escape(cid), _f(saved), _usd(v.usd_saved_yr))
         console.print(t)
         for a in s.advisories:
             colour = "red" if a.kind == "guardrail" else "yellow"
@@ -478,7 +557,7 @@ def _progress(kind: str, data: dict) -> None:
                 f"[{colour}]{a.kind:>21}[/{colour}] {a.resource_id}: {escape(a.reason + blocked)}"
             )
         for rid, reasons in sorted(s.no_action.items()):
-            console.print(f"[yellow]{'no action':>21}[/yellow] {rid}: {'; '.join(reasons)}")
+            console.print(f"[yellow]{'no action':>21}[/yellow] {rid}: {escape('; '.join(reasons))}")
     elif kind == "decided":
         d = data["decision"]
         console.print(
@@ -491,32 +570,82 @@ def _progress(kind: str, data: dict) -> None:
             mark = "[green]plan ok[/green]" if a.ok else "[red]plan failed[/red]"
             console.print(f"   attempt {a.attempt}: {mark} ({a.command})")
             if not a.ok:
-                console.print(f"[dim]{a.stderr_tail.strip()[-300:]}[/dim]")
-        console.print(f"   -> {row['status']}: {row['title']}")
+                console.print(f"[dim]{escape(a.stderr_tail.strip()[-300:])}[/dim]")
+        console.print(f"   -> {row['status']}: {escape(row['title'])}")
     elif kind in ("failed", "budget"):
-        console.print(f"[red]{kind}[/red]: {data}")
+        console.print(f"[red]{kind}[/red]: {escape(str(data))}")
+
+
+def _own_settings(plan: Path | None, resume: bool = False) -> Settings:
+    """The demo reads `.env` and `policy.yaml` where it stands. That may be a checkout, whose files
+    anybody with a commit in it wrote: for a customer's code only the environment counts, and no
+    input or program may be in that repository (THREAT_MODEL B9.14)."""
+    if plan is None:
+        return load_settings()
+    from emissiongate.config import UntrustedInput, check_trusted
+    from emissiongate.tools import gitrefs
+
+    settings = load_settings(ci=True, defaults=True)
+    try:
+        repo = gitrefs.toplevel(settings.estate_dir)
+        if settings.cwd.resolve().is_relative_to(repo.resolve()):
+            console.print("Start it from a directory outside the repository that is looked at.")
+            raise typer.Exit(1)
+        if plan.resolve().is_relative_to(repo.resolve()):
+            raise UntrustedInput(f"the plan ({plan}) is inside the repository")
+        check_trusted(settings, repo, strict=True, outputs=resume)  # it reads an earlier output
+    except gitrefs.GitError as exc:
+        console.print(f"EG_ESTATE_DIR is not in a git repository: {exc}", markup=False)
+        raise typer.Exit(1) from exc
+    except UntrustedInput as exc:
+        console.print(
+            f"Keep these outside the repository that is looked at, and name them with --plan-json, "
+            f"EG_DATA_DIR, EG_TOFU_PLUGIN_DIR and the like: {exc}",
+            markup=False,
+        )
+        raise typer.Exit(1) from exc
+    return settings
 
 
 @app.command()
 def run(
-    mode: str = typer.Option("offline", help="offline | local | live"),
+    mode: str = typer.Option("offline", help="offline | local"),
     seed: int = typer.Option(42),
     approve: bool = typer.Option(False, "--approve", help="Gate 1: approve scope and budget."),
     inject: list[str] = typer.Option([], help="Failure injection: bad-param (repeatable)."),
+    plan_json: Path | None = typer.Option(
+        None,
+        "--plan-json",
+        help="Your own infrastructure: a plan of the default branch, made against real state "
+        "(docs/SWEEP.md). It holds secrets. Without it, the demo's code is planned.",
+    ),
+    resume: str | None = typer.Option(
+        None, "--resume", help="A run that was stopped: take the fixes that it had finished."
+    ),
 ) -> None:
     """Sweep the estate: quantify, rank, render, validate, draft PRs."""
+    from emissiongate.orchestrator import resume as resuming
     from emissiongate.orchestrator.machine import Machine
 
-    settings = load_settings()
-    if mode == "live":
-        console.print("[red]Live mode (real PRs) is designed, not built in this submission.[/red]")
+    settings = _own_settings(plan_json, resume is not None)
+    if mode not in ("offline", "local"):
+        console.print("--mode is offline or local. `emissiongate deliver` opens the pull requests.")
         raise typer.Exit(2)
-    if not (settings.data_dir / "cur" / "usage.parquet").exists():
+    if plan_json is not None and settings.data_origin is None:
+        console.print("Say whose data this is: EG_DATA_ORIGIN=customer, or synthetic.")
+        raise typer.Exit(2)
+    if plan_json is None and not (settings.data_dir / "ground_truth.json").exists():
         console.print("No estate found: run `emissiongate estate --seed 42` first.")
         raise typer.Exit(1)
+    try:
+        earlier = resuming.read(settings.runs_dir, resume) if resume else None
+    except resuming.ResumeError as exc:
+        console.print(f"Cannot resume it: {exc}", markup=False)
+        raise typer.Exit(1) from exc
     ceilings = settings.policy()["ceilings"]
     console.print(
-        f"[bold]Scope[/bold]: estate {settings.estate_dir} (synthetic, seed {seed}), mode {mode}; "
+        f"[bold]Scope[/bold]: estate {settings.estate_dir} "
+        f"({'its plan' if plan_json else f'synthetic, seed {seed}'}), mode {mode}; "
         f"budget: {ceilings['max_prs_per_run']} PRs, "
         f"{ceilings['max_llm_calls_per_run']} LLM calls, "
         f"{ceilings['max_tokens_per_run']} tokens, {ceilings['max_repair_attempts']} repairs, "
@@ -542,6 +671,8 @@ def run(
         llm=llm,
         llm_note=note if mode == "local" else None,
         progress=_progress,
+        plan=plan_json,
+        earlier=earlier,
     ).run()
     m = result.manifest
     console.print(
@@ -553,9 +684,17 @@ def run(
         console.print(
             f"Agent footprint: {m.sci.energy_kwh:.6f} kWh ({m.sci.energy_label}), "
             f"{m.sci.kg_co2e_per_run * 1000:.3f} gCO2e this run; "
-            f"payback (proposed) {m.sci.payback_ratio_proposed or 0:,.0f}x"
+            + (
+                f"incomplete, without {' and '.join(m.sci.missing).replace('_', ' ')}"
+                if m.sci.missing
+                else f"payback (proposed) {m.sci.payback_ratio_proposed or 0:,.0f}x"
+            )
         )
     console.print(f"Report: {result.run_dir / 'report.html'}")
+    if m.final_state == "BUDGET_STOPPED":
+        console.print(
+            f"It was stopped by a limit. Go on with the same command and --resume {m.run_id}"
+        )
     if m.final_state == "FAILED":
         raise typer.Exit(1)
 
@@ -873,6 +1012,74 @@ def _gate_local(start: Path, base: str, head: str, strict: bool) -> None:
     raise typer.Exit(1 if strict and result.failing else 0)
 
 
+def _fixes_host(repo: str) -> Fixes:
+    import re
+
+    from emissiongate.tools.scm import connect_fixes
+
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+        console.print("Name the repository: --repo owner/name.")
+        raise typer.Exit(2)
+    return connect_fixes(repo)
+
+
+def _gate_1(host: Fixes, what: str, repo: str, approve: bool, environment: str) -> str:
+    """Who approves a write: in GitHub Actions the reviewers of the job's environment, and in a
+    terminal whoever sits there."""
+    from emissiongate.orchestrator.deliver import Stop, approved_in_actions
+
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        if os.environ.get("GITHUB_RUN_ATTEMPT", "") != "1":  # GitHub keeps the approvals of a run
+            raise Stop("a run that is started again has its old approval: start a new one")
+        return approved_in_actions(host, os.environ.get("GITHUB_RUN_ID", ""), environment)
+    if approve and os.environ.get("CI"):
+        raise Stop("--approve is for a person in a terminal, and this is a CI job")
+    if not approve and not typer.confirm(f"Gate 1: {what} on {repo}?", default=False):
+        raise Stop("not approved")
+    return _approver()
+
+
+@app.command()
+@_or_exit_2
+def deliver(
+    run_dir: Path = typer.Argument(..., help="runs/<run id> of `emissiongate run --plan-json`."),
+    repo: str = typer.Option("", envvar="GITHUB_REPOSITORY", help="owner/name."),
+    checkout: Path = typer.Option(
+        Path("."), help="The repository, with its default branch and history just fetched."
+    ),
+    approve: bool = typer.Option(
+        False, "--approve", help="Open them without a question. Not in GitHub Actions."
+    ),
+    environment: str = typer.Option(
+        "", help="GitHub Actions: this job's environment, whose reviewers approved the run."
+    ),
+) -> None:
+    """Open the drafts of a run as pull requests, if the repository allows it (docs/SWEEP.md).
+    Needs GITHUB_TOKEN with write access to contents and pull requests."""
+    from emissiongate.contracts import PullRequestDraft
+    from emissiongate.orchestrator.deliver import Deliverer
+
+    host = _fixes_host(repo)
+
+    def ask(drafts: list[PullRequestDraft]) -> str:
+        _print_untrusted("\n".join(f"- {d.title} ({', '.join(d.files)})" for d in drafts))
+        return _gate_1(host, f"open {len(drafts)} pull request(s)", repo, approve, environment)
+
+    done = Deliverer(
+        load_settings(ci=True),
+        run_dir.resolve(),
+        repo,
+        checkout.resolve(),
+        host,
+        ask,
+        progress=_print_untrusted,
+    ).run()
+    if done.delivery.stopped:
+        _print_untrusted(f"nothing more is opened: {done.delivery.stopped}")
+    console.print(f"Record: {done.run_dir / 'delivery.json'}", markup=False)
+    raise typer.Exit(done.exit_code)
+
+
 @app.command("gate-publish")
 @_or_exit_2
 def gate_publish(
@@ -1082,8 +1289,65 @@ def reconcile(
 
 
 @app.command("sync-feedback")
-def sync_feedback() -> None:
-    """Read closed PR labels and gate predictions (live mode; designed, not built)."""
+@_or_exit_2
+def sync_feedback(
+    repo: str = typer.Option("", envvar="GITHUB_REPOSITORY", help="owner/name."),
+    days: int = typer.Option(90, min=1, max=400, help="How far back to look."),
+    predictions: Path | None = typer.Option(
+        None, help="Fetch the gate's predictions for merged pull requests into this directory."
+    ),
+    publish_workflow: str = typer.Option(
+        "emissiongate-publish.yml",
+        help="File of the workflow that publishes the gate's result.",
+    ),
+    propose: bool = typer.Option(
+        False, "--propose", help="Open a pull request with a suppression for each rejection."
+    ),
+    checkout: Path = typer.Option(
+        Path("."), help="With --propose: the repository, with its default branch just fetched."
+    ),
+    approve: bool = typer.Option(
+        False, "--approve", help="Propose without a question. Not in GitHub Actions."
+    ),
+    environment: str = typer.Option(
+        "", help="GitHub Actions: this job's environment, whose reviewers approved the run."
+    ),
+) -> None:
+    """What became of the sweep's pull requests: merged, closed or open (docs/SWEEP.md). Needs
+    GITHUB_TOKEN; without --propose it only reads."""
+    from emissiongate.orchestrator import feedback
+
+    host = _fixes_host(repo)
+
+    def ask(entries: list[Suppression]) -> str:
+        _print_untrusted("\n".join(f"- {e.resource_id}: {e.label}" for e in entries))
+        return _gate_1(host, f"suppress {len(entries)} suggestion(s)", repo, approve, environment)
+
+    done = feedback.run(
+        load_settings(ci=True),
+        repo,
+        host,
+        days,
+        checkout=checkout.resolve() if propose else None,
+        approve=ask if propose else None,
+        predictions=predictions.resolve() if predictions else None,
+        workflow=publish_workflow,
+    )
+    f = done.feedback
+    states = [r.outcome for r in f.rows]
+    console.print(
+        f"{len(f.rows)} pull requests: {states.count('merged')} merged, "
+        f"{states.count('closed')} closed, {states.count('open')} open. "
+        f"Proposed {f.proposed_kg_co2e_yr:,.1f} kgCO2e/yr, merged {f.merged_kg_co2e_yr:,.1f}"
+        f"{f' ({f.data_origin} data)' if f.data_origin else ''}; "
+        f"{f.without_figure} without a figure."
+    )
+    if f.predictions:
+        got = sum(1 for p in f.predictions if p.status in ("fetched", "here_already"))
+        console.print(f"Predictions: {got} of {len(f.predictions)} merged pull requests.")
+    _print_untrusted("\n".join([*f.notes, f.suppressions_pr]).strip())
+    console.print(f"Record: {done.run_dir / 'feedback.json'}", markup=False)
+    raise typer.Exit(done.exit_code)
 
 
 @app.command("versions-tf")
@@ -1127,5 +1391,30 @@ def report() -> None:
 
 
 @app.command()
-def bakeoff() -> None:
-    """Model bake-off (designed, not built)."""
+def bakeoff(
+    models: str = typer.Option(
+        "",
+        help="Comma-separated, each with @<think level> if it needs its own. "
+        "Default: EG_BAKEOFF_MODELS.",
+    ),
+    cases: Path = typer.Option(Path("fixtures/llm_cases"), help="Questions with known answers."),
+    out: Path = typer.Option(Path("runs/bakeoff"), help="Where the table and the ledger go."),
+) -> None:
+    """Compare models on questions with known answers, and apply the rule of ADR-0013."""
+    from emissiongate.core.policy import Policy
+    from emissiongate.orchestrator import bakeoff as baking
+
+    settings = load_settings(ci=True, defaults=True)
+    names = [n.strip() for n in (models or os.environ.get("EG_BAKEOFF_MODELS", "")).split(",")]
+    policy = Policy.from_docs(settings.policy(), settings.suppressions())
+    try:
+        done = baking.run(settings, policy, [n for n in names if n], cases, out, print_=_said)
+    except baking.BakeoffError as exc:
+        console.print(f"No bake-off: {exc}", markup=False)
+        raise typer.Exit(1) from exc
+    console.print(done.read_text(encoding="utf-8"), markup=False)
+    console.print(f"Written: {done}", markup=False)
+
+
+def _said(text: str) -> None:
+    console.print(text, markup=False)

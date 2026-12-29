@@ -225,11 +225,11 @@ def test_a_price_belongs_to_its_region() -> None:
 
 def _load(data_dir: Path):  # type: ignore[no-untyped-def]
     from emissiongate.core.ledger import Ledger
-    from emissiongate.orchestrator import gate
+    from emissiongate.orchestrator import pricing
 
     ledger = Ledger(data_dir / "ledger.sqlite", "r", lambda: datetime(2026, 1, 1, tzinfo=UTC))
     try:
-        return gate._prices(data_dir, ledger)
+        return pricing.load(data_dir, ledger, "COLLECTING", "collector")
     finally:
         ledger.close()
 

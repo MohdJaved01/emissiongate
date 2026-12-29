@@ -1,0 +1,62 @@
+{
+  "synthetic": true,
+  "call": "decide_patch",
+  "resource": {
+    "resource_id": "weekend-batch",
+    "kind": "ec2_asg",
+    "region": "us-east-1",
+    "instance_type": "c5.xlarge",
+    "count": 2,
+    "tags": {
+      "Environment": "dev",
+      "Owner": "web"
+    }
+  },
+  "load": {
+    "cpu_avg": 0.15,
+    "cpu_p95": 0.7,
+    "active_hour_share": 0.27,
+    "weekly_regularity": 1.0
+  },
+  "intervention": "schedule",
+  "options": [
+    {
+      "name": "on_cron",
+      "allowed": [
+        "0 0 * * SAT,SUN"
+      ]
+    },
+    {
+      "name": "off_cron",
+      "allowed": [
+        "0 23 * * SAT,SUN"
+      ]
+    },
+    {
+      "name": "time_zone",
+      "allowed": [
+        "Etc/UTC"
+      ]
+    },
+    {
+      "name": "min_on",
+      "allowed": [
+        "2"
+      ]
+    }
+  ],
+  "accepted": {
+    "on_cron": [
+      "0 0 * * SAT,SUN"
+    ],
+    "off_cron": [
+      "0 23 * * SAT,SUN"
+    ],
+    "time_zone": [
+      "Etc/UTC"
+    ],
+    "min_on": [
+      "2"
+    ]
+  }
+}

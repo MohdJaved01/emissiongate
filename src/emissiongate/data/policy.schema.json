@@ -247,9 +247,12 @@
           "default": [
             "ollama"
           ],
-          "description": "Empty: no model at all.",
+          "description": "Empty: no model at all. `openai_compat`: an endpoint of your company, whose host has to be in `hosts`.",
           "items": {
-            "const": "ollama",
+            "enum": [
+              "ollama",
+              "openai_compat"
+            ],
             "type": "string"
           },
           "title": "Providers",
@@ -342,6 +345,65 @@
       "title": "ProtectedTag",
       "type": "object"
     },
+    "QuietHours": {
+      "additionalProperties": false,
+      "description": "A time of the week in which the sweep opens nothing.",
+      "properties": {
+        "time_zone": {
+          "default": "UTC",
+          "description": "Whose clock, as in `Europe/Berlin`.",
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Time Zone",
+          "type": "string"
+        },
+        "days": {
+          "default": [
+            "mon",
+            "tue",
+            "wed",
+            "thu",
+            "fri",
+            "sat",
+            "sun"
+          ],
+          "description": "The days it starts on.",
+          "items": {
+            "enum": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri",
+              "sat",
+              "sun"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Days",
+          "type": "array"
+        },
+        "start": {
+          "description": "In quotes, as in `\"18:00\"`.",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+          "title": "Start",
+          "type": "string"
+        },
+        "end": {
+          "description": "Before `start`, it is on the next day. The same as `start`: a whole day.",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+          "title": "End",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "title": "QuietHours",
+      "type": "object"
+    },
     "Rule": {
       "additionalProperties": false,
       "description": "Stricter for some environments, some directories, or both. Rules only add up.",
@@ -398,6 +460,46 @@
         "name"
       ],
       "title": "Rule",
+      "type": "object"
+    },
+    "Sweep": {
+      "additionalProperties": false,
+      "description": "The pull requests that the sweep opens (docs/SWEEP.md).",
+      "properties": {
+        "pull_requests": {
+          "default": false,
+          "description": "Whether `emissiongate deliver` may open them. A repository has to allow it in its own file, and an organisation's `false` stops it everywhere.",
+          "title": "Pull Requests",
+          "type": "boolean"
+        },
+        "max_open": {
+          "default": 3,
+          "description": "How many may be open at one time. The lower of two files counts.",
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Max Open",
+          "type": "integer"
+        },
+        "max_per_week": {
+          "default": 5,
+          "description": "How many may be opened in seven days. The lower of two files counts.",
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Max Per Week",
+          "type": "integer"
+        },
+        "quiet_hours": {
+          "default": [],
+          "description": "When none is opened. Those of an organisation and a repository add up.",
+          "items": {
+            "$ref": "#/$defs/QuietHours"
+          },
+          "maxItems": 20,
+          "title": "Quiet Hours",
+          "type": "array"
+        }
+      },
+      "title": "Sweep",
       "type": "object"
     },
     "Thresholds": {
@@ -548,6 +650,15 @@
           "127.0.0.1",
           "::1"
         ]
+      }
+    },
+    "sweep": {
+      "$ref": "#/$defs/Sweep",
+      "default": {
+        "pull_requests": false,
+        "max_open": 3,
+        "max_per_week": 5,
+        "quiet_hours": []
       }
     }
   },

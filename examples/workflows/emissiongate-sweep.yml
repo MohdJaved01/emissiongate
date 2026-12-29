@@ -1,0 +1,111 @@
+# EmissionGate, optional: look at what runs already, once a week (docs/SWEEP.md). Needs EmissionGate 0.8.0
+# or later: as long as the lines below say v0.7.1, it does not work. The first job reads and drafts. The
+# second opens the drafts as pull requests, and starts only after a person has looked at them. Without the
+# second job you have the report.
+name: emissiongate-sweep
+
+on:
+  schedule:
+    - cron: "23 5 * * MON"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    concurrency: # not of the whole run: one that waits for its approval must not hold up the next
+      group: emissiongate-sweep
+      cancel-in-progress: false
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write # a short-lived AWS session, by OIDC
+    outputs:
+      drafts: ${{ steps.sweep.outputs.drafts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: estate
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false # the Action refuses a checkout that holds a token
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.EMISSIONGATE_SWEEP_ROLE }} # reads only: examples/aws/sweep-role.tf
+          aws-region: ${{ vars.AWS_REGION }}
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_wrapper: false # the wrapper adds text to what `show -json` prints
+      # `-refresh=false`: the state as the last apply left it, so the role needs no access to your resources.
+      - name: Plan the default branch against real state
+        working-directory: estate
+        run: |
+          tofu init -input=false
+          tofu plan -input=false -lock=false -refresh=false -out="$RUNNER_TEMP/plan.bin"
+          tofu show -json "$RUNNER_TEMP/plan.bin" > "$RUNNER_TEMP/plan.json"
+      # The plan holds secrets in plain text. It stays on this runner: never upload it.
+      - uses: MohdJaved01/emissiongate@0a309d39af94b04f83f8641c2a4f1aa70d7fd605 # v0.7.1
+        id: queries
+        with:
+          command: queries
+          path: estate
+          data-origin: customer
+          plan-json: ${{ runner.temp }}/plan.json
+      - name: Ask CloudWatch
+        env:
+          QUERIES: ${{ steps.queries.outputs.queries-path }}
+        run: |
+          for request in "$QUERIES"/requests/*.json; do
+            name="$(basename "$request")"
+            aws cloudwatch get-metric-data --region "${name%-*}" --cli-input-json "file://$request" \
+              > "$QUERIES/answers/$name"
+          done
+      - uses: MohdJaved01/emissiongate@0a309d39af94b04f83f8641c2a4f1aa70d7fd605 # v0.7.1
+        id: sweep
+        with:
+          command: sweep
+          path: estate
+          data-origin: customer
+          plan-json: ${{ runner.temp }}/plan.json
+          cloudwatch: ${{ steps.queries.outputs.queries-path }}
+
+  deliver:
+    needs: sweep
+    if: needs.sweep.outputs.drafts != '' && needs.sweep.outputs.drafts != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Give this environment required reviewers, prevent self-review, and allow only the default branch.
+    # Without a person's approval nothing is opened. If you start this run again, nothing is opened either:
+    # start a new one. `.emissiongate/config.yml` has to allow it too: `sweep: {pull_requests: true}`.
+    environment: emissiongate-sweep
+    permissions:
+      contents: read
+    steps:
+      # GitHub starts no workflow, and so no gate, on a pull request that `github.token` opened.
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        with:
+          client-id: ${{ vars.EMISSIONGATE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.EMISSIONGATE_APP_KEY }} # a secret of the environment, not of the repository
+          permission-actions: read # who approved this job
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: estate
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: emissiongate-sweep-${{ github.run_id }}
+          path: swept
+      - uses: MohdJaved01/emissiongate@0a309d39af94b04f83f8641c2a4f1aa70d7fd605 # v0.7.1
+        with:
+          command: deliver
+          path: estate
+          sweep-run: swept
+          environment: emissiongate-sweep
+          data-origin: customer
+          github-token: ${{ steps.app.outputs.token }}

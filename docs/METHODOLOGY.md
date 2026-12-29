@@ -3,7 +3,7 @@
 How EmissionGate turns usage into kWh and kgCO2e, how it values each intervention, and how it
 measures its own footprint.
 
-**Version 1.1** (26 December 2026). Every comment, check, ledger and prediction names it; the history is in §8.
+**Version 1.2** (29 December 2026). Every comment, check, ledger and prediction names it; the history is in §8.
 
 Every coefficient here comes from
 `src/emissiongate/data/factors/ccf_aws_f584c54_all.json`, which `scripts/extract_factors.py` extracts from
@@ -95,16 +95,30 @@ eu-west-1 305.0, eu-west-2 305.0, eu-north-1 8.0, ap-south-1 951.82.
 
 ## 3. Savings per intervention
 
-All savings are annual, location-based, and computed in `core/`. The sweep's cost savings use
-synthetic list prices from the estate generator and are labelled synthetic.
+All savings are annual, location-based, and computed in `core/`. The sweep's cost savings use the
+customer's own price for the type in the region of the resource, from `prices.json`, and name its source and date. If a price is
+not known the saving is "unknown", and has no rank by cost. The demo uses synthetic list prices, labelled synthetic (ADR-0067).
+
+What a resource runs in a year is `sum(running) / hours × 8760` over the last whole weeks of the look-back window, because a part of a week
+has too many or too few weekends. With less than a week it is all hours. `running` is the mean number in the hour and not rounded: one instance for 25 minutes is 0.417.
+The hours of a single machine begin with its first value, so it is taken to run on as since then. With less load than `thresholds.min_datapoints` hours there is no figure. A Multi-AZ database counts twice,
+as in §3d. An hour without a value for the load is no evidence: it does not count as a datapoint, and as active for a schedule.
 
 | Template | kWh saving | Notes |
 |---|---|---|
 | `rightsize` | `kwh(old, u) − kwh(new, u × vcpu_old / vcpu_new)` | new utilisation capped at 1.0; rejected if new p95 > `rightsize_target_p95_max` |
-| `schedule` | energy of off-hours removed | off-hours = hours outside the observed activity mask; assumes scaled to zero |
+| `schedule` | energy at the load outside the mask, for `instance-hours now − size × hours on` | at zero size outside the hours, see below |
 | `graviton` | `kwh(x86, u) − kwh(arm, u)` | EG-simplification-2: equal work per vCPU; arm64 build effort not modelled, stated in PR |
 | `storage_tier` | `kwh(class_old) − kwh(class_new)` | under CCF both S3 Standard and archive classes use the HDD coefficient → **≈ 0 kWh** |
 | `time_shift` | kWh unchanged; `kg = kwh_job × (I_now − I_new)` | only where `live`/`snapshot` data exists; ΔI from the 7-day mean per half-hour slot, not one night's forecast |
+
+**`schedule`.** The activity mask has 168 hours, Monday 00:00 first, in the time zone of the region, because working hours follow the
+clock of the place and not UTC. The fix sets one size for all hours that are on. So a group whose size varies in more than 5% of those hours
+gets no schedule: held at its peak all day it could use more than it saves. Neither does one that is off outside the mask already.
+By hand: 10 × m5.2xlarge for 50 hours a week and 2 for the other 118 are 736 instance-hours. The fix keeps 500, so 236 a week go,
+12,305.7 a year. In eu-west-1 at 2% load that is 75.958 kWh and 23.167 kg, not what 10 machines would use in 118 hours.
+
+**`time_shift`** is only for a job at one time of every day, because the new time has no weekday.
 
 `storage_tier` is deliberately kept honest: it is a large cost saving and, under this methodology, almost
 no carbon saving. It is the clearest demonstration that ranking by carbon and ranking by cost disagree.
@@ -293,8 +307,9 @@ with proposed PRs, labelled as such); **marginal LLM energy** = E(local mode) �
 same seed; tokens by model, cache hits, LLM calls, tool calls, repair attempts, first-attempt plan
 success rate.
 
-If the hosted fallback LLM is used, E no longer includes inference; the report must say "inference
-energy not measured" and SCI is incomplete.
+If the model runs on another machine, at a hosted endpoint or on a remote Ollama server, E does not include inference.
+The report then says "inference energy not measured", SCI is incomplete, and no payback ratio is given (ADR-0071). The same holds for a
+run with `--resume` that took fixes of a stopped one: their energy is in that run's E.
 
 ## 6. Golden values (tests must match to 3 decimal places)
 
@@ -398,5 +413,6 @@ factors have their own version.
 
 | Version | Date | What changed |
 |---|---|---|
+| 1.2 | 29 Dec 2026 | the sweep on a customer's own data (§3): instance-hours of whole weeks, with a mean number of instances that is not rounded; no figure with too few hours. What the own footprint leaves out is named, and then there is no payback (§5). In the gate only hours with a known load count towards `min_datapoints`; from the same facts its figures are as in 1.1, so older runs can still be replayed. No figure of §6 changed |
 | 1.1 | 26 Dec 2026 | scope written down (§0); a range from the other published values (§3c, ADR-0042); prices from the customer's files (§3b); comparison after deploy (§3d) and with AWS's report (§4). A series must have the load of a GPU, and only its last 35 days count. No figure of §6 changed |
 | 1.0 | 24 Dec 2026 | as released with EmissionGate 0.3.0, which did not name it |

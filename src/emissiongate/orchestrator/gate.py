@@ -12,7 +12,6 @@ stays in the job log.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 import tempfile
@@ -21,7 +20,7 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from itertools import batched
 from pathlib import Path
 from typing import Any
@@ -56,15 +55,14 @@ from emissiongate.contracts import (
 from emissiongate.core import (
     approval,
     figures,
-    hclparse,
     locate,
     patches,
     planjson,
     projects,
     safety,
     targets,
+    telemetry,
 )
-from emissiongate.core import prices as price_file
 from emissiongate.core import projection as pj
 from emissiongate.core.consumer import ConfigError
 from emissiongate.core.factors import FACTORS_FILE, Factors
@@ -77,7 +75,7 @@ from emissiongate.core.projects import Project
 from emissiongate.core.regions import REGION_TIME_ZONES
 from emissiongate.core.utilisation import summarise
 from emissiongate.core.verdict import conclusion
-from emissiongate.orchestrator import evidence
+from emissiongate.orchestrator import code, evidence, pricing
 from emissiongate.orchestrator.acceptance import accept
 from emissiongate.orchestrator.budget import Budget, BudgetExceeded
 from emissiongate.orchestrator.configuration import trusted_settings, unread
@@ -85,7 +83,7 @@ from emissiongate.orchestrator.evidence import About
 from emissiongate.orchestrator.local import Local
 from emissiongate.orchestrator.measure import Tracker
 from emissiongate.tools import gitrefs, metrics, tf
-from emissiongate.tools.scm import Scm, ScmError
+from emissiongate.tools.scm import Fixes, Scm, ScmError
 
 STATE = "EVALUATING"
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -94,7 +92,6 @@ MAX_PLANS = 200
 NOT_MERGED = "it is not known what merging this gives: {}"
 WORKERS = 4  # plans at the same time (ADR-0062). Each needs a processor, and memory for a provider.
 MAX_CHECKS = 12  # suggestions planned in one run, about 7 seconds each
-TELEMETRY_ID = re.compile(r"[A-Za-z0-9_-]{1,255}")  # names a file: never a path
 
 
 @dataclass(frozen=True)
@@ -225,8 +222,8 @@ class _Ctx:
     config_sources: dict[str, str] = field(default_factory=dict)
     facts: list[Fact] = field(default_factory=list)  # what the figures were made from
     savings: list[SavingFact] = field(default_factory=list)
-    # Telemetry and suggestions find a resource by its name. In several projects the same name can
-    # be two resources, and one file can be the code of several.
+    # Suggestions find a resource by its name, and so does telemetry in a file of that name. In
+    # several projects the same name can be two resources, and one file the code of several.
     alone: bool = True
     shared: frozenset[str] = frozenset()
 
@@ -277,33 +274,6 @@ def _short(side: str, error: str) -> str:
     return f"the {side} configuration does not plan ({detail[:300]})"
 
 
-def _screen_text(path: Path) -> str | None:
-    """A file's text for the safety screen: strict UTF-8 (what OpenTofu reads), else None."""
-    if path.stat().st_size > hclparse.MAX_CHARS * 4:
-        return None
-    try:
-        return path.read_bytes().decode("utf-8")
-    except UnicodeDecodeError:
-        return None
-
-
-def _texts(where: Path, tree: gitrefs.ExportedTree) -> dict[str, str | None]:
-    """The files of a commit. One with configuration that was not exported is there without its
-    text, so that its directory counts as one that cannot be read."""
-    out: dict[str, str | None] = {f: _screen_text(where / f) for f in tree.files}
-    return out | {r.path: None for r in tree.refused if r.path and r.path.endswith(safety.CONFIG)}
-
-
-def _concerns(refused: gitrefs.Refused, dirs: frozenset[str], project: Project) -> bool:
-    """Whether a tree entry that was not exported is in, or in place of, what a project uses."""
-    path = refused.path
-    if path is None:  # its name is not text, so nothing is known of its place
-        return True
-    return any(not d or path == d or f"{path}/".startswith(f"{d}/") for d in dirs) or any(
-        f"{x}/".startswith(f"{path}/") for x in (*dirs, *project.var_files)
-    )
-
-
 def _left_out(selection: projects.Selection) -> list[str]:
     """What the comment says of changes that belong to no project, and of the list itself."""
     out = []
@@ -339,15 +309,16 @@ def _ledger_history(c: _Ctx, ws: tf.Workspace, start: int, agent: str, **detail:
     return len(ws.history)
 
 
-def _telemetry_id(unit: Unit) -> str | None:
-    rid = unit.name.replace("_", "-")
-    return rid if unit.in_root and TELEMETRY_ID.fullmatch(rid) else None
+def _keys(unit: Unit, project: str, alone: bool) -> list[telemetry.Key]:
+    """Where the load of a resource is, the surest first."""
+    name = unit.name if unit.in_root else ""
+    return telemetry.keys(unit.address, project, name, alone)
 
 
-def _machine(unit: Unit) -> PredictedMachine | None:
+def _machine(unit: Unit, project: str, alone: bool) -> PredictedMachine | None:
     """What was predicted, for `emissiongate calibrate`: only what telemetry can be found for."""
-    state, rid = figures.state(_side(unit)), _telemetry_id(unit)
-    if state is None or rid is None:
+    state, found = figures.state(_side(unit)), _keys(unit, project, alone)
+    if state is None or not found:
         return None
     return PredictedMachine(
         address=unit.address,
@@ -356,7 +327,7 @@ def _machine(unit: Unit) -> PredictedMachine | None:
         copies=state.copies,
         region=state.region,
         hours_per_year=state.hours_per_year,
-        telemetry=rid,
+        telemetry=next((k.file for k in found if not k.address), ""),
     )
 
 
@@ -367,21 +338,24 @@ def _unfit(c: _Ctx, tel: dict, types: set[str | None]) -> str | None:
         return None
     if tel["gpu"] is None and any(c.factors.instance(t).value.gpu_count for t in gpus):
         return "has no gpu series, and the type has a GPU"
-    end = tel["start"] + timedelta(hours=len(tel["cpu"]))
     days = int(c.policy.thresholds["lookback_days"])
-    if not tel["synthetic"] and end < c.now - timedelta(days=days):  # the demo's clock is made up
-        return f"ends on {end:%Y-%m-%d}, more than {days} days ago"
+    if metrics.too_old(tel, c.now, days):
+        return f"ends on {metrics.end(tel):%Y-%m-%d}, more than {days} days ago"
     return None
 
 
-def _observed(c: _Ctx, data_dir: Path, unit: Unit, types: set[str | None]) -> pj.Observed | None:
-    """Telemetry is found by name, so only for a resource whose name says which one it is."""
-    name, rid = unit.name, _telemetry_id(unit)
-    if rid is None:
+def _observed(
+    c: _Ctx, data_dir: Path, unit: Unit, project: str, types: set[str | None]
+) -> pj.Observed | None:
+    """The measured load, from the file of this address, or of this name if only one can have it."""
+    keys = _keys(unit, project, c.alone)
+    if not keys:
         return None
+    rid = next((k.file for k in keys if (data_dir / "metrics" / f"{k.file}.json").is_file()), None)
+    rid = rid or keys[-1].file
     tel, problem = None, None
     try:
-        tel = metrics.load(data_dir / "metrics", rid, synthetic_only=False)
+        _, tel = metrics.find(data_dir / "metrics", keys)
         if tel and c.origin and tel["synthetic"] is not (c.origin == "synthetic"):
             is_what = "synthetic" if tel["synthetic"] else "not synthetic"
             tel, problem = None, f"{rid}.json says it is {is_what}, the workflow says {c.origin}"
@@ -408,7 +382,7 @@ def _observed(c: _Ctx, data_dir: Path, unit: Unit, types: set[str | None]) -> pj
         return None
     th = c.policy.thresholds
     util = summarise(
-        name,
+        unit.name,
         tel["start"],
         tel["running"],
         tel["cpu"],
@@ -423,34 +397,6 @@ def _observed(c: _Ctx, data_dir: Path, unit: Unit, types: set[str | None]) -> pj
     return pj.Observed(util.cpu_avg, util.gpu_avg, util.cpu_p95)
 
 
-def _prices(data_dir: Path, ledger: Ledger) -> tuple[Prices | None, str | None]:
-    """(prices, what is wrong with them). The customer's file comes before the demo's. One that
-    cannot be used leaves the cost unknown and says so; carbon does not depend on it (ADR-0029)."""
-    own, demo = data_dir / price_file.FILE, data_dir / price_file.SYNTHETIC_FILE
-    path = next((p for p in (own, demo) if p.exists()), None)
-    prices, problem, data = None, None, b""
-    if path is not None:
-        try:
-            data = path.read_bytes()
-            prices = price_file.parse(json.loads(data), is_synthetic=path == demo)
-        except (OSError, ValueError, RecursionError) as exc:
-            problem = f"{path.name} cannot be used, so the cost is unknown ({str(exc)[:200]})"
-    ledger.append(
-        state=STATE,
-        kind="tool_call",
-        agent="diff_collector",
-        tool="prices.load",
-        detail={
-            "found": path is not None,
-            "sha256": hashlib.sha256(data).hexdigest() if data else None,
-            "source": prices.source if prices else None,
-            "as_of": prices.as_of if prices else None,
-            "problem": problem,
-        },
-    )
-    return prices, problem
-
-
 def _solve_u(factors: Factors, state: pj.UnitState, kg_target: float, u_gpu: float | None) -> float:
     """Recover the head utilisation the projection used (energy is linear in u)."""
     e0 = pj.energy_kg(factors, state, 0.0, u_gpu).kg
@@ -460,7 +406,7 @@ def _solve_u(factors: Factors, state: pj.UnitState, kg_target: float, u_gpu: flo
     return max(0.0, min(1.0, (kg_target - e0) / (e1 - e0)))
 
 
-def record_usage(ledger: Ledger, scm: Scm, state: str) -> None:
+def record_usage(ledger: Ledger, scm: Scm | Fixes, state: str) -> None:
     """How often the platform was asked, and how long its limits made the run wait (ADR-0060)."""
     detail = {k: round(v, 1) for k, v in scm.usage.items()}
     ledger.append(
@@ -625,7 +571,7 @@ class Gate:
         s, policy, config_sources = self._trusted_settings(tmp, ledger)
         tracker = Tracker(s.country_iso)
         tracker.start()
-        prices, price_problem = _prices(s.data_dir, ledger)
+        prices, price_problem = pricing.load(s.data_dir, ledger, STATE, "diff_collector")
         c = _Ctx(
             ledger=ledger,
             budget=Budget(policy.ceilings),
@@ -705,7 +651,7 @@ class Gate:
         finish = self._finisher(c, run_dir, tracker, t0, started, base_sha, head_sha)
 
         texts = {
-            side: _texts(d, tree)
+            side: code.texts(d, tree)
             for side, d, tree in (("base", base_dir, base_tree), ("head", head_dir, head_tree))
         }
         c.head_files = texts["head"]
@@ -816,7 +762,7 @@ class Gate:
             found = projects.folders(files)
             dirs = projects.used(project.dir, found)
             # First: a project that became a symlink or a submodule is not a project removed.
-            refused = [f"{side}/{p}" for p in tree.refused if _concerns(p, dirs, project)]
+            refused = [f"{side}/{p}" for p in tree.refused if code.concerns(p, dirs, project)]
             unsafe += refused
             if project.dir not in found:  # the pull request adds or removes the whole project
                 continue
@@ -1158,7 +1104,7 @@ class Gate:
         with tempfile.TemporaryDirectory(prefix="eg-head-") as tmp:
             try:
                 tree = gitrefs.export_tree(self.estate_dir, ref, Path(tmp))
-                files = _texts(Path(tmp), tree)
+                files = code.texts(Path(tmp), tree)
                 c.links |= {r.path: r.target for r in tree.refused if r.path}
             except (gitrefs.GitError, OSError) as exc:
                 c.ledger.append(
@@ -1215,6 +1161,7 @@ class Gate:
         facts: list[Fact] = []
         observed: dict[str, pj.Observed | None] = {}
         machines: list[PredictedMachine] = []
+        where = project.name or project.dir
         for ch in relevant:
             b, h = found.before.get(ch.address), found.after.get(ch.address)
             unit = h or b
@@ -1231,11 +1178,11 @@ class Gate:
                 after = _as_group(after, h.role if h else "")
             else:
                 sized = any(u is not None and u.several_sizes for u in (b, h))
-                measured = b is not None and not sized and c.alone
-                if h is not None and not sized and c.alone and (m := _machine(h)):
+                measured = b is not None and not sized
+                if h is not None and not sized and (m := _machine(h, where, c.alone)):
                     machines.append(m)
                 types = {u.instance_type for u in (b, h) if u is not None}
-                obs = _observed(c, s.data_dir, unit, types) if measured else None
+                obs = _observed(c, s.data_dir, unit, where, types) if measured else None
                 observed[ch.address] = obs
                 if obs is not None:
                     load = Load(cpu=obs.u_cpu, gpu=obs.u_gpu, cpu_p95=obs.p95_cpu)

@@ -8,7 +8,7 @@ Same engine, two triggers. The gate reuses the factors, energy model, policy, pa
 and ledger. What is new is how it collects facts (from a plan diff, not from billing) and where it
 reports (a PR comment and a check, not a new PR).
 
-> This is the gate's specification, including parts designed but not built (`sync-feedback`). How the built gate behaves on a real PR, and what another
+> This is the gate's specification. How the built gate behaves on a real PR, and what another
 > repository needs: [USING_THE_GATE.md](USING_THE_GATE.md). Status of everything:
 > [SWEEP.md](SWEEP.md#status-built-vs-designed).
 
@@ -226,15 +226,19 @@ DATA_CONTRACTS) next to `ledger.sqlite`. The workflow uploads the run directory 
 `emissiongate-gate-<PR>`, kept for 90 days (`retention-days`). The record is keyed by PR number and **head SHA**: the
 gate runs on `pull_request` and never sees the merge commit, and squash or rebase merges create a new SHA.
 
-**How the sweep gets it back** (`emissiongate sync-feedback`, M8; read-only, needs the human-exported
-`GITHUB_TOKEN` with Actions read access — the gate itself needs no token for this):
+**How to get it back** (ADR-0068):
 
-1. `GET /repos/{o}/{r}/actions/artifacts?name=emissiongate-gate-<n>` for artefacts not yet synced
-   (list all, filter by the `emissiongate-gate-` prefix, skip `expired: true`).
-2. `GET /repos/{o}/{r}/pulls/{n}`: keep merged PRs only; note `head.sha` and `merged_at`.
-3. Download the artefact whose `workflow_run.head_sha` equals `head.sha`
-   (`GET /repos/{o}/{r}/actions/artifacts/{id}/zip`), verify `prediction.head_sha` inside it, and save it
-   to `data/predictions/<pr>-<sha7>.json` (gitignored). No match → `no_prediction`.
+```bash
+emissiongate sync-feedback --repo OWNER/NAME --predictions predictions/   # GITHUB_TOKEN with Actions: read
+```
+
+For each pull request that was merged in the last 90 days it takes the prediction for the commit that was merged:
+
+1. The artefact `emissiongate-gate-<PR>` of that commit says which run evaluated it. The pull request's own workflow made it, so nothing else in it is used.
+2. The prediction comes from `emissiongate-publish-<run>`, and only if GitHub says that a `workflow_run` event started the run that made it, and that its workflow is `emissiongate-publish.yml`: such a run always uses the default branch's file. If yours has another name, give it with `--publish-workflow`. What `publish` refused is not taken.
+3. The record must be as its evidence says, and for this repository, pull request and commit. It is saved as `predictions/<PR>-<commit>/prediction.json`.
+
+The result is in `feedback.json`: `fetched`, `here_already`, `no_prediction`, `prediction_expired` or `unusable`.
 
 **Comparing** (built, ADR-0045). `emissiongate calibrate` reads files only. It needs no token and no network:
 
@@ -246,7 +250,7 @@ emissiongate calibrate --predictions predictions/ --deployed deployed.json --out
 - `deployed.json` says when each commit was deployed, for example `{"<head commit>": "2026-12-01T10:00:00Z"}`. Your deploy job writes it.
   Hours before that are not used, nor hours after the next deploy of the same resource. A commit that is not in it is listed as
   `not_deployed`.
-- The telemetry is the gate's: `$EG_DATA_DIR/metrics/<resource-name>.json`. It needs 500 hours after the deploy
+- The telemetry is the gate's: `$EG_DATA_DIR/metrics/` ([Measured loads](METRICS.md)). It needs 500 hours after the deploy
   (`policy.yaml → thresholds.min_datapoints`), about three weeks.
   `running` is the number of instances. Count a Multi-AZ database once. A type with a GPU needs the `gpu` series.
 

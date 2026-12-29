@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from emissiongate.contracts import PilotSummary
 from emissiongate.report import sanitize
@@ -48,7 +48,7 @@ def env(autoescape: bool) -> Environment:
         loader=FileSystemLoader(str(TEMPLATES)),
         undefined=StrictUndefined,
         # Not for Markdown, which has its own escaping: the filters below.
-        autoescape=select_autoescape(["html"]) if autoescape else False,  # noqa: S701
+        autoescape=autoescape,  # noqa: S701
         trim_blocks=True,
         lstrip_blocks=True,
         keep_trailing_newline=True,

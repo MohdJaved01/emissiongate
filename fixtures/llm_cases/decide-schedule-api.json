@@ -1,0 +1,66 @@
+{
+  "synthetic": true,
+  "call": "decide_patch",
+  "resource": {
+    "resource_id": "dev-api",
+    "kind": "ec2_asg",
+    "region": "eu-west-2",
+    "instance_type": "m5.large",
+    "count": 12,
+    "tags": {
+      "Environment": "dev",
+      "Owner": "web"
+    }
+  },
+  "load": {
+    "cpu_avg": 0.1,
+    "cpu_p95": 0.34,
+    "active_hour_share": 0.3,
+    "weekly_regularity": 1.0
+  },
+  "intervention": "schedule",
+  "options": [
+    {
+      "name": "on_cron",
+      "allowed": [
+        "0 9 * * MON-FRI",
+        "30 8 * * MON-FRI"
+      ]
+    },
+    {
+      "name": "off_cron",
+      "allowed": [
+        "0 19 * * MON-FRI",
+        "30 19 * * MON-FRI"
+      ]
+    },
+    {
+      "name": "time_zone",
+      "allowed": [
+        "Europe/London"
+      ]
+    },
+    {
+      "name": "min_on",
+      "allowed": [
+        "12"
+      ]
+    }
+  ],
+  "accepted": {
+    "on_cron": [
+      "0 9 * * MON-FRI",
+      "30 8 * * MON-FRI"
+    ],
+    "off_cron": [
+      "0 19 * * MON-FRI",
+      "30 19 * * MON-FRI"
+    ],
+    "time_zone": [
+      "Europe/London"
+    ],
+    "min_on": [
+      "12"
+    ]
+  }
+}

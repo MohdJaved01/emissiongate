@@ -70,14 +70,14 @@ Diagrams: `docs/ARCHITECTURE.md`. Short version:
 
 ```
 src/emissiongate/
-  cli.py               typer app: estate | run | gate | score | sync-feedback | grid-snapshot | report | bakeoff
+  cli.py               typer app: estate | metrics | run | deliver | gate | score | sync-feedback | grid-snapshot | report | bakeoff
   config.py            env (.env) + policy.yaml + suppressions.yaml -> Settings
   contracts.py         pydantic v2 models — the interface between components (docs/DATA_CONTRACTS.md)
   orchestrator/        run-level + candidate-level state machines, checkpoint, budget
   agents/              planner, collector, diff_collector, quantifier, strategist, validator, reporter — thin
   core/                DETERMINISTIC: energy, factors, grid tiers, projection, policy, ranking, patches/, ledger, sci, scoring
   llm/                 LLM client protocol, Ollama client (structured output), prompts/ (jinja)
-  tools/               side effects: cur (duckdb), metrics, tf (tofu subprocess), grid_uk (httpx),
+  tools/               side effects: metrics, prices (duckdb), tf (tofu subprocess), grid_uk (httpx),
                        scm/ (code host: GitHub over httpx, ADR-0032)
   data/                shipped inputs (ADR-0026): factors/ (Cloud Carbon Footprint, never edit by hand),
                        default policy.yaml + suppressions.yaml, config.schema.json (generated from
@@ -86,7 +86,8 @@ src/emissiongate/
   report/              run report (HTML) + PR body (markdown) templates
 scripts/               generate_estate.py, extract_factors.py, check_agent_files.py, codex-cloud-install.sh
 action.yml             the GitHub Action: evaluate | publish, in the image (ADR-0030; scripts/action.sh);
-                       the workflows that use it are in examples/workflows/, whole repositories in
+                       the workflows that use it are in examples/workflows/, a read-only role
+                       for the sweep in examples/aws/ (ADR-0070), whole repositories in
                        examples/repositories/ (scripts/build_example_repos.py)
 Dockerfile             the image: engine + pinned OpenTofu and provider (ADR-0028)
 image.lock             the published image and the hash of the files it was built from (ADR-0035)
@@ -110,7 +111,7 @@ rules for those packages. Codex loads nested files only when a session starts in
 |---|---|---|---|---|
 | offline | `make demo-offline` | Python 3.12, OpenTofu, provider mirror | no — rule-based choices, templated prose | drafts in `runs/<id>/prs/` |
 | local | `make demo` | + Ollama with `gpt-oss:20b` (~14 GB) | yes, local | drafts in `runs/<id>/prs/` |
-| live | `make demo-live` | + `GITHUB_TOKEN` exported, `EG_ESTATE_REPO` | yes, local | real PRs on the estate repo |
+| deliver | `emissiongate deliver RUN`, `make demo-live`: **human only** | a finished run, `GITHUB_TOKEN`, consent in the repository's `config.yml`, a person's approval | no | that run's drafts, as real PRs |
 | gate | `make gate`, or `gate --local` in any repository · Actions on the estate repo · `gate --plan-json` on a plan made elsewhere | Python; OpenTofu and provider mirror unless given a plan | no | comment + check on a PR |
 
 The LLM improves choices on ambiguous candidates, repairs plan failures and writes readable narrative.
@@ -127,7 +128,7 @@ make models          # ollama pull the configured models (network — human runs
 make estate          # synthetic estate, seed 42 -> data/, .estate/, ground truth
 make demo-offline    # estate + run --mode offline --approve   (no network)
 make demo            # estate + run --mode local --approve     (needs local Ollama)
-make demo-live       # human only: opens real PRs
+make demo-live       # human only: opens the drafts of RUN=runs/<id> as real PRs (`deliver`)
 make gate           # gate check of this branch vs BASE (default main); prints the PR comment
 make score           # precision/recall vs ground truth for the latest run
 make bakeoff         # model bake-off on fixtures/llm_cases (needs local Ollama)
@@ -178,7 +179,7 @@ Single test: `.venv/bin/pytest tests/unit/test_energy.py -k gpu -q`
 - `ruff` for lint + format (line length 100). No `print()` outside `cli.py`; use `logging`; `rich` only
   in the CLI layer.
 - Deterministic ordering: sort by stable keys before output; seed every random generator.
-- Units in names: `kwh`, `kg_co2e`, `g_per_kwh`, `watts`, `hours`, `gib`, `tb`, `usd_synthetic`.
+- Units in names: `kwh`, `kg_co2e`, `g_per_kwh`, `watts`, `hours`, `gib`, `tb`, `usd`.
 - Keep floats unrounded internally; round only in `report/`.
 - Prompts live in `src/emissiongate/llm/prompts/*.j2`, never inline in Python.
 - Model names and reasoning levels come from config (`EG_MODEL_*`, `EG_THINK_*`), never literals in code.
@@ -252,6 +253,8 @@ Single test: `.venv/bin/pytest tests/unit/test_energy.py -k gpu -q`
 | What a run leaves, checking and replaying it, names in it | `docs/EVIDENCE.md` |
 | What to build next | `docs/BUILD_PLAN.md`, then `docs/ENTERPRISE_READINESS.md` |
 | Gate threats and their controls | `docs/THREAT_MODEL.md` |
+| The sweep, also on a customer's own data | `docs/SWEEP.md` |
+| Measured loads: files, CloudWatch, Prometheus | `docs/METRICS.md` |
 | How a user starts, what a page of the docs site is for | `docs/README.md`, `mkdocs.yml` (ADR-0064) |
 | Tool setup: Codex, Claude Code, sandbox, cloud, reviews | `docs/DEVELOPING.md` |
 | Reviewer instructions | `docs/review/` |

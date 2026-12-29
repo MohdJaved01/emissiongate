@@ -76,33 +76,11 @@ It counts for exactly this commit. After a new push, somebody has to review agai
 
 A new resource is assumed to be half busy. For one that exists, you can give the gate the load that you measured, and the figure is then "observed", without that range.
 
-Write one file for each resource, `metrics/<name>.json`, and give its parent directory as `telemetry` to `evaluate`. `<name>` is the name in the code with `-` for `_`: for `aws_autoscaling_group.web_app` it is `web-app.json`.
+Give a directory with `metrics/` in it as `telemetry` to `evaluate`. [Measured loads](METRICS.md) says how to fill it from CloudWatch or Prometheus, and what a file has in it. It works for resources in modules and for several projects too.
 
-```json
-{
-  "synthetic": false,
-  "start": "2026-11-20T00:00:00Z",
-  "interval_hours": 1,
-  "running": [4, 4, 3],
-  "cpu": [0.42, 0.38, 0.55]
-}
-```
-
-| Key | Meaning |
-|---|---|
-| `synthetic` | `false` for real measurements. It has to agree with `data-origin` |
-| `start` | the first hour, with a time zone |
-| `running` | how many instances ran in each hour |
-| `cpu` | their average load in each hour, from 0 to 1. `null` if it is not known |
-| `gpu` | the same for GPUs. Needed if the type has one |
-| `requests` | optional: requests in each hour, to tell working hours from idle ones |
-
-- All lists have the same length, one value for each hour. The gate uses the last 35 days, and needs at least 500 hours.
-- A file that does not fit, or ended more than 35 days ago, is not used. The comment says so, and the load is assumed. With fewer than 500 hours it is assumed too, without a note.
-- **Only for resources in the root module**, and not with several projects. The name of a resource inside a module does not say which one it is.
+- A file that cannot be used is left out. The comment says so, and the load is assumed. With fewer than 500 hours it is assumed too, without a note.
 - The directory must be outside the checkout. A pull request could otherwise bring its own loads.
-
-Fetch the values in a job of its own, for example every night from CloudWatch, and keep them where the evaluate job can read them. We have no ready-made exporter yet; it is [planned](ENTERPRISE_READINESS.md).
+- Fetch the values in a job of its own, for example every night, and keep them where the evaluate job can read them.
 
 ## Prices
 

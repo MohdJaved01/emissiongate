@@ -100,8 +100,8 @@ flowchart LR
 **Sweep mode** runs the whole pipeline on demand (`make demo-offline` or `make demo`) and exits. In this
 submission the Planner step is deterministic: the run takes the scope and budget approved at Gate 1 and
 scans every resource in it (LLM scan planning and the dotted feedback loop are designed, not built). A
-checkpoint is written before every state transition (resuming from it, `--resume`, is designed, not
-built); hard budgets cap LLM calls, tokens, repairs, time and PRs.
+checkpoint is written before every state transition (`--resume` starts
+a new run that takes the finished fixes of a stopped one, ADR-0070); hard budgets cap LLM calls, tokens, repairs, time and PRs.
 
 **Gate mode** runs in GitHub Actions on every PR that touches `**/*.tf`: a Diff Collector replaces the
 Collector (plan of the target branch and of what merging gives, paired by resource address), the same Quantifier and Strategist
@@ -157,7 +157,7 @@ merge, apply, delete or spend.
 | LLM returns invalid JSON | pydantic validation | one re-ask, then deterministic path | `fallback` event in the ledger |
 | Ollama not running | connection error | at start: the whole run continues in offline behaviour; mid-run: that call falls back to the rule or template path | report says so; `fallback` events and count |
 | Guardrail hit | policy check before any decision | no diff written | `BLOCKED` or advisory |
-| Budget exhausted | ledger counters | stop at the next checkpoint | `BUDGET_STOPPED` (resume designed, not built) |
+| Budget exhausted | ledger counters | stop at the next checkpoint | `BUDGET_STOPPED`; go on with `--resume` |
 | Ledger write fails | assertion | abort the run | `FAILED` — no unaudited work |
 | Gate: plan fails on base or head | exit code | comment "not evaluated" with the error tail | neutral check, never a false pass |
 | Gate: resource type not in factors | factor lookup | listed as not quantified | named in the comment, never guessed |

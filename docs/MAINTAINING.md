@@ -59,6 +59,10 @@ When the date has passed, the scan fails again. To extend it, change both dates 
 its own file, [.github/accepted-python-vulnerabilities.toml](../.github/accepted-python-vulnerabilities.toml), which says what an entry needs. Nothing else is obeyed: a
 `.gitleaksignore` or a `.grype.yaml` in the repository has no effect, and a test refuses it.
 
+The secret scan reads every commit, so a made-up value that it takes for a secret stays found after the line is changed. If you are sure
+that it is made up, change the line, and name the old commit, file, rule and line in
+[security.yml](../.github/workflows/security.yml). That lets nothing else through. For a real one: [A secret was committed](#a-secret-was-committed).
+
 ## The documentation site
 
 The workflow [docs.yml](../.github/workflows/docs.yml) builds it for every pull request and publishes it from `main` ([ADR-0064](adr/0064-a-documentation-site-and-examples.md)). To see it on your machine:

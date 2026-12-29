@@ -91,9 +91,9 @@ def make_context(tmp: Path, estate: EstatePaths, factors: Factors, mode: str = "
     from datetime import UTC, date, datetime
 
     from emissiongate.agents.context import RunContext
-    from emissiongate.core.interventions import Prices
     from emissiongate.core.ledger import Ledger
     from emissiongate.core.policy import Policy
+    from emissiongate.core.prices import parse
 
     settings = load_settings(ROOT)
     ledger = Ledger(tmp / "ledger.sqlite", "test-run", lambda: datetime(2026, 10, 5, tzinfo=UTC))
@@ -112,17 +112,23 @@ def make_context(tmp: Path, estate: EstatePaths, factors: Factors, mode: str = "
             plugin_dir=ROOT / ".tofu-providers",
             data_dir=ROOT / ".eg-cache" / "tofu-data",
         ),
-        reference=datetime(2026, 10, 1, tzinfo=UTC),
         today=date(2026, 10, 5),
-        prices=Prices.from_doc(prices),
+        now=datetime(2026, 10, 5, tzinfo=UTC),
+        origin="synthetic",
+        prices=parse(prices, is_synthetic=True),
     )
 
 
 @pytest.fixture(scope="session")
 def strategy(tmp_path_factory: pytest.TempPathFactory, estate: EstatePaths, factors: Factors):
+    import plandocs as d
+
     from emissiongate.agents import collector, quantifier, strategist
+    from emissiongate.core import planjson
+    from emissiongate.estate.generator import SPECS
 
     ctx = make_context(tmp_path_factory.mktemp("run"), estate, factors)
-    facts, _ = collector.collect(ctx)
+    facts, skipped = collector.collect(ctx, planjson.planned(d.estate(SPECS)))
+    assert skipped == []
     records, _ = quantifier.quantify(ctx, facts)
     return ctx, records, strategist.strategise(ctx, facts, records)

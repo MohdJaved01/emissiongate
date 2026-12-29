@@ -58,7 +58,7 @@ def result(head: str, status: str, rows: list[Projection], ideas=(), **more) -> 
         projections=rows,
         suggestions=list(ideas),
         ledger_run_id="r",
-        methodology_version="1.1",
+        methodology_version="1.2",
         **(said | more),
     )
 
@@ -111,7 +111,7 @@ def test_a_period_adds_up() -> None:
     assert (s.with_suggestions, s.with_suggestions_taken) == (2, 1)
     assert (s.seconds_p50, s.seconds_p95) == (4, 7)
     assert (s.methodology_versions, s.factors_versions, s.grid_tiers) == (
-        ["1.1"],
+        ["1.2"],
         ["ccf@1"],
         ["annual"],
     )

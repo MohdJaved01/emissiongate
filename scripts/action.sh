@@ -5,6 +5,10 @@
 #                            no token, no network
 #   action.sh publish        comment and set the check: the token, and GitHub's API only
 #   action.sh evidence       check what publish left, before it is signed and stored: no token, no network
+#   action.sh queries        write the CloudWatch queries for a plan: no token, no network
+#   action.sh sweep          the sweep of the default branch, with a plan and measured loads: no token, no
+#                            network
+#   action.sh deliver        open the drafts of a sweep as pull requests: the token, and GitHub's API only
 #   action.sh check-egress   prove the publish network's restriction; no token needed (CI)
 #
 # Settings come from the environment, set by action.yml. What the container writes is untrusted until
@@ -111,6 +115,13 @@ org_config() {  # the organisation's defaults, from the workflow and never from 
   org=(-v "$dir:/org:ro" -e EG_ORG_CONFIG=/org)
 }
 
+checkout() {  # $1: a path that must be the root of a checkout without a token in it. Sets `estate`.
+  estate="$(realpath -e "$1")"
+  [ -d "$estate/.git" ] || fail "path must be the root of the checkout"
+  ! grep -qsiE 'extraheader|://[^/[:space:]]+@' "$estate/.git/config" \
+    || fail "the checkout holds a token: set persist-credentials: false on actions/checkout"
+}
+
 evaluate() {
   [ -z "${GITHUB_TOKEN:-}${EG_MEMBERS_TOKEN:-}" ] || fail "evaluate plans untrusted code and must not be given a token"
   local base="${BASE_SHA:-}"
@@ -133,10 +144,7 @@ evaluate() {
   need PR_NUMBER '[1-9][0-9]*' "pr-number is missing: run evaluate on pull_request"
   need EG_DATA_ORIGIN 'synthetic|customer' "data-origin must be synthetic or customer"
   local estate telemetry=() plans=() options=() img code=0
-  estate="$(realpath -e "${TARGET:?}")"
-  [ -d "$estate/.git" ] || fail "path must be the root of the pull request's checkout"
-  ! grep -qsiE 'extraheader|://[^/[:space:]]+@' "$estate/.git/config" \
-    || fail "the checkout holds a token: set persist-credentials: false on actions/checkout"
+  checkout "${TARGET:?}"
   if [ -n "${TELEMETRY:-}" ]; then
     local data
     data="$(realpath -e "$TELEMETRY")"
@@ -156,6 +164,67 @@ evaluate() {
     gate --ci --config-from-base --estate-dir /estate --base "$base" --head "$HEAD_SHA" \
     --pr "$PR_NUMBER" --repo "${GITHUB_REPOSITORY:?}" ${options[@]+"${options[@]}"} || code=$?
   report "$img" refused  # the ledger is kept also when the run failed
+  return "$code"
+}
+
+# --- the sweep (ADR-0070) -----------------------------------------------------------------------------
+swept() {  # $1: the exit code, $2: what the drafts are called. Keeps the run and says how many there are.
+  "$here/collect.sh" "$work/out/runs" "$evidence"
+  local drafts status=done
+  drafts="$(find "$evidence" -mindepth 3 -maxdepth 3 -path '*/prs/*.md' ! -name '*.escalated.md' | wc -l)"
+  [ "$1" = 0 ] || status=refused
+  printf 'status=%s\ndrafts=%d\n' "$status" "$drafts" | tee -a "${GITHUB_OUTPUT:-/dev/null}"
+  echo "EmissionGate sweep: **$status**, $drafts $2" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+}
+
+queries() {
+  [ -z "${GITHUB_TOKEN:-}${EG_MEMBERS_TOKEN:-}" ] || fail "queries needs no token"
+  local plans=() options=() img
+  [ -n "${PLAN_JSON:-}" ] || fail "queries needs plan-json"
+  [[ "${PROJECT:-}" != -* ]] || fail "project cannot begin with a dash"
+  plan_file plan-json "$PLAN_JSON"
+  img="$(image)"
+  fresh "$work/out"
+  fresh "$work/queries"
+  said docker run "${locked[@]}" --network none -v "$work/out:/work" "${plans[@]}" "$img" \
+    metrics queries "${options[@]}" --project "${PROJECT:-}" --out /work/queries \
+    || fail "the queries were not made"
+  "$here/collect.sh" "$work/out/queries" "$work/queries"
+  mkdir -p "$work/queries/answers"
+}
+
+sweep() {
+  [ -z "${GITHUB_TOKEN:-}${EG_MEMBERS_TOKEN:-}" ] || fail "sweep plans code and must not be given a token"
+  need EG_DATA_ORIGIN 'synthetic|customer' "data-origin must be synthetic or customer"
+  [ -n "${PLAN_JSON:-}" ] || fail "sweep needs plan-json, made against real state"
+  [[ "/${DIRECTORY:-}/" != */../* && "${DIRECTORY:-}" != /* && "${DIRECTORY:-}" != *:* ]] \
+    || fail "directory must be below path"
+  local estate plans=() options=() org=() img code=0
+  checkout "${TARGET:?}"
+  org_config "$estate"
+  plan_file plan-json "$PLAN_JSON"
+  img="$(image)"
+  fresh "$work/out"
+  fresh "$evidence"
+  mkdir -p "$work/out/data"
+  if [ -n "${TELEMETRY:-}" ]; then
+    local data
+    data="$(realpath -e "$TELEMETRY")"
+    [[ "$data/" != "$estate/"* ]] || fail "telemetry must be outside the checkout"
+    cp -R --no-preserve=ownership "$data/." "$work/out/data/"
+  fi
+  if [ -n "${CLOUDWATCH:-}" ]; then
+    local answers
+    answers="$(realpath -e "$CLOUDWATCH")"
+    said docker run "${locked[@]}" --network none -v "$work/out:/work" -v "$answers:/queries:ro" "$img" \
+      metrics import --cloudwatch /queries --data-dir /work/data --data-origin "$EG_DATA_ORIGIN" \
+      || fail "the answers of CloudWatch cannot be used"
+  fi
+  said docker run "${locked[@]}" --network none -v "$estate:/estate:ro" -v "$work/out:/work" \
+    ${org[@]+"${org[@]}"} "${plans[@]}" -e "EG_ESTATE_DIR=/estate/${DIRECTORY:-}" -e EG_DATA_DIR=/work/data \
+    -e EG_DATA_ORIGIN -e EG_COUNTRY_ISO -e EG_LOG -e "EG_IMAGE=$img" -e GITHUB_ACTIONS -e GITHUB_TRIGGERING_ACTOR \
+    "$img" run --mode offline "${options[@]}" --approve || code=$?
+  swept "$code" "drafts. The artefact has them, with the report"
   return "$code"
 }
 
@@ -338,6 +407,47 @@ publish() {
   return "$code"
 }
 
+deliver() {
+  need EG_DATA_ORIGIN 'synthetic|customer' "data-origin must be synthetic or customer"
+  need RESTRICT_EGRESS 'true|false' "restrict-egress must be true or false"
+  need ENVIRONMENT '[A-Za-z0-9_][A-Za-z0-9_. -]*' "deliver needs environment, whose reviewers approved this job"
+  need GITHUB_RUN_ID '[0-9]+' "deliver runs in GitHub Actions"
+  need GITHUB_RUN_ATTEMPT 1 "a run that is started again has its old approval: start a new one"
+  [ -n "${GITHUB_TOKEN:-}" ] || fail "deliver needs github-token, best of a GitHub App"
+  local estate source runs run img code=0 ca=() org=()
+  checkout "${TARGET:?}"
+  org_config "$estate"
+  source="$(realpath -e "${SWEEP_RUN:?deliver needs sweep-run}")" || fail "sweep-run is missing: was the artefact downloaded?"
+  [[ "$source/" != "$(realpath -m "$work")"/* ]] || fail "sweep-run must be outside the Action's own directory"
+  runs="$(find "$source" -mindepth 2 -maxdepth 2 -type f -name evidence.json)"
+  [ "$(grep -c . <<< "$runs")" = 1 ] || fail "sweep-run must hold one run"
+  run="$(basename "$(dirname "$runs")")"
+  [[ "$run" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "the run has an unexpected name"
+  if [ -n "${CA_BUNDLE:-}" ]; then
+    ca=(-v "$(realpath -e "$CA_BUNDLE"):/ca.pem:ro" -e SSL_CERT_FILE=/ca.pem)
+  fi
+  img="$(image)"
+  fresh "$work/out"
+  fresh "$evidence"
+  network=()
+  if [ "$RESTRICT_EGRESS" = true ]; then
+    restricted_network
+    listener "$img"
+    probe "$img"
+    [ "$(refusals)" -gt 0 ] || fail "the firewall rules did not take effect"
+  fi
+  said docker run "${locked[@]}" ${network[@]+"${network[@]}"} -v "$estate:/estate:ro" -v "$source:/in:ro" \
+    -v "$work/out:/work" ${ca[@]+"${ca[@]}"} ${org[@]+"${org[@]}"} \
+    -e GITHUB_TOKEN -e "GITHUB_API_URL=$api_url" -e GITHUB_ACTIONS=true -e GITHUB_RUN_ID -e GITHUB_RUN_ATTEMPT \
+    -e EG_DATA_ORIGIN -e EG_LOG \
+    -e "EG_IMAGE=$img" "$img" \
+    deliver "/in/$run" --repo "${GITHUB_REPOSITORY:?}" --checkout /estate --environment "$ENVIRONMENT" || code=$?
+  "$here/collect.sh" "$work/out/runs" "$evidence"
+  [ "$code" != 0 ] || echo "status=done" >> "${GITHUB_OUTPUT:-/dev/null}"
+  [ "$code" = 0 ] || echo "status=refused" >> "${GITHUB_OUTPUT:-/dev/null}"
+  return "$code"
+}
+
 evidence() {  # what publish left is checked, and with a key copied without names, before anyone signs it
   [ -z "${GITHUB_TOKEN:-}${EG_MEMBERS_TOKEN:-}" ] || fail "evidence needs no token"
   local source img run runs
@@ -367,6 +477,9 @@ case "${1:-}" in
   evaluate) evaluate ;;
   publish) publish ;;
   evidence) evidence ;;
+  queries) queries ;;
+  sweep) sweep ;;
+  deliver) deliver ;;
   check-egress)
     img="$(image)"
     restricted_network
@@ -377,5 +490,5 @@ case "${1:-}" in
     network=()
     if (probe "$img") 2> /dev/null; then fail "the egress probe is blind"; fi
     ;;
-  *) fail "command must be evaluate, publish or evidence" ;;
+  *) fail "command must be evaluate, publish, evidence, queries, sweep or deliver" ;;
 esac

@@ -51,7 +51,7 @@ It cannot apply, merge, approve or push anything. The part that plans a pull req
 | try it in your organisation | [Pilot guide](docs/PILOT.md) |
 | know what changed | [Changelog](CHANGELOG.md) |
 
-**The sweep.** The same engine can look for waste in infrastructure that already runs, and draft the fix. So far it works on made-up data only: [The sweep](docs/SWEEP.md).
+**The sweep.** The same engine can look for waste in infrastructure that already runs, and draft the fix. It is a first version: it writes a report and drafts, and opens no pull requests yet. [The sweep](docs/SWEEP.md).
 
 EmissionGate began in a hackathon in October 2026. [That material](docs/hackathon/README.md) is kept as it was.
 

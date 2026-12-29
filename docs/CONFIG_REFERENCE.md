@@ -10,6 +10,7 @@ This page is made from the [schema](../src/emissiongate/data/config.schema.json)
 |---|---|---|---|
 | `version` | `1` | **must be given** | The version of this format. Always 1, and always there. |
 | `gate` | [mapping](#gate) | — | How the check is decided. |
+| `sweep` | [mapping](#sweep) | — | What the sweep may open as pull requests. |
 | `limits` | [mapping](#limits) | — | The highest thresholds a repository may set. Only in an organisation's file. |
 | `schedule_allowed_environments` | list of text | `["dev", "test", "staging"]` | Environment tags where a schedule may be suggested. Replaces the list. |
 | `required_tags` | list of text | `["Environment", "Owner"]` | Tags a resource must have, or it is protected. Added to the defaults. |
@@ -87,6 +88,28 @@ How far a repository may raise a threshold. Without it: not above the organisati
 |---|---|---|---|
 | `warn_kg_co2e_yr` | number, 0 or more | — | The highest `gate.warn_kg_co2e_yr` in a repository's file. |
 | `ack_kg_co2e_yr` | number, 0 or more | — | The highest `gate.ack_kg_co2e_yr` in a repository's file. |
+
+## sweep
+
+The pull requests that the sweep opens (docs/SWEEP.md).
+
+| Key | Value | Default | Meaning |
+|---|---|---|---|
+| `pull_requests` | `true` or `false` | `false` | Whether `emissiongate deliver` may open them. A repository has to allow it in its own file, and an organisation's `false` stops it everywhere. |
+| `max_open` | whole number, 0 to 100 | `3` | How many may be open at one time. The lower of two files counts. |
+| `max_per_week` | whole number, 0 to 100 | `5` | How many may be opened in seven days. The lower of two files counts. |
+| `quiet_hours` | list of [mapping](#sweepquiet_hours-each), at most 20 | — | When none is opened. Those of an organisation and a repository add up. |
+
+## sweep.quiet_hours, each
+
+A time of the week in which the sweep opens nothing.
+
+| Key | Value | Default | Meaning |
+|---|---|---|---|
+| `time_zone` | text | `"UTC"` | Whose clock, as in `Europe/Berlin`. |
+| `days` | list of `"mon"` or `"tue"` or `"wed"` or `"thu"` or `"fri"` or `"sat"` or `"sun"` | `["mon", "tue", "wed", "thu", "fri", "sat", "sun"]` | The days it starts on. |
+| `start` | text | **must be given** | In quotes, as in `"18:00"`. |
+| `end` | text | **must be given** | Before `start`, it is on the next day. The same as `start`: a whole day. |
 
 ## protected_tags, each
 

@@ -8,8 +8,7 @@ agent's correctness can be scored rather than asserted.
 
 | Output | Path | Committed? |
 |---|---|---|
-| CUR-shaped usage (hourly, 35 days) | `data/cur/usage.parquet` | no — regenerate |
-| Utilisation series (hourly) | `data/metrics/<resource_id>.json` | no |
+| Metrics (hourly, 35 days; what a bucket stores; how long a volume is unused) | `data/metrics/<resource_id>.json` | no — regenerate |
 | Synthetic list prices | `data/prices_synthetic.json` | no |
 | CCFT-shaped monthly totals (seeded bias) | `data/ccft/monthly.csv` | no |
 | Terraform estate | `.estate/` (offline/local) or the estate repo clone (live) | estate repo only |

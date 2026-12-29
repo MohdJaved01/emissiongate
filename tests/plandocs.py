@@ -149,3 +149,61 @@ def asg(desired: int | None = 6, version: str | None = "3", **extra: Any) -> dic
         "launch_configuration": "",
         "tag": [{"key": "Owner", "value": "data", "propagate_at_launch": True}],
     } | extra
+
+
+def estate(specs: list) -> dict:
+    """The plan of the demo's code, as the sweep makes it: for tests without OpenTofu. That the
+    real plan reads the same is for `tests/ground_truth`."""
+    resources, configs = [], []
+    region = {s.resource_id: s.region for s in specs}
+    for s in specs:
+        name = s.resource_id.replace("-", "_")
+        at, tags = {"region": region[s.resource_id]}, {"tags": s.tags, "tags_all": s.tags}
+        if s.kind == "ec2_asg":
+            group, lt = f"aws_autoscaling_group.{name}", f"aws_launch_template.{name}"
+            size = 0 if s.pattern == "scheduled_daily" else s.count
+            tag = [{"key": k, "value": v, "propagate_at_launch": True} for k, v in s.tags.items()]
+            resources += [
+                resource(
+                    group,
+                    at
+                    | {"desired_capacity": size, "min_size": size, "max_size": s.count, "tag": tag}
+                    | {"launch_template": [{"version": "$Latest"}], "mixed_instances_policy": []},
+                ),
+                resource(
+                    lt,
+                    at
+                    | {"instance_type": s.instance_type, "tags": None, "tag_specifications": None},
+                ),
+            ]
+            configs += [
+                config(group, {"launch_template": [{"id": refs(f"{lt}.id", lt)}]}),
+                config(lt),
+            ]
+            if s.pattern == "scheduled_daily":
+                for suffix, hour, n in (
+                    ("up", s.params["start"], s.count),
+                    ("down", s.params["end"], 0),
+                ):
+                    address = f"aws_autoscaling_schedule.{name}_{suffix}"
+                    sizes = dict.fromkeys(("min_size", "max_size", "desired_capacity"), n)
+                    values = sizes | {"recurrence": f"0 {hour} * * *", "time_zone": "Europe/London"}
+                    resources.append(resource(address, at | values))
+                    ref = refs(f"{group}.name", group)
+                    configs.append(config(address, {"autoscaling_group_name": ref}))
+        elif s.kind == "rds":
+            address = f"aws_db_instance.{name}"
+            values = {"instance_class": s.instance_type, "multi_az": False}
+            resources.append(resource(address, at | tags | values))
+            configs.append(config(address))
+        elif s.kind == "ebs":
+            address = f"aws_ebs_volume.{name}"
+            values = {"size": s.storage_gb, "type": s.storage_class}
+            keys = [f"{address}[{n}]" for n in range(s.count)]
+            resources += [resource(k, at | tags | values) for k in keys]
+            configs.append(config(address))
+        else:
+            address = f"aws_s3_bucket.{name}"
+            resources.append(resource(address, at | tags | {"bucket": f"eg-{s.resource_id}"}))
+            configs.append(config(address))
+    return plan(resources=resources, configs=configs)

@@ -74,7 +74,7 @@ The comment says why it does not count. Usually:
 
 ## The figure looks wrong
 
-- **It is a range.** The load is assumed. [Give the gate measured loads](USING_THE_GATE.md#loads).
+- **It is a range.** The load is assumed. [Give the gate measured loads](METRICS.md).
 - **It is much larger than the change.** One plan against real state also has what was merged and not applied, and what somebody changed by hand. The comment says so.
 - **It differs from AWS's own report.** That one counts other things: [methodology](METHODOLOGY.md).
 - **Something else.** [Tell us](../SUPPORT.md), with the comment and without anything secret. A wrong figure is as serious to us as a security bug.

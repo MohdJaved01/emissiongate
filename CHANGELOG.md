@@ -4,6 +4,29 @@ What changes for people who use EmissionGate. Versions follow [semantic versioni
 before 1.0 a minor version may break things, and says so here. A release cannot be made without a section
 in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
+## [Unreleased]
+
+### Added
+
+- **The sweep reads your own infrastructure**, as a first version: `emissiongate run --plan-json` takes what runs from a plan of the default branch, the load from your metrics and the cost from your prices. It writes a report and drafts as files ([SWEEP.md](docs/SWEEP.md#your-own-infrastructure)).
+- **The sweep opens pull requests**, if the repository allows it in its configuration and a person approves: `emissiongate deliver`. An organisation can limit it or switch it off ([SWEEP.md](docs/SWEEP.md#open-the-pull-requests)).
+- **`emissiongate sync-feedback`** says what became of them, proposes a suppression for each one that was rejected with a label, and fetches the gate's predictions for merged pull requests ([GATE.md](docs/GATE.md#7-calibration-loop--predict-on-the-pr-verify-after-deploy)).
+- **Measured loads for resources in modules and in several projects**, for the gate and the sweep. A file is now named by the resource's address; the old names still work.
+- **`emissiongate metrics`** writes the queries for CloudWatch and makes these files from its answers, or from Prometheus. It uses no network and no credentials ([METRICS.md](docs/METRICS.md)).
+- **The sweep on a schedule.** The Action has the commands `queries`, `sweep` and `deliver`. There is an [example workflow](examples/workflows/emissiongate-sweep.yml), and an [example role](examples/aws/sweep-role.tf) that can only read ([SWEEP.md](docs/SWEEP.md#every-week-in-github-actions)).
+- **`emissiongate run --resume`** goes on after a run that was stopped or killed.
+- **The sweep can ask a model at your company's own endpoint**, with the OpenAI-compatible API, if your policy allows it ([SWEEP.md](docs/SWEEP.md#with-a-model)).
+- **`emissiongate bakeoff`** compares models on twelve questions with known answers.
+
+### Changed
+
+- The methodology has version 1.2, for the sweep. In the gate one thing is new: a measured load needs 500 hours in which it is known, or the load is assumed ([METHODOLOGY.md](docs/METHODOLOGY.md#8-versions)).
+- `EG_OPENAI_COMPAT_URL` is read only from the environment, not from `.env`.
+- If the model runs on another machine, the sweep's report says that its energy is not measured, and gives no payback ratio.
+- `run --mode live`, which was never built, is gone.
+- The sweep's cost can be "unknown". In its files, `usd_synthetic_saved_yr` is now `usd_saved_yr`.
+- The demo has no billing file any more. Run `emissiongate estate` again before the next `run`.
+
 ## [0.7.1]
 
 ### Security

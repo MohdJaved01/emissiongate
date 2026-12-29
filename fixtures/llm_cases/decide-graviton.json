@@ -1,0 +1,44 @@
+{
+  "synthetic": true,
+  "call": "decide_patch",
+  "resource": {
+    "resource_id": "legacy-worker",
+    "kind": "ec2_asg",
+    "region": "eu-west-1",
+    "instance_type": "m5.2xlarge",
+    "count": 6,
+    "tags": {
+      "Environment": "prod",
+      "Owner": "data"
+    }
+  },
+  "load": {
+    "cpu_avg": 0.6,
+    "cpu_p95": 0.65,
+    "active_hour_share": 1.0,
+    "weekly_regularity": 1.0
+  },
+  "intervention": "graviton",
+  "options": [
+    {
+      "name": "target_instance_type",
+      "allowed": [
+        "m7g.2xlarge"
+      ]
+    },
+    {
+      "name": "image_param",
+      "allowed": [
+        "ami_arm64"
+      ]
+    }
+  ],
+  "accepted": {
+    "target_instance_type": [
+      "m7g.2xlarge"
+    ],
+    "image_param": [
+      "ami_arm64"
+    ]
+  }
+}

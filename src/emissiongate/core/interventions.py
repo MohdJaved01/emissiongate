@@ -7,8 +7,10 @@ can only pick among allowed values; it never supplies a number.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from emissiongate.contracts import (
@@ -22,7 +24,8 @@ from emissiongate.contracts import (
 from emissiongate.core import energy, targets
 from emissiongate.core.factors import Factors
 from emissiongate.core.grid import GridSnapshot
-from emissiongate.core.regions import region_time_zone
+from emissiongate.core.prices import Prices
+from emissiongate.core.regions import REGION_TIME_ZONES, region_time_zone
 
 HOURS_PER_YEAR = 8760.0
 HOURS_PER_WEEK = 168
@@ -32,43 +35,13 @@ DAY_NAMES = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 
 
 @dataclass(frozen=True)
-class Prices:
-    """Synthetic list prices from the estate generator (labelled synthetic everywhere)."""
-
-    instance_usd_per_hour: dict[str, float]
-    storage_usd_per_gb_month: dict[str, float]
-
-    @classmethod
-    def from_doc(cls, doc: dict) -> Prices:
-        if doc.get("synthetic") is not True:
-            raise ValueError("prices file must be labelled synthetic")
-        return cls(
-            dict(doc["instance_usd_per_hour_synthetic"]),
-            dict(doc["storage_usd_per_gb_month_synthetic"]),
-        )
-
-    def has_instance(self, instance_type: str) -> bool:
-        """The sweep values cost with every saving, so it proposes only a type with a price."""
-        return instance_type in self.instance_usd_per_hour
-
-    def instance(self, instance_type: str) -> float:
-        if instance_type not in self.instance_usd_per_hour:
-            raise KeyError(f"no synthetic price for {instance_type}")
-        return self.instance_usd_per_hour[instance_type]
-
-    def storage(self, storage_class: str) -> float:
-        if storage_class not in self.storage_usd_per_gb_month:
-            raise KeyError(f"no synthetic price for storage class {storage_class}")
-        return self.storage_usd_per_gb_month[storage_class]
-
-
-@dataclass(frozen=True)
 class ResourceFacts:
     resource: Resource
     util: Utilisation
     instance_hours_yr: float | None = None  # compute only: instance-hours per year
-    cost_usd_synthetic_yr: float = 0.0
-    meta: dict = field(default_factory=dict)  # attached, unattached_days, lifecycle, schedules
+    meta: dict = field(default_factory=dict)  # unattached_days, lifecycle, schedules
+    # Every set of tags that a guardrail must allow, each with the keys of those that are not clear.
+    tag_sets: tuple[tuple[dict[str, str], frozenset[str]], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -89,7 +62,7 @@ class Valuation:
     params: dict[str, str]
     kwh_saved_yr: float
     kg_co2e_saved_yr: float
-    usd_synthetic_saved_yr: float
+    usd_saved_yr: float | None  # None: a price is not known
     kg_co2e_before_yr: float
     kg_co2e_after_yr: float
     confidence: str
@@ -112,7 +85,7 @@ def _compute_energy(
     spec = factors.instance(instance_type).value
     u_gpu = None
     if spec.gpu_count:
-        u_gpu = _u(facts.util.gpu_avg, "gpu_avg", facts.resource.resource_id)
+        u_gpu = _u(facts.util.gpu_avg, "gpu_avg", facts.resource.resource_id) if hours else 0.0
     return energy.compute(factors, instance_type, u_cpu, u_gpu, hours=hours)
 
 
@@ -130,7 +103,10 @@ def footprint(facts: ResourceFacts, factors: Factors) -> Footprint:
     else:
         if r.instance_type is None or facts.instance_hours_yr is None:
             raise ValueError(f"{r.resource_id}: instance type or hours unknown")
-        u_cpu = _u(facts.util.cpu_avg, "cpu_avg", r.resource_id)
+        if not facts.util.sufficient:
+            raise ValueError(f"{r.resource_id}: {facts.util.reason or 'not enough data'}")
+        ran = facts.instance_hours_yr > 0  # one that never ran has no load, and a figure: zero
+        u_cpu = _u(facts.util.cpu_avg, "cpu_avg", r.resource_id) if ran else 0.0
         e = _compute_energy(facts, factors, r.instance_type, u_cpu, facts.instance_hours_yr)
         breakdown = EnergyBreakdown(
             cpu_watts=e.cpu_watts * r.count,
@@ -152,8 +128,31 @@ def footprint(facts: ResourceFacts, factors: Factors) -> Footprint:
 # ---- rightsize and graviton ---------------------------------------------------------------------
 
 
+def _saved(
+    prices: Prices | None,
+    unit: Literal["hour", "gb_month"],
+    region: str,
+    amount: float,
+    old: str,
+    new: str | None = None,
+) -> float | None:
+    """What a year costs less: `amount` at the price of `old`, less that of `new` if something still
+    runs. None if a price is not known: cost decides nothing, and is never guessed (ADR-0029)."""
+    if prices is None:
+        return None
+    find = prices.hour if unit == "hour" else prices.gb_month
+    found = [find(region, name) for name in (old, new) if name is not None]
+    if None in found:
+        return None
+    return amount * (found[0] - (found[1] if new is not None else 0.0))  # type: ignore[operator]
+
+
+def _offered(prices: Prices | None, region: str, instance_type: str) -> bool:
+    return prices is None or prices.may_offer(region, instance_type)
+
+
 def rightsize_options(
-    facts: ResourceFacts, factors: Factors, prices: Prices, max_p95: float
+    facts: ResourceFacts, factors: Factors, prices: Prices | None, max_p95: float
 ) -> list[str]:
     r = facts.resource
     if r.kind not in ("ec2_asg", "rds") or not r.instance_type or not facts.util.sufficient:
@@ -164,7 +163,7 @@ def rightsize_options(
     allowed = []
     for s in targets.smaller_sizes(factors, spec):
         projected_p95 = facts.util.cpu_p95 * spec.vcpu / s.vcpu
-        if projected_p95 <= max_p95 and prices.has_instance(s.instance_type):
+        if projected_p95 <= max_p95 and _offered(prices, r.region, s.instance_type):
             allowed.append(s.instance_type)
     return allowed  # smallest first: the rule-based default is allowed[0]
 
@@ -172,7 +171,7 @@ def rightsize_options(
 def _type_change_value(
     facts: ResourceFacts,
     factors: Factors,
-    prices: Prices,
+    prices: Prices | None,
     intervention: Intervention,
     target: str,
     confidence: str,
@@ -189,7 +188,7 @@ def _type_change_value(
     after = _compute_energy(facts, factors, target, u_new, hours)
     intensity = factors.region_g_per_kwh(r.region)
     kwh_saved = before.kwh - after.kwh
-    usd = (prices.instance(r.instance_type) - prices.instance(target)) * hours
+    usd = _saved(prices, "hour", r.region, hours, r.instance_type, target)
     return Valuation(
         resource_id=r.resource_id,
         intervention=intervention,
@@ -197,7 +196,7 @@ def _type_change_value(
         | ({"image_param": "ami_arm64"} if intervention == "graviton" else {}),
         kwh_saved_yr=kwh_saved,
         kg_co2e_saved_yr=energy.kg_co2e(kwh_saved, intensity.value),
-        usd_synthetic_saved_yr=usd,
+        usd_saved_yr=usd,
         kg_co2e_before_yr=energy.kg_co2e(before.kwh, intensity.value),
         kg_co2e_after_yr=energy.kg_co2e(after.kwh, intensity.value),
         confidence=confidence,
@@ -207,7 +206,7 @@ def _type_change_value(
 
 
 def value_rightsize(
-    facts: ResourceFacts, factors: Factors, prices: Prices, target: str
+    facts: ResourceFacts, factors: Factors, prices: Prices | None, target: str
 ) -> Valuation:
     gpu = bool(factors.instance(target).value.gpu_count)
     notes = ("GPU utilisation held constant (EG-simplification-3).",) if gpu else ()
@@ -216,17 +215,17 @@ def value_rightsize(
     )
 
 
-def graviton_options(facts: ResourceFacts, factors: Factors, prices: Prices) -> list[str]:
+def graviton_options(facts: ResourceFacts, factors: Factors, prices: Prices | None) -> list[str]:
     r = facts.resource
     if r.kind != "ec2_asg" or not r.instance_type or not facts.util.sufficient:
         return []
     spec = factors.instance(r.instance_type).value
     target = targets.graviton_equivalent(factors, spec)
-    return [target] if target and prices.has_instance(target) else []
+    return [target] if target and _offered(prices, r.region, target) else []
 
 
 def value_graviton(
-    facts: ResourceFacts, factors: Factors, prices: Prices, target: str
+    facts: ResourceFacts, factors: Factors, prices: Prices | None, target: str
 ) -> Valuation:
     notes = (
         "Equal work per vCPU assumed (EG-simplification-2).",
@@ -252,20 +251,15 @@ class ScheduleShape:
         return ",".join(DAY_NAMES[d] for d in self.days)
 
 
-def schedule_shape(util: Utilisation, region: str, reference: datetime) -> ScheduleShape | None:
-    """Derive local on/off hours from the UTC activity mask, or None if it is not one daily span."""
+def schedule_shape(util: Utilisation, region: str) -> ScheduleShape | None:
+    """On and off hours from the activity mask, which is in the region's own time; None if it is
+    not one daily span."""
     mask = util.active_mask_168
-    if not mask or not any(mask):
+    if not mask or not any(mask) or region not in REGION_TIME_ZONES:
         return None
-    tz_name = region_time_zone(region)
-    offset = reference.astimezone(ZoneInfo(tz_name)).utcoffset() or timedelta(0)
-    shift = int(offset.total_seconds() // 3600)
-    local = [False] * HOURS_PER_WEEK
-    for k, active in enumerate(mask):
-        local[(k + shift) % HOURS_PER_WEEK] = active
     days, firsts, lasts = [], [], []
     for d in range(7):
-        hours = [h for h in range(24) if local[d * 24 + h]]
+        hours = [h for h in range(24) if mask[d * 24 + h]]
         if not hours:
             continue
         if hours != list(range(hours[0], hours[-1] + 1)):
@@ -275,7 +269,7 @@ def schedule_shape(util: Utilisation, region: str, reference: datetime) -> Sched
         lasts.append(hours[-1])
     if len(set(firsts)) != 1 or len(set(lasts)) != 1 or lasts[0] + 1 >= 24:
         return None
-    return ScheduleShape(tuple(days), firsts[0], lasts[0] + 1, tz_name)
+    return ScheduleShape(tuple(days), firsts[0], lasts[0] + 1, region_time_zone(region))
 
 
 def schedule_eligible(facts: ResourceFacts, thresholds: dict) -> tuple[bool, str]:
@@ -292,6 +286,10 @@ def schedule_eligible(facts: ResourceFacts, thresholds: dict) -> tuple[bool, str
         return False, "activity is not a regular weekly pattern"
     if (u.mask_coverage or 0.0) < thresholds["schedule_min_mask_coverage"]:
         return False, "activity falls outside any weekly mask (not a weekly pattern)"
+    if u.mask_instances is None:  # the fix sets one size: it would hold the group at its peak
+        return False, "its size varies during its active hours"
+    if u.cpu_avg_off_mask is None:
+        return False, "it is off outside its active hours already"
     return True, ""
 
 
@@ -336,13 +334,14 @@ def on_hours_per_week(on_cron: str, off_cron: str) -> float:
 
 
 def value_schedule(
-    facts: ResourceFacts, factors: Factors, prices: Prices, params: dict[str, str]
+    facts: ResourceFacts, factors: Factors, prices: Prices | None, params: dict[str, str]
 ) -> Valuation:
     r = facts.resource
     assert r.instance_type and facts.instance_hours_yr is not None
     on_week = on_hours_per_week(params["on_cron"], params["off_cron"])
-    removed_share = (HOURS_PER_WEEK - on_week) / HOURS_PER_WEEK
-    removed_hours = facts.instance_hours_yr * removed_share
+    # What it runs now, less what the fix lets it run: a smaller fleet at night saves less.
+    kept_hours = int(params["min_on"]) * energy.weekly_to_annual_hours(on_week)
+    removed_hours = max(facts.instance_hours_yr - kept_hours, 0.0)
     u_off = _u(facts.util.cpu_avg_off_mask, "cpu_avg_off_mask", r.resource_id)
     spec = factors.instance(r.instance_type).value
     u_gpu_off = None
@@ -358,7 +357,7 @@ def value_schedule(
         params=dict(params),
         kwh_saved_yr=removed.kwh,
         kg_co2e_saved_yr=kg_saved,
-        usd_synthetic_saved_yr=prices.instance(r.instance_type) * removed_hours,
+        usd_saved_yr=_saved(prices, "hour", r.region, removed_hours, r.instance_type),
         kg_co2e_before_yr=before.kg_co2e_yr,
         kg_co2e_after_yr=before.kg_co2e_yr - kg_saved,
         confidence="high" if (facts.util.weekly_regularity or 0) >= 0.95 else "medium",
@@ -377,7 +376,7 @@ STORAGE_TIER_CLASSES = ("GLACIER_IR", "DEEP_ARCHIVE")
 
 
 def value_storage_tier(
-    facts: ResourceFacts, factors: Factors, prices: Prices, params: dict[str, str]
+    facts: ResourceFacts, factors: Factors, prices: Prices | None, params: dict[str, str]
 ) -> Valuation:
     r = facts.resource
     assert r.storage_tb is not None and r.storage_class is not None
@@ -386,7 +385,7 @@ def value_storage_tier(
     after = energy.storage(factors, r.storage_tb, target)
     intensity = factors.region_g_per_kwh(r.region)
     gb = r.storage_tb * GB_PER_TB
-    usd = gb * (prices.storage(r.storage_class) - prices.storage(target)) * MONTHS_PER_YEAR
+    usd = _saved(prices, "gb_month", r.region, gb * MONTHS_PER_YEAR, r.storage_class, target)
     kwh_saved = before.kwh - after.kwh
     return Valuation(
         resource_id=r.resource_id,
@@ -394,20 +393,23 @@ def value_storage_tier(
         params=dict(params),
         kwh_saved_yr=kwh_saved,
         kg_co2e_saved_yr=energy.kg_co2e(kwh_saved, intensity.value),
-        usd_synthetic_saved_yr=usd,
+        usd_saved_yr=usd,
         kg_co2e_before_yr=energy.kg_co2e(before.kwh, intensity.value),
         kg_co2e_after_yr=energy.kg_co2e(after.kwh, intensity.value),
         confidence="high",
         provenance=(*before.provenance, intensity.provenance),
         notes=(
             "Under CCF both classes use the HDD coefficient: ~0 kWh saved (METHODOLOGY §3).",
-            "Cost saving assumes all objects are older than the transition (synthetic prices).",
+            "Cost saving assumes all objects are older than the transition.",
             "Transition only; no expiration block.",
         ),
     )
 
 
 # ---- time_shift ---------------------------------------------------------------------------------
+
+
+DAILY = re.compile(r"[0-5]?[0-9] (?:1?[0-9]|2[0-3]) \* \* \*")
 
 
 def _window_mean(slot_means: dict[int, float], start_slot: int, n_slots: int) -> float:
@@ -422,14 +424,15 @@ def time_shift_options(
 ) -> tuple[list[str], dict[str, float], str]:
     """Start crons within the allowed local window, best (lowest mean intensity) first."""
     sched = facts.meta.get("schedules") or {}
-    up, down = sched.get("up"), sched.get("down")
-    if not up or not down:
-        return [], {}, ""
+    up, down = sched.get("up") or "", sched.get("down") or ""
+    if not DAILY.fullmatch(up) or not DAILY.fullmatch(down):
+        return [], {}, ""  # a job of some days only, or of several times: not moved
     tz = ZoneInfo(sched.get("time_zone") or region_time_zone(facts.resource.region))
     offset_h = (reference.astimezone(tz).utcoffset() or timedelta(0)).total_seconds() / 3600
-    up_m, _, _ = _cron_minutes(up + " *" if len(up.split()) == 4 else up)
-    down_m, _, _ = _cron_minutes(down + " *" if len(down.split()) == 4 else down)
+    up_m, down_m = _cron_minutes(up)[0], _cron_minutes(down)[0]
     duration = down_m - up_m
+    if duration <= 0:
+        return [], {}, ""  # over midnight
     n_slots = duration // 30
     means = snapshot.mean_by_slot_of_day()
 
@@ -466,7 +469,7 @@ def value_time_shift(
         params={"start_cron": start_cron},
         kwh_saved_yr=0.0,
         kg_co2e_saved_yr=kg_saved,
-        usd_synthetic_saved_yr=0.0,
+        usd_saved_yr=0.0,
         kg_co2e_before_yr=before.kwh_yr * i_now / 1000.0,
         kg_co2e_after_yr=before.kwh_yr * i_new / 1000.0,
         confidence="medium",

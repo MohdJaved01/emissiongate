@@ -14,8 +14,9 @@ Applies to everything under `llm/`. The root `AGENTS.md` still applies; this fil
   names, errors) goes through `facts.py`, and a new variable in a prompt needs a line in
   `tests/security/test_prompt_injection.py` (ADR-0051).
 - The numeric-claim scan (digits next to kg, kWh, t, %, $, USD, CO2) runs on every narrative before use.
-- No provider SDKs. `httpx` only. The hosted fallback speaks the OpenAI-compatible Chat Completions API
-  and is not built yet. The policy names the providers and hosts that may be asked (`llm`).
+- No provider SDKs. `httpx` only. `openai_compat.py` speaks the OpenAI-compatible Chat Completions API to
+  a company's own endpoint (ADR-0071): its key comes only from the environment, and an answer without token
+  counts is not used. The policy names the providers and hosts that may be asked (`llm`).
 
 ## Code Review Rules
 

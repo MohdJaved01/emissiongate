@@ -70,7 +70,7 @@ live grid data, the footprint numbers and polish. If time runs short, ship M0–
 **Done when:** tests prove factor lookups for every instance type in SYNTHETIC_ESTATE §2, unknown types
 raise, the ledger rejects updates, and a failed write raises.
 
-## M1.5 — Model bake-off (parallel track)  `[ ]`
+## M1.5 — Model bake-off (parallel track)  `[ ]` (built in E11, ADR-0071; not run)
 
 Decides the runtime model on evidence (ADR-0013). Needs M1 contracts; can run while M2–M6 proceed.
 
@@ -133,7 +133,7 @@ cost order.
 **Done when:** each template renders against the seed-42 estate and passes fmt/validate/plan
 (`tofu`-marked tests); a deliberately bad parameter fails plan with a readable stderr tail.
 
-## M6 — Orchestrator and offline mode end to end  `[x]` (`--resume` not built)  ← first demo-able state
+## M6 — Orchestrator and offline mode end to end  `[x]` (`--resume` came with E11)  ← first demo-able state
 
 - `orchestrator/machine.py` run-level + candidate-level machines (ARCHITECTURE §3–4),
   `checkpoint.py` (write before transition), `budget.py` (ceilings from policy.yaml).

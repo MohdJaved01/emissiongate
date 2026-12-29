@@ -373,7 +373,7 @@ def gate_comment(
         asked=_asked(result, gate_cfg) if result.status == "ack_required" else [],
         glass=approval.BreakGlass.of(gate_cfg),
         over=net_over(result, gate_cfg),
-        methodology=METHODOLOGY_VERSION,
+        methodology=result.methodology_version or METHODOLOGY_VERSION,
         priced=_priced(result),
         scope=SCOPE,
         seen=seen,
@@ -450,8 +450,8 @@ def check_output(
         f", projections `#{result.projection_event_id}`" if result.projection_event_id else ""
     )
     lines.append(
-        f"Provenance: methodology {METHODOLOGY_VERSION}, Cloud Carbon Footprint coefficients "
-        f"({code(factors_source)}), grid tier "
+        f"Provenance: methodology {result.methodology_version or METHODOLOGY_VERSION}, "
+        f"Cloud Carbon Footprint coefficients ({code(factors_source)}), grid tier "
         f"`annual`. Ledger: publish run {code(publish_run_id)} (evaluation read at event "
         f"#{evidence_event_id}); evaluation run "
         f"{code(result.ledger_run_id)}{projections}."

@@ -170,10 +170,19 @@ def _unclear_tags(values: dict, raw: dict, unknown: dict, defaults: bool) -> fro
     return frozenset("*" if k is None else str(k) for k, v in pairs if k is None or v is None)
 
 
+def tags_of(i: planjson.Instance, defaults: bool) -> TagSet:
+    """The tags whose value is clear, and the keys of the others. A sensitive one in `tags` is in
+    `tags_all` too, where the plan does not mark it, so it is taken out of what is known."""
+    unclear = _unclear_tags(i.values, i.raw, i.unknown, defaults)
+    if any(i.values.get(k) is None and i.raw.get(k) is not None for k in ("tags", "tags_all")):
+        return {}, unclear  # all of them are sensitive
+    return {k: v for k, v in _tags(i.values).items() if k not in unclear}, unclear
+
+
 def _template_tags(i: planjson.Instance, defaults: bool) -> list[TagSet]:
     """The tags of a launch template, and those it gives to what it starts."""
     key = "tag_specifications"
-    out = [(_tags(i.values), _unclear_tags(i.values, i.raw, i.unknown, defaults))]
+    out = [tags_of(i, defaults)]
     given, raw, later = i.values.get(key), i.raw.get(key), i.unknown.get(key)
     if given is None and raw is None and key in i.values:
         return out
@@ -199,6 +208,7 @@ def view(side: planjson.Side) -> PlanView:
         if i.type == locate.TEMPLATE:
             template_tags.setdefault(i.group, []).extend(_template_tags(i, defaults))
         gaps: list[str] = [i.problem] if i.problem else []
+        known, unclear = tags_of(i, defaults)
         unit = Unit(
             i.address,
             i.type,
@@ -206,8 +216,8 @@ def view(side: planjson.Side) -> PlanView:
             planjson.region(i, side),
             i.group,
             i.module,
-            tags=_tags(v),
-            unclear_tags=_unclear_tags(v, i.raw, i.unknown, defaults),
+            tags=known,
+            unclear_tags=unclear,
             raw=(i.raw,),
             parts=((i.module, i.short),),
         )

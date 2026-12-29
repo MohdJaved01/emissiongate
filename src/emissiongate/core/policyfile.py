@@ -7,6 +7,7 @@ from __future__ import annotations
 import posixpath
 from datetime import date
 from typing import Annotated, Any, Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import (
     AfterValidator,
@@ -302,10 +303,60 @@ class Ceilings(Strict):
 class Llm(Strict):
     """What the sweep may ask a model with. The gate never does."""
 
-    providers: list[Literal["ollama"]] = Field(["ollama"], description="Empty: no model at all.")
+    providers: list[Literal["ollama", "openai_compat"]] = Field(
+        ["ollama"],
+        description="Empty: no model at all. `openai_compat`: an endpoint of your company, whose "
+        "host has to be in `hosts`.",
+    )
     hosts: list[Annotated[str, Field(pattern=r"^[A-Za-z0-9.:_-]{1,253}$")]] = Field(
         ["localhost", "127.0.0.1", "::1"],
         description="Where prompts may go. Another machine sees resource names and tags.",
+    )
+
+
+def _zone(name: str) -> str:
+    try:
+        ZoneInfo(name)
+    except (KeyError, ValueError, OSError):  # OSError: a directory, for example `Europe`
+        raise ValueError(f"{name!r} is not a time zone, as in Europe/Berlin") from None
+    return name
+
+
+TimeOfDay = Annotated[str, Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")]
+Day = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+class QuietHours(Strict):
+    """A time of the week in which the sweep opens nothing."""
+
+    time_zone: Annotated[Name, AfterValidator(_zone)] = Field(
+        "UTC", description="Whose clock, as in `Europe/Berlin`."
+    )
+    days: Annotated[list[Day], Field(min_length=1)] = Field(
+        ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], description="The days it starts on."
+    )
+    start: TimeOfDay = Field(description='In quotes, as in `"18:00"`.')
+    end: TimeOfDay = Field(
+        description="Before `start`, it is on the next day. The same as `start`: a whole day."
+    )
+
+
+class Sweep(Strict):
+    """The pull requests that the sweep opens (docs/SWEEP.md)."""
+
+    pull_requests: bool = Field(
+        False,
+        description="Whether `emissiongate deliver` may open them. A repository has to allow it in "
+        "its own file, and an organisation's `false` stops it everywhere.",
+    )
+    max_open: Annotated[int, Field(ge=0, le=100)] = Field(
+        3, description="How many may be open at one time. The lower of two files counts."
+    )
+    max_per_week: Annotated[int, Field(ge=0, le=100)] = Field(
+        5, description="How many may be opened in seven days. The lower of two files counts."
+    )
+    quiet_hours: Annotated[list[QuietHours], Field(max_length=20)] = Field(
+        [], description="When none is opened. Those of an organisation and a repository add up."
     )
 
 
@@ -333,6 +384,7 @@ class PolicyFile(Strict):
     ceilings: Ceilings
     gate: Gate | None = None  # a sweep alone needs none
     llm: Llm = Llm()
+    sweep: Sweep = Sweep()
 
     @model_validator(mode="after")
     def _nothing_left_open(self) -> PolicyFile:

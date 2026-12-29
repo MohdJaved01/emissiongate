@@ -34,7 +34,7 @@ class Measured:
 
 def measure(
     start: datetime,
-    running: Sequence[int],
+    running: Sequence[float],
     cpu: Sequence[float | None],
     gpu: Sequence[float | None] | None,
     since: datetime,

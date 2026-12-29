@@ -1,7 +1,6 @@
 import json
 from pathlib import Path
 
-import pyarrow.parquet as pq
 import pytest
 
 from emissiongate.config import PACKAGE_DATA
@@ -36,10 +35,9 @@ def test_versions_tf_is_copied(estate) -> None:
 
 
 def test_outputs_are_labelled_synthetic(estate) -> None:
-    table = pq.read_table(estate.data_dir / "cur" / "usage.parquet")
-    assert table.schema.metadata[b"synthetic"] == b"true"
-    assert all(table.column("synthetic").to_pylist())
-    assert table.num_rows == 10 * 35 * 24
+    series = sorted((estate.data_dir / "metrics").glob("*.json"))
+    assert len(series) == 10
+    assert all(json.loads(f.read_text(encoding="utf-8"))["synthetic"] is True for f in series)
     prices = json.loads((estate.data_dir / "prices_synthetic.json").read_text(encoding="utf-8"))
     assert prices["synthetic"] is True
     for tf in estate.tf_dir.glob("*.tf"):
@@ -53,6 +51,13 @@ def test_patterns_have_exact_target_means(estate) -> None:
     assert sum(gpu["gpu"]) / len(gpu["gpu"]) == pytest.approx(0.04, abs=1e-12)
     db = json.loads((estate.data_dir / "metrics" / "reporting-db.json").read_text())
     assert sum(db["cpu"]) / len(db["cpu"]) == pytest.approx(0.05, abs=1e-12)
+
+
+def test_storage_metrics_say_what_a_plan_cannot(estate) -> None:
+    """How much a bucket holds, and since when a volume is unused (ADR-0067)."""
+    read = lambda n: json.loads((estate.data_dir / "metrics" / f"{n}.json").read_text())  # noqa: E731
+    assert list(read("compliance-logs")["stored_gb"]) == ["STANDARD"]
+    assert read("orphaned-ebs")["unattached_days"] > 30
 
 
 def test_telemetry_only_writes_no_terraform(tmp_path: Path, factors: Factors) -> None:

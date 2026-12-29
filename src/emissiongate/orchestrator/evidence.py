@@ -38,7 +38,7 @@ from emissiongate.core import ledger as ledgers
 from emissiongate.core import replay
 from emissiongate.core.factors import FactorNotFound, Factors
 from emissiongate.core.ledger import Ledger, LedgerReadError
-from emissiongate.core.methodology import METHODOLOGY_VERSION
+from emissiongate.core.methodology import GATE_VERSIONS, METHODOLOGY_VERSION
 from emissiongate.core.policy import Policy, PolicyError
 
 EVIDENCE, INPUTS, LEDGER = "evidence.json", "inputs.json", "ledger.sqlite"
@@ -50,8 +50,8 @@ _BLOB = re.compile(r"[0-9a-f]{64}\.json")
 MAX_FILES, MAX_BYTES = 5000, 64 * 1024 * 1024
 MAX_JSON = 32 * 1024 * 1024
 _NAME = r"[A-Za-z0-9][A-Za-z0-9._-]{0,120}"
-_PATH = re.compile(rf"{_NAME}(/{_NAME}){{0,3}}")
-Kind = Literal["evaluate", "publish", "sweep", "calibrate", "reconcile"]
+PATH = re.compile(rf"{_NAME}(/{_NAME}){{0,3}}")
+Kind = Literal["evaluate", "publish", "sweep", "delivery", "feedback", "calibrate", "reconcile"]
 
 
 WINDOWS_MAX_PATH = 260  # without LongPathsEnabled in the registry
@@ -263,7 +263,7 @@ def check(folder: Path) -> Checked:
     there, links = _tree(folder)
     for path, f in listed.items():
         here = folder / path
-        if not _PATH.fullmatch(path):
+        if not PATH.fullmatch(path):
             problems.append(f"{path[:120]!r} is not a name this program writes")
         elif any(path == x or path.startswith(f"{x}/") for x in links):
             problems.append(f"{path} is a link, or behind one")
@@ -320,8 +320,8 @@ def _replay(folder: Path, factors: Factors) -> Replayed:
         raise EvidenceError(f"only a run of the gate can be replayed, and this is a {found.kind}")
     inputs, result = model(folder / INPUTS, RunInputs), model(folder / RESULT, GateResult)
     for run in (inputs, found.engine):
-        same = (run.methodology_version, run.factors_sha256)
-        if same != (METHODOLOGY_VERSION, factors.sha256):
+        same = run.factors_sha256 == factors.sha256
+        if not same or run.methodology_version not in GATE_VERSIONS:
             with_it = found.engine.image or f"version {found.engine.version}"
             raise EvidenceError(
                 f"it was made with other factors or rules than this version has; "

@@ -172,7 +172,6 @@ SPECS: list[Spec] = [
         "eu-west-2",
         {"Retention": "Regulatory", "Owner": "security", "Environment": "prod"},
         pattern="storage",
-        params={"lifecycle": False},
         storage_gb=40_000,
         storage_class="STANDARD",
     ),
@@ -278,7 +277,13 @@ def telemetry(spec: Spec, rng: random.Random) -> dict:
     gpu: list[float | None] | None = None
     requests: list[int] | None = None
     if spec.kind in ("ebs", "s3"):
-        return {"running": None, "cpu": None, "gpu": None, "requests": None, "meta": dict(p)}
+        known: dict = {}
+        if spec.kind == "s3":
+            known["stored_gb"] = {spec.storage_class: spec.storage_gb}
+        if p.get("attached") is False:
+            known["unattached_days"] = p["unattached_days"]
+        known["as_of"] = WINDOW_END.isoformat()
+        return {"running": None, "cpu": None, "gpu": None, "requests": None} | known
     tz = ZoneInfo(region_time_zone(spec.region))
     local = [t.astimezone(tz) for t in times]
     if spec.pattern == "steady":
@@ -317,7 +322,7 @@ def telemetry(spec: Spec, rng: random.Random) -> dict:
         _fill(rng, low, p["low"], p["low"] * 0.2, cpu)
     else:
         raise ValueError(f"unknown pattern {spec.pattern}")
-    return {"running": running, "cpu": cpu, "gpu": gpu, "requests": requests, "meta": {}}
+    return {"running": running, "cpu": cpu, "gpu": gpu, "requests": requests}
 
 
 # ---- outputs ------------------------------------------------------------------------------------
@@ -329,77 +334,6 @@ def _dump(obj: object) -> str:
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _cur_rows(spec: Spec, tel: dict) -> list[dict]:
-    rows = []
-    tags = json.dumps(spec.tags, sort_keys=True)
-    for h, t in enumerate(hours_utc()):
-        if spec.kind in ("ec2_asg", "rds"):
-            amount = float(tel["running"][h])
-            assert spec.instance_type
-            price = PRICES_USD_PER_HOUR_SYNTHETIC[spec.instance_type]
-            product = "AmazonRDS" if spec.kind == "rds" else "AmazonEC2"
-            usage_type = (
-                f"{'InstanceUsage' if spec.kind == 'rds' else 'BoxUsage'}:{spec.instance_type}"
-            )
-            cost = amount * price
-            itype = spec.instance_type
-        else:
-            assert spec.storage_gb and spec.storage_class
-            amount = spec.storage_gb * spec.count  # GB-hours in this hour
-            price = PRICES_USD_PER_GB_MONTH_SYNTHETIC[spec.storage_class]
-            product = "AmazonS3" if spec.kind == "s3" else "AmazonEC2"
-            usage_type = (
-                f"TimedStorage-ByteHrs:{spec.storage_class}"
-                if spec.kind == "s3"
-                else f"EBS:VolumeUsage.{spec.storage_class}"
-            )
-            cost = amount * price / HOURS_PER_MONTH
-            itype = None
-        rows.append(
-            {
-                "line_item_usage_start_date": t,
-                "line_item_resource_id": f"eg-synthetic/{spec.resource_id}",
-                "resource_id": spec.resource_id,
-                "line_item_product_code": product,
-                "product_region": spec.region,
-                "product_instance_type": itype,
-                "line_item_usage_type": usage_type,
-                "line_item_usage_amount": amount,
-                "cost_usd_synthetic": cost,
-                "resource_tags": tags,
-                "storage_class": spec.storage_class,
-                "synthetic": True,
-            }
-        )
-    return rows
-
-
-def _write_cur(rows: list[dict], path: Path) -> None:
-    """The billing export. Only this needs pyarrow, so only this imports it."""
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
-    schema = pa.schema(
-        [
-            ("line_item_usage_start_date", pa.timestamp("us", tz="UTC")),
-            ("line_item_resource_id", pa.string()),
-            ("resource_id", pa.string()),
-            ("line_item_product_code", pa.string()),
-            ("product_region", pa.string()),
-            ("product_instance_type", pa.string()),
-            ("line_item_usage_type", pa.string()),
-            ("line_item_usage_amount", pa.float64()),
-            ("cost_usd_synthetic", pa.float64()),
-            ("resource_tags", pa.string()),
-            ("storage_class", pa.string()),
-            ("synthetic", pa.bool_()),
-        ],
-        metadata={"synthetic": "true", "generator": "emissiongate estate"},
-    )
-    table = pa.Table.from_pylist(rows, schema=schema)
-    pq.write_table(table, path, compression="zstd", write_statistics=False)
 
 
 def _monthly_kwh(spec: Spec, tel: dict, factors: Factors) -> dict[str, float]:
@@ -520,10 +454,8 @@ def generate(
     rng = random.Random(seed)
     data_dir.mkdir(parents=True, exist_ok=True)
     (data_dir / "metrics").mkdir(exist_ok=True)
-    (data_dir / "cur").mkdir(exist_ok=True)
     (data_dir / "ccft").mkdir(exist_ok=True)
     tels: dict[str, dict] = {}
-    rows: list[dict] = []
     outputs: list[tuple[str, Path]] = []
     for spec in SPECS:
         tel = telemetry(spec, rng)
@@ -539,10 +471,6 @@ def generate(
         path = data_dir / "metrics" / f"{spec.resource_id}.json"
         path.write_text(_dump(doc), encoding="utf-8", newline="\n")
         outputs.append((f"metrics/{spec.resource_id}.json", path))
-        rows.extend(_cur_rows(spec, tel))
-    cur_path = data_dir / "cur" / "usage.parquet"
-    _write_cur(rows, cur_path)
-    outputs.append(("cur/usage.parquet", cur_path))
     prices = {
         "synthetic": True,
         "note": "Synthetic list prices generated for the demo estate. Not quotes, not real costs.",

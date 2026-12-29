@@ -230,7 +230,7 @@ def test_a_container_cannot_issue_workflow_commands(tmp_path: Path, command, cod
 def test_every_container_that_can_print_is_silenced() -> None:
     runs = [ln.strip() for ln in CODE.replace("\\\n", " ").splitlines() if "docker run" in ln]
     loud = [ln for ln in runs if not ln.startswith("said docker run")]
-    assert len(runs) == 7 and len(loud) == 3
+    assert len(runs) == 11 and len(loud) == 3
     assert any("gate-outputs" in ln and "2> /dev/null" in ln and "| grep -xE" in ln for ln in loud)
     assert any("--detach" in ln and "> /dev/null" in ln for ln in loud)  # the listener
     assert any("--entrypoint python" in ln and " -c '" in ln for ln in loud)  # our own probe
@@ -245,7 +245,8 @@ def test_the_upload_path_is_fixed_before_any_container_runs() -> None:
     assert ACTION["outputs"]["evidence-path"]["value"] == fixed
     assert "evidence-path" not in CODE and 'evidence="$work/evidence"' in CODE
     assert steps[0]["run"].count("$RUNNER_TEMP/emissiongate/evidence") == 1
-    for name in ("evaluate", "publish", "evidence"):  # and it is empty if collect.sh refuses
+    # and it is empty if collect.sh refuses
+    for name in ("evaluate", "publish", "evidence", "sweep", "deliver"):
         body = _function(name)
         assert body.index('fresh "$evidence"') < body.index("said docker run")
 
@@ -541,3 +542,127 @@ def test_publish_allows_only_an_address_the_runner_reaches(tmp_path: Path) -> No
     )
     removed = sorted(c.split(" -D ")[1] for c in calls if " -D " in c)
     assert added == removed and len(added) == 3  # every rule is taken away again
+
+
+# ---- the sweep (ADR-0070) -----------------------------------------------------------------------
+
+
+def _sweep_inputs(tmp: Path) -> dict[str, str]:
+    """A plan, loads and prices on the runner, outside the checkout."""
+    given = tmp / "given"
+    (given / "data" / "metrics").mkdir(parents=True)
+    (given / "data" / "prices.json").write_text("{}", encoding="utf-8")
+    (given / "plan.json").write_text("{}", encoding="utf-8")
+    return {
+        "PLAN_JSON": (given / "plan.json").as_posix(),
+        "TELEMETRY": (given / "data").as_posix(),
+        "CLOUDWATCH": given.as_posix(),
+    }
+
+
+def test_the_sweep_gets_no_token_and_no_network(tmp_path: Path) -> None:
+    done = _run("sweep", tmp_path, **_sweep_inputs(tmp_path), DIRECTORY="envs/prod")
+    assert done.returncode == 0, done.stderr
+    calls = [c for c in _calls(tmp_path) if c.startswith("docker run")]
+    assert [" metrics import " in c for c in calls] == [True, False]
+    for call in calls:
+        assert "--network none" in call and "--read-only" in call and "--cap-drop ALL" in call
+        assert "TOKEN" not in call and "AWS_" not in call
+    assert ":/estate:ro" in calls[1] and "EG_ESTATE_DIR=/estate/envs/prod" in calls[1]
+    assert " run --mode offline --plan-json /plans/plan-json.json --approve" in calls[1]
+    assert (tmp_path / "emissiongate" / "out" / "data" / "prices.json").is_file()
+    assert "status=done\ndrafts=0" in done.stdout
+
+
+@pytest.mark.parametrize("command", ["sweep", "queries"])
+@pytest.mark.parametrize("name", ["GITHUB_TOKEN", "EG_MEMBERS_TOKEN"])
+def test_a_command_that_reads_the_plan_refuses_a_token(
+    tmp_path: Path, command: str, name: str
+) -> None:
+    done = _run(command, tmp_path, **_sweep_inputs(tmp_path), **{name: "synthetic"})
+    assert done.returncode != 0 and _calls(tmp_path) == []
+
+
+@pytest.mark.parametrize("where", ["../other", "/etc", "a/../../b", "C:/x"])
+def test_the_sweep_stays_in_the_checkout(tmp_path: Path, where: str) -> None:
+    done = _run("sweep", tmp_path, **_sweep_inputs(tmp_path), DIRECTORY=where)
+    assert done.returncode != 0 and "directory must be below path" in done.stderr
+
+
+def test_the_drafts_are_counted_outside_the_container(tmp_path: Path) -> None:
+    """The deliver job starts by this number, so nothing that a container prints can be it."""
+    write = (
+        f'd="{tmp_path.as_posix()}/emissiongate/out/runs/r1/prs"; '
+        'case "$*" in *" run --mode "*) mkdir -p "$d"; touch "$d/a.md" "$d/b.escalated.md"; '
+        "echo drafts=9;; esac"
+    )
+    out = tmp_path / "outputs"
+    env = _sweep_inputs(tmp_path) | {"GITHUB_OUTPUT": out.as_posix(), "CONTAINER": write}
+    assert _run("sweep", tmp_path, **env).returncode == 0
+    assert out.read_text(encoding="utf-8").splitlines() == ["status=done", "drafts=1"]
+
+
+def _swept(tmp: Path, *runs: str) -> dict[str, str]:
+    for run in runs:
+        (tmp / "swept" / run).mkdir(parents=True)
+        (tmp / "swept" / run / "evidence.json").write_text("{}", encoding="utf-8")
+    (tmp / "swept").mkdir(exist_ok=True)
+    return {
+        "SWEEP_RUN": (tmp / "swept").as_posix(),
+        "ENVIRONMENT": "emissiongate-sweep",
+        "GITHUB_RUN_ID": "7",
+        "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_TOKEN": "synthetic-token",
+    }
+
+
+def test_deliver_reaches_only_github_and_names_who_must_approve(tmp_path: Path) -> None:
+    env = _swept(tmp_path, "r1") | {"RESTRICT_EGRESS": "true"}
+    done = _run("deliver", tmp_path, **env)
+    assert (
+        "the firewall rules did not take effect" in done.stderr
+    )  # with a `sudo` that does nothing
+    body = _function("deliver")
+    order = ["restricted_network", "listener", "probe", "refusals", "GITHUB_TOKEN -e"]
+    assert [body.index(x) for x in order] == sorted(body.index(x) for x in order)
+
+
+def test_deliver_never_puts_the_token_on_a_command_line(tmp_path: Path) -> None:
+    done = _run("deliver", tmp_path, **_swept(tmp_path, "r1"))
+    assert done.returncode == 0, done.stderr
+    assert not [c for c in _calls(tmp_path) if "synthetic-token" in c]
+    (call,) = [c for c in _calls(tmp_path) if " deliver /in/r1 " in c]
+    assert "--checkout /estate --environment emissiongate-sweep" in call
+    assert "-e GITHUB_ACTIONS=true -e GITHUB_RUN_ID -e GITHUB_RUN_ATTEMPT" in call
+    assert "--approve" not in call
+    assert ":/estate:ro" in call and ":/in:ro" in call
+
+
+@pytest.mark.parametrize(
+    ("changes", "why"),
+    [
+        ({"ENVIRONMENT": ""}, "whose reviewers approved"),
+        ({"GITHUB_TOKEN": ""}, "needs github-token"),
+        ({"GITHUB_RUN_ID": "x"}, "GitHub Actions"),
+        ({"GITHUB_RUN_ATTEMPT": "2"}, "start a new one"),
+        ({"GITHUB_RUN_ATTEMPT": ""}, "start a new one"),
+        ({"SWEEP_RUN": "/no/such"}, "sweep-run is missing"),
+    ],
+)
+def test_deliver_refuses_what_it_cannot_check(tmp_path: Path, changes: dict, why: str) -> None:
+    done = _run("deliver", tmp_path, **(_swept(tmp_path, "r1") | changes))
+    assert done.returncode != 0 and why in done.stderr
+    assert not [c for c in _calls(tmp_path) if " deliver " in c]
+
+
+@pytest.mark.parametrize("runs", [(), ("a", "b"), ("a b",)])
+def test_deliver_wants_one_run_with_a_plain_name(tmp_path: Path, runs: tuple[str, ...]) -> None:
+    assert _run("deliver", tmp_path, **_swept(tmp_path, *runs)).returncode != 0
+
+
+def test_the_queries_are_made_without_a_network(tmp_path: Path) -> None:
+    inputs = _sweep_inputs(tmp_path) | {"PROJECT": "envs/prod"}
+    assert _run("queries", tmp_path, **inputs).returncode == 0
+    (call,) = [c for c in _calls(tmp_path) if " metrics queries " in c]
+    assert "--network none" in call and "--project envs/prod" in call
+    assert (tmp_path / "emissiongate" / "queries" / "answers").is_dir()

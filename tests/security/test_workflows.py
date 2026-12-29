@@ -210,20 +210,56 @@ def test_the_example_workflows_use_the_action_as_it_expects() -> None:
     used = {}
     pins: set[tuple[str, str]] = set()
     for path in sorted(EXAMPLES.glob("*.yml")):
-        steps = _steps(_load(path))
-        (step,) = [s for s in steps if s.get("uses", "").startswith("MohdJaved01/emissiongate@")]
-        assert required <= set(step["with"]) <= set(action["inputs"])
         pins |= set(
             re.findall(r"emissiongate@([0-9a-f]{40}) # (v\d+\.\d+\.\d+)\n", path.read_text())
         )
-        used[step["with"]["command"]] = step["with"]
-        source = steps[0]["with"]
-        assert source["path"] == step["with"]["path"]
-        if step["with"]["command"] != "evidence":  # which reads an artefact, and no checkout
-            assert source["persist-credentials"] is False
-    assert set(used) == {"evaluate", "publish", "evidence"}
+        for job in _load(path)["jobs"].values():
+            sources = [s["with"] for s in job["steps"] if "path" in s.get("with", {})]
+            for step in job["steps"]:
+                if not step.get("uses", "").startswith("MohdJaved01/emissiongate@"):
+                    if step.get("uses", "").startswith("actions/checkout@"):
+                        assert step["with"]["persist-credentials"] is False
+                    continue
+                assert required <= set(step["with"]) <= set(action["inputs"])
+                assert step["with"]["path"] in {s["path"] for s in sources if s is not step["with"]}
+                used[step["with"]["command"]] = step["with"]
+    assert set(used) == {"evaluate", "publish", "evidence", "queries", "sweep", "deliver"}
     assert len(pins) == 1  # evaluate and publish must be the same release, by its full SHA
-    assert "github-token" in used["publish"] and "github-token" not in used["evaluate"]
+    assert {k for k, v in used.items() if "github-token" in v} == {"publish", "deliver"}
+
+
+def test_the_sweep_example_writes_only_after_an_approval() -> None:
+    """The job with the cloud role has no right to write, and the one that writes has no role."""
+    example = _load(EXAMPLES / "emissiongate-sweep.yml")
+    assert example["permissions"] == {} and set(_on(example)) == {"schedule", "workflow_dispatch"}
+    read, write = example["jobs"]["sweep"], example["jobs"]["deliver"]
+    assert read["permissions"] == {"contents": "read", "id-token": "write"}
+    assert "environment" not in read and "secrets." not in str(read)
+    assert not [s for s in read["steps"] if "upload" in s.get("uses", "")]  # the plan has secrets
+    assert write["permissions"] == {"contents": "read"} and write["needs"] == "sweep"
+    app, *_, deliver = write["steps"]
+    assert {k for k, v in app["with"].items() if v == "write"} == {
+        "permission-contents",
+        "permission-pull-requests",
+    }
+    assert deliver["with"]["environment"] == write["environment"]
+    assert "github.token" not in str(write) and "aws" not in str(write).lower()
+
+
+def test_the_example_role_can_change_nothing() -> None:
+    text = (ROOT / "examples" / "aws" / "sweep-role.tf").read_text(encoding="utf-8")
+    actions = {
+        a for found in re.findall(r"actions\s*=\s*\[(.*?)\]", text) for a in found.split(", ")
+    }
+    assert actions == {
+        '"sts:AssumeRoleWithWebIdentity"',
+        '"s3:GetObject"',
+        '"s3:ListBucket"',
+        '"cloudwatch:GetMetricData"',
+        '"kms:Decrypt"',
+    }
+    assert "managed_policy" not in text and "policy_attachment" not in text
+    assert text.count('test     = "StringEquals"') == text.count("condition {") == 3
 
 
 def test_the_plan_json_example_keeps_the_plan_on_the_runner() -> None:

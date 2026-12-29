@@ -407,3 +407,39 @@ def test_a_large_count_does_not_stall_the_guardrails() -> None:
     assert view.tags_of(unit) == [({}, frozenset())] * 2  # alone, and with the template's
     view, unit = many(different=True)
     assert view.tags_of(unit) == [UNCLEAR]  # refused, as whatever is not known
+
+
+# --- the code must be that of the plan (ADR-0067) --------------------------------------------
+
+
+def _database_code(**values: object) -> dict:
+    given = {"instance_class": "db.r5.2xlarge", "multi_az": False, "tags": {}, "tags_all": {}}
+    address = "aws_db_instance.db"
+    return d.plan(resources=[d.resource(address, given | values)], configs=[d.config(address)])
+
+
+@pytest.mark.parametrize(
+    ("code", "why"),
+    [
+        ({}, None),
+        ({"instance_class": "db.r5.large"}, "the type in the code is not the one in the plan"),
+        ({"tags": {"Environment": "staging"}}, "of the environment staging, and the plan of prod"),
+        ({"tags": {"Role": "DR"}}, "protect it"),
+        ({"tags": None, "tags_all": {"Criticality": "prod-critical"}}, "protect it"),
+    ],
+)
+def test_the_code_of_a_database_is_asked_too(tmp_path: Path, code: dict, why: str | None) -> None:
+    s = load_settings(tmp_path, ci=True)
+    policy = Policy.from_docs(s.policy(), s.suppressions())
+    ctx = SimpleNamespace(policy=policy, today=date(2026, 12, 24))
+    db = Resource(
+        resource_id="db",
+        kind="rds",
+        region="eu-west-1",
+        instance_type="db.r5.2xlarge",
+        tags={"Environment": "prod", "Owner": "data"},
+        tf_file="main.tf",
+        tf_address="aws_db_instance.db",
+    )
+    found = _guarded(ctx, db, "rightsize", _database_code(**code))[0]  # type: ignore[arg-type]
+    assert found is None if why is None else why in (found or "")

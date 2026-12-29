@@ -5,7 +5,7 @@ As of version 0.7.1 and 29 December 2026. Not legal advice.
 ## Short version
 
 - **The gate has no AI in it.** It calculates with fixed rules. That is the part which checks pull requests.
-- **The sweep can ask a language model**, if you want: to choose between options that fixed rules allow, and to write a paragraph of explanation. It runs on your machine. Without a model the sweep works with rules alone.
+- **The sweep can ask a language model**, if you want: to choose between options that fixed rules allow, and to write a paragraph of explanation. It runs on your machine, or at an endpoint of your company if you set that up. Without a model the sweep works with rules alone.
 - **No figure for emissions, energy, cost or savings comes from a model**, and no model can change infrastructure, open, merge or approve anything.
 - **AI tools wrote nearly all of the code.** A person approved it.
 
@@ -14,7 +14,9 @@ As of version 0.7.1 and 29 December 2026. Not legal advice.
 | Model | Used for | Where it runs | Licence | Origin |
 |---|---|---|---|---|
 | `gpt-oss:20b` | choices and prose in the sweep; default | your machine, with Ollama | Apache-2.0, with OpenAI's [usage policy](https://github.com/openai/gpt-oss/blob/main/USAGE_POLICY), which asks for compliance with the law | OpenAI |
-| `qwen3.5:9b`, `qwen3.6:27b-coding` | nothing yet: named for a comparison of models that is not built | the same | Apache-2.0 | Alibaba Cloud |
+| `qwen3.5:9b`, `qwen3.6:27b-coding` | nothing yet: named for a comparison of models that nobody has run | the same | Apache-2.0 | Alibaba Cloud |
+
+If you use [an endpoint of your company](../SWEEP.md#with-a-model), you choose the model, and its licence and its operator's terms are for you to check.
 
 We ship no model and train none. You download it with Ollama. Nothing you do trains one.
 
@@ -60,7 +62,7 @@ What we have that fits your management system. We are certified for nothing.
 |---|---|---|
 | Govern | A.2 policies, A.3 internal organisation | [the rules](../../AGENTS.md#non-negotiable-invariants) for what a model may do; [who is responsible](../../GOVERNANCE.md) |
 | Map | A.4 resources, A.5 assessing impacts | this page; [threats through the model](../THREAT_MODEL.md) (B6). An impact assessment is yours to make |
-| Measure | A.6 life cycle, A.7 data | [tests with canned answers](../../tests/security/test_prompt_injection.py), a run against known answers (`make score`). A comparison of models is designed, not built |
+| Measure | A.6 life cycle, A.7 data | [tests with canned answers](../../tests/security/test_prompt_injection.py), a run against known answers (`make score`). A comparison of models (`emissiongate bakeoff`) is built, but nobody has run it |
 | Manage | A.6.2.8 event logs, A.8 information for interested parties, A.9 use of AI systems | the ledger; labels; the switch; fixed limits for calls, tokens and time |
 | – | A.10 third parties | the table of models above; [THIRD_PARTY.md](../../THIRD_PARTY.md) |
 

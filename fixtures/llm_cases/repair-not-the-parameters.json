@@ -1,0 +1,44 @@
+{
+  "synthetic": true,
+  "call": "repair_params",
+  "resource": {
+    "resource_id": "legacy-worker",
+    "kind": "ec2_asg",
+    "region": "eu-west-1",
+    "instance_type": "m5.2xlarge",
+    "count": 6,
+    "tags": {
+      "Environment": "prod",
+      "Owner": "data"
+    }
+  },
+  "load": {},
+  "intervention": "graviton",
+  "options": [
+    {
+      "name": "target_instance_type",
+      "allowed": [
+        "m7g.2xlarge"
+      ]
+    },
+    {
+      "name": "image_param",
+      "allowed": [
+        "ami_arm64"
+      ]
+    }
+  ],
+  "tried": {
+    "target_instance_type": "m7g.2xlarge",
+    "image_param": "ami_arm64"
+  },
+  "plan_error": "Error: Reference to undeclared input variable",
+  "accepted": {
+    "target_instance_type": [
+      "m7g.2xlarge"
+    ],
+    "image_param": [
+      "ami_arm64"
+    ]
+  }
+}
