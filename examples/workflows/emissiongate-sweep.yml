@@ -1,7 +1,6 @@
 # EmissionGate, optional: look at what runs already, once a week (docs/SWEEP.md). Needs EmissionGate 0.8.0
-# or later: as long as the lines below say v0.7.1, it does not work. The first job reads and drafts. The
-# second opens the drafts as pull requests, and starts only after a person has looked at them. Without the
-# second job you have the report.
+# or later. The first job reads and drafts. The second opens the drafts as pull requests, and starts only
+# after a person has looked at them. Without the second job you have the report.
 name: emissiongate-sweep
 
 on:
@@ -45,7 +44,7 @@ jobs:
           tofu plan -input=false -lock=false -refresh=false -out="$RUNNER_TEMP/plan.bin"
           tofu show -json "$RUNNER_TEMP/plan.bin" > "$RUNNER_TEMP/plan.json"
       # The plan holds secrets in plain text. It stays on this runner: never upload it.
-      - uses: MohdJaved01/emissiongate@0a309d39af94b04f83f8641c2a4f1aa70d7fd605 # v0.7.1
+      - uses: MohdJaved01/emissiongate@0db43c535b746378fdf0f5459a5556dd74ef1859 # v0.8.0
         id: queries
         with:
           command: queries
@@ -61,7 +60,7 @@ jobs:
             aws cloudwatch get-metric-data --region "${name%-*}" --cli-input-json "file://$request" \
               > "$QUERIES/answers/$name"
           done
-      - uses: MohdJaved01/emissiongate@0a309d39af94b04f83f8641c2a4f1aa70d7fd605 # v0.7.1
+      - uses: MohdJaved01/emissiongate@0db43c535b746378fdf0f5459a5556dd74ef1859 # v0.8.0
         id: sweep
         with:
           command: sweep
@@ -101,7 +100,7 @@ jobs:
         with:
           name: emissiongate-sweep-${{ github.run_id }}
           path: swept
-      - uses: MohdJaved01/emissiongate@0a309d39af94b04f83f8641c2a4f1aa70d7fd605 # v0.7.1
+      - uses: MohdJaved01/emissiongate@0db43c535b746378fdf0f5459a5556dd74ef1859 # v0.8.0
         with:
           command: deliver
           path: estate
