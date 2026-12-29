@@ -10,14 +10,27 @@ from __future__ import annotations
 import os
 import posixpath
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
 BLOB_MODES = {"100644", "100755"}
 
 
 class GitError(RuntimeError):
-    pass
+    code: int | None = None  # git's own exit code
+
+
+class PartOfHistory(GitError):
+    """The checkout is shallow, so git cannot tell."""
+
+
+@dataclass(frozen=True)
+class Merged:
+    """What merging gives: a tree, and where its new objects are. The repository is only read."""
+
+    tree: str
+    objects: Path | None = None  # None: everything is in the repository itself
+    theirs: Path | None = None  # the repository's own objects
 
 
 class Refused(str):
@@ -57,23 +70,33 @@ HARDENED = (
 )
 
 
-def _git(repo: Path, *args: str, stdin: bytes | None = None) -> bytes:
+def _git(repo: Path, *args: str, stdin: bytes | None = None, merged: Merged | None = None) -> bytes:
+    env = {"GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
+    if merged and merged.objects and merged.theirs:
+        there = merged.theirs.as_posix().replace("\\", "\\\\").replace('"', '\\"')
+        env["GIT_OBJECT_DIRECTORY"] = str(merged.objects)
+        env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = f'"{there}"'
     proc = subprocess.run(  # noqa: S603 no shell; the callers here choose the arguments
         ["git", *HARDENED, "-C", str(repo), *args],  # noqa: S607 the user's own git (B2.8)
         input=stdin,
         capture_output=True,
         timeout=60,
         check=False,
-        env=os.environ
-        | {"GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"},
+        env=os.environ | env,
     )
     if proc.returncode != 0:
-        raise GitError(proc.stderr.decode("utf-8", errors="replace").strip()[:500])
+        error = GitError(proc.stderr.decode("utf-8", errors="replace").strip()[:500])
+        error.code = proc.returncode
+        raise error
     return proc.stdout
 
 
 def rev_parse(repo: Path, ref: str) -> str:
-    return _git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}").decode().strip()
+    try:
+        return _git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}").decode().strip()
+    except GitError as exc:
+        why = f"the checkout has no commit {ref} (does it have fetch-depth: 0?): {exc}"
+        raise GitError(why) from None
 
 
 def toplevel(path: Path) -> Path:
@@ -108,9 +131,40 @@ def _names(raw: bytes) -> list[str]:
     return [n.decode("utf-8", errors="replace") for n in raw.split(b"\0") if n]
 
 
-def changed(repo: Path, a: str, b: str) -> list[str]:
-    """Paths that differ between two commits."""
-    return _names(_git(repo, "diff-tree", "-r", "-z", "--no-renames", "--name-only", a, b))
+def changed(repo: Path, a: str, b: str | Merged) -> list[str]:
+    """Paths that differ between two commits, or between one and what merging gives."""
+    merged = b if isinstance(b, Merged) else None
+    b = b.tree if isinstance(b, Merged) else b
+    cmd = ("diff-tree", "-r", "-z", "--no-renames", "--name-only", a, b)
+    return _names(_git(repo, *cmd, merged=merged))
+
+
+def merge(repo: Path, base: str, head: str, objects: Path) -> Merged:
+    """What merging `head` into `base` gives. New objects go to `objects`: nothing is written to
+    the repository, and no commit is made. `GitError` if it cannot be told.
+
+    `.gitattributes` is not read. In a checkout it is the pull request's, and could settle a
+    conflict in a way that the platform does not.
+    """
+    one, two = rev_parse(repo, base), rev_parse(repo, head)
+    if _git(repo, "rev-list", "--max-count=1", one, f"^{two}") == b"":
+        return Merged(two)  # the branch has everything the base has
+    if _git(repo, "rev-parse", "--is-shallow-repository").strip() != b"false":
+        raise PartOfHistory("the checkout has only a part of the history (it needs fetch-depth: 0)")
+    theirs = _git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+    objects.mkdir(parents=True)
+    into = Merged("", objects, Path(theirs.decode("utf-8").rstrip("\n")))
+    nothing = _git(repo, "hash-object", "-t", "tree", "--stdin", stdin=b"").decode().strip()
+    cmd = (f"--attr-source={nothing}", "merge-tree", "--write-tree", "--no-messages", one, two)
+    try:
+        out = _git(repo, *cmd, merged=into)
+    except subprocess.TimeoutExpired:
+        raise GitError("merging it takes too long") from None
+    except GitError as exc:
+        if exc.code == 1:
+            raise GitError("there are conflicts, which somebody has to resolve") from None
+        raise GitError(f"git cannot merge the two ({exc})") from None
+    return replace(into, tree=out.decode().strip())
 
 
 def uncommitted(repo: Path) -> list[str]:
@@ -153,12 +207,13 @@ def _link(name: str, content: bytes) -> str | None:
     return None if text.startswith("/") or path.split("/")[0] in ("..", ".") else path
 
 
-def export_tree(repo: Path, ref: str, dest: Path) -> ExportedTree:
+def export_tree(repo: Path, ref: str | Merged, dest: Path) -> ExportedTree:
     """Write the blobs of the tree at `ref` into `dest`; return the SHA, files and refusals."""
-    sha = rev_parse(repo, ref)
+    merged = ref if isinstance(ref, Merged) else None
+    sha = ref.tree if isinstance(ref, Merged) else rev_parse(repo, ref)
     out = ExportedTree(sha)
     blobs: list[tuple[PurePosixPath, str]] = []
-    for raw in _git(repo, "ls-tree", "-r", "-z", "--full-tree", sha).split(b"\0"):
+    for raw in _git(repo, "ls-tree", "-r", "-z", "--full-tree", sha, merged=merged).split(b"\0"):
         if not raw:
             continue
         meta, name_b = raw.split(b"\t", 1)
@@ -172,7 +227,7 @@ def export_tree(repo: Path, ref: str, dest: Path) -> ExportedTree:
         if rel is None:
             out.refused.append(Refused.entry(name, "unsafe path"))
         elif mode == "120000":
-            target = _link(name, _git(repo, "cat-file", "blob", obj))
+            target = _link(name, _git(repo, "cat-file", "blob", obj, merged=merged))
             out.refused.append(Refused.entry(name, "symlink (never followed)", target))
         elif kind == "commit":
             out.refused.append(Refused.entry(name, "submodule (not exported)"))
@@ -183,7 +238,11 @@ def export_tree(repo: Path, ref: str, dest: Path) -> ExportedTree:
     dest.mkdir(parents=True, exist_ok=True)
     if blobs:
         batch = _git(
-            repo, "cat-file", "--batch", stdin="".join(f"{o}\n" for _, o in blobs).encode()
+            repo,
+            "cat-file",
+            "--batch",
+            stdin="".join(f"{o}\n" for _, o in blobs).encode(),
+            merged=merged,
         )
         pos = 0
         for rel, obj in blobs:

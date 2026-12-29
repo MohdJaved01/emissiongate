@@ -69,6 +69,7 @@ It counts for exactly this commit. After a new push, somebody has to review agai
 - A pull request that changes `.github/` always fails, because it could have changed the gate. A maintainer merges it.
 - **Protect `.github/**`** with a ruleset, for all branches. Whoever has write access can otherwise push a branch with a workflow that sets a green check of this name on somebody's commit. The other way is a GitHub App of your own that
   sets the check, required from that source ([threat model](THREAT_MODEL.md), B5.12).
+- Turn on *Require branches to be up to date before merging*. A figure is for the default branch as it was when the check ran, and a merge by somebody else starts no new check.
 - Somebody has to know the [runbooks](RUNBOOKS.md).
 
 ## Loads

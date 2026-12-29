@@ -104,7 +104,7 @@ checkpoint is written before every state transition (resuming from it, `--resume
 built); hard budgets cap LLM calls, tokens, repairs, time and PRs.
 
 **Gate mode** runs in GitHub Actions on every PR that touches `**/*.tf`: a Diff Collector replaces the
-Collector (plan of base and head, paired by resource address), the same Quantifier and Strategist
+Collector (plan of the target branch and of what merging gives, paired by resource address), the same Quantifier and Strategist
 compute the delta and suggestions, the Validator proves each suggestion plans, and the Reporter posts one
 comment and sets the check. No LLM runs in CI. Spec: [GATE.md](GATE.md); one PR step by step, and
 how another repository adopts the gate: [USING_THE_GATE.md](USING_THE_GATE.md).

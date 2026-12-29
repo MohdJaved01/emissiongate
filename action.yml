@@ -96,8 +96,10 @@ inputs:
       the runner's own network already does this.
     default: "true"
   base-sha:
-    description: "evaluate: the pull request's base commit."
-    default: ${{ github.event.pull_request.base.sha }}
+    description: >-
+      evaluate: the commit of the target branch to compare with. Without it, the target branch as it is in the
+      checkout (`fetch-depth: 0`). The base commit that GitHub's event names can be an old one.
+    default: ""
   head-sha:
     description: The commit to evaluate, or that was evaluated.
     default: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
@@ -166,6 +168,7 @@ runs:
         CA_BUNDLE: ${{ inputs.ca-bundle }}
         RESTRICT_EGRESS: ${{ inputs.restrict-egress }}
         BASE_SHA: ${{ inputs.base-sha }}
+        INTO: ${{ github.event.pull_request.base.ref }}
         HEAD_SHA: ${{ inputs.head-sha }}
         PR_NUMBER: ${{ inputs.pr-number }}
         BASE_BRANCH: ${{ inputs.base-branch }}

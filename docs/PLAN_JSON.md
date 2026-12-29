@@ -23,6 +23,9 @@ project's name, and nothing else may be in the directory. A name has at most 100
 One plan against real state measures **what applying it would do**. That includes changes that were merged
 but not applied yet, and undoing changes made by hand. The comment says so.
 
+**Plan the merged code, not the pull request's last commit.** On GitHub that is what `actions/checkout` gives in a `pull_request` workflow, if you name no `ref`. A branch that is behind lacks what others merged. Its plan undoes that,
+and an increase can disappear behind it. With two plans, the base is the default branch and the head is the merged code. The gate cannot see which commit a plan was made of.
+
 Make the file with either tool:
 
 ```bash
@@ -60,7 +63,7 @@ Copy [`emissiongate-gate.plan-json.yml`](../examples/workflows/emissiongate-gate
 `emissiongate-gate.yml`, and [`emissiongate-publish.yml`](../examples/workflows/emissiongate-publish.yml),
 to `.github/workflows/` on the default branch. Both must name the same commit.
 
-If you already have a plan job, add two steps to it: write the plan as JSON, and run the Action.
+If you already have a plan job, check that it plans the merge of the right commit into the target branch as it is now, as that workflow does. Then add two steps to it: write the plan as JSON, and run the Action.
 
 ```yaml
       - run: tofu show -json plan.bin > "$RUNNER_TEMP/plan.json"
@@ -102,7 +105,8 @@ December 2026. Where it does not say something, neither does the recipe.
 
 Atlantis documents `$PLANFILE`, `$SHOWFILE`, `$HEAD_COMMIT`, `$PULL_NUM`, `$BASE_REPO_OWNER`, `$BASE_REPO_NAME` and
 `$BASE_BRANCH_NAME` for `run` steps. A step that exits with an error stops the workflow
-([custom workflows](https://www.runatlantis.io/docs/custom-workflows.html)). In the server's `repos.yaml`, not
+([custom workflows](https://www.runatlantis.io/docs/custom-workflows.html)). Run the server with `--checkout-strategy=merge`. By default Atlantis plans the branch as it is, and
+[merges it only with that setting](https://www.runatlantis.io/docs/checkout-strategy.html). The script stops if the plan is not of the merged code. This goes in the server's `repos.yaml`, not
 in the repository, so a pull request cannot change it:
 
 ```yaml
@@ -124,8 +128,12 @@ checkout="$(git rev-parse --show-toplevel)"
 dir="$(mktemp -d)" # outside the checkout, and removed: the plan holds secrets
 trap 'rm -rf "$dir"' EXIT
 tofu show -json "$PLANFILE" > "$dir/plan.json"
-git fetch --quiet --depth 1 origin "refs/heads/$BASE_BRANCH_NAME" # the clone may not have it
+[[ "$(git remote get-url origin)" =~ [/:]"$BASE_REPO_OWNER/$BASE_REPO_NAME"(\.git)?$ ]] || { echo "origin is a fork" >&2; exit 1; }
+git fetch --quiet origin "refs/heads/$BASE_BRANCH_NAME"
 base="$(git rev-parse FETCH_HEAD)"
+for commit in "$base" "$HEAD_COMMIT"; do
+  git merge-base --is-ancestor "$commit" HEAD || { echo "not a plan of the merged code; plan again" >&2; exit 1; }
+done
 cd "$dir"
 export EG_RUNS_DIR="${EG_RUNS_DIR:?a directory for results, outside any checkout}" EG_DATA_ORIGIN=customer
 emissiongate gate --ci --plan-json "$dir/plan.json" --estate-dir "$checkout" \

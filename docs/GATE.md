@@ -55,7 +55,7 @@ reports (a PR comment and a check, not a new PR).
 ```
 PR event (*.tf changed)
   → Planner      scope = changed files, budget for this check
-  → Diff Collector  plan base and head (tofu plan -refresh=false -out, tofu show -json),
+  → Diff Collector  plan the target branch, and what merging gives (tofu plan -refresh=false -out, tofu show -json),
                     pair resources by address: added | removed | changed (carbon-relevant attributes)
   → Quantifier   energy and emissions for both sides; observed utilisation where telemetry exists,
                  assumption bands where it doesn't; provenance and tier on every figure
@@ -178,7 +178,7 @@ comment, the check or both.
 
 - **Two steps, so no token ever shares a process with planning (E1).**
   - *Evaluate* (`emissiongate-gate.yml`, on `pull_request` and `pull_request_review`): `contents: read`
-    only and no `GITHUB_TOKEN`. `emissiongate gate --ci --config-from-base` plans base and head and
+    only and no `GITHUB_TOKEN`. `emissiongate gate --ci --config-from-base` plans the target branch and what merging gives, and
     writes `evaluation.json` (`GateEvaluation`, DATA_CONTRACTS), uploaded as `emissiongate-gate-<PR>`.
   - *Publish* (`emissiongate-publish.yml`, on `workflow_run`): the definition always comes from the
     default branch, and it never checks out or runs PR code. `emissiongate gate-publish` reads the

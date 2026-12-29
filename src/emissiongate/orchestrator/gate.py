@@ -1,11 +1,12 @@
 """PR gate (GATE.md, ADR-0015): carbon delta of one pull request, before merge. No LLM in CI.
 
-The gate informs; humans decide (AGENTS.md invariant 14). It plans base and head offline, or reads
-plans the customer's own plan job made (`PlanFiles`, ADR-0031), projects energy per changed
-resource, posts one sticky comment with validated suggestions, and fails the job only at
-`policy.yaml -> gate.ack_kg_co2e_yr` unless a human added the acknowledgement label with a reason
-for the current head commit. It never pushes, approves or merges. A GitHub error never changes the
-job result; it is ledgered and the comment stays in the job log.
+The gate informs; humans decide (AGENTS.md invariant 14). It plans the target branch and what
+merging gives (ADR-0066) offline, or reads plans the customer's own plan job made (`PlanFiles`,
+ADR-0031), projects energy per changed resource, posts one sticky comment with validated
+suggestions, and fails the job only at `policy.yaml -> gate.ack_kg_co2e_yr` unless a
+human added the acknowledgement label with a reason for the current head commit. It never pushes,
+approves or merges. A GitHub error never changes the job result; it is ledgered and the comment
+stays in the job log.
 """
 
 from __future__ import annotations
@@ -90,6 +91,7 @@ STATE = "EVALUATING"
 SHA = re.compile(r"[0-9a-f]{40}")
 PLAN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._()-]{0,99}")  # shown in the comment
 MAX_PLANS = 200
+NOT_MERGED = "it is not known what merging this gives: {}"
 WORKERS = 4  # plans at the same time (ADR-0062). Each needs a processor, and memory for a provider.
 MAX_CHECKS = 12  # suggestions planned in one run, about 7 seconds each
 TELEMETRY_ID = re.compile(r"[A-Za-z0-9_-]{1,255}")  # names a file: never a path
@@ -213,6 +215,7 @@ class _Ctx:
     notes: list[str] = field(default_factory=list)
     head_files: dict[str, str | None] = field(default_factory=dict)  # the code, by path
     base_files: dict[str, str | None] = field(default_factory=dict)
+    moved: set[str] = field(default_factory=set)  # files that merging makes unlike the branch's
     origin: DataOrigin | None = None  # what the workflow declares
     links: dict[str, str | None] = field(default_factory=dict)  # entries that were not exported
     left_out: bool = False  # whether a note says that something was not evaluated
@@ -682,9 +685,15 @@ class Gate:
 
         assert self.estate_dir is not None  # checked in __init__
         base_dir, head_dir = tmp / "base", tmp / "head"
+        try:
+            merged = self._merged(c, tmp / "merged")
+        except gitrefs.GitError as exc:
+            shas = [self._commit(c, side, r) for side, r in self._refs()]
+            finish = self._finisher(c, run_dir, tracker, t0, started, *shas)
+            return finish([], reason=NOT_MERGED.format(exc), code="not_mergeable")
         base_tree = gitrefs.export_tree(self.estate_dir, self.base_ref, base_dir)
-        head_tree = gitrefs.export_tree(self.estate_dir, self.head_ref, head_dir)
-        base_sha, head_sha = base_tree.sha, head_tree.sha
+        head_tree = gitrefs.export_tree(self.estate_dir, merged, head_dir)
+        base_sha, head_sha = base_tree.sha, gitrefs.rev_parse(self.estate_dir, self.head_ref)
         for side, tree in (("base", base_tree), ("head", head_tree)):
             c.ledger.append(
                 state=STATE,
@@ -700,7 +709,7 @@ class Gate:
             for side, d, tree in (("base", base_dir, base_tree), ("head", head_dir, head_tree))
         }
         c.head_files = texts["head"]
-        names = gitrefs.changed(self.estate_dir, base_sha, head_sha)
+        names = gitrefs.changed(self.estate_dir, base_sha, merged)
         c.links = {r.path: r.target for t in (base_tree, head_tree) for r in t.refused if r.path}
         selection = projects.select(s.projects, texts["base"], texts["head"], names, c.links)
         c.alone, c.shared = selection.known == 1, selection.shared
@@ -920,6 +929,25 @@ class Gate:
     def _refs(self) -> tuple[tuple[str, str], tuple[str, str]]:
         return ("base", self.base_ref), ("head", self.head_ref)
 
+    def _merged(self, c: _Ctx, objects: Path) -> gitrefs.Merged:
+        """What merging the pull request gives, which is what the base is compared with. The branch
+        itself lacks what others merged since it began. That would count as undone, and could hide
+        an increase (THREAT_MODEL B1.10)."""
+        assert self.estate_dir is not None
+        call: dict[str, Any] = {"agent": "diff_collector", "tool": "git.merge_tree"}
+        of = {side: ref for side, ref in self._refs()}
+        try:
+            of = {side: gitrefs.rev_parse(self.estate_dir, ref) for side, ref in of.items()}
+            merged = gitrefs.merge(self.estate_dir, of["base"], of["head"], objects)
+            c.moved = set(gitrefs.changed(self.estate_dir, of["head"], merged))
+        except gitrefs.GitError as exc:
+            detail = {**of, "reason": str(exc)[:200]}
+            c.ledger.append(state=STATE, kind="error", detail=detail, **call)
+            raise
+        detail = {**of, "tree": merged.tree, "behind": merged.objects is not None}
+        c.ledger.append(state=STATE, kind="tool_call", detail=detail, **call)
+        return merged
+
     def _commit(self, c: _Ctx, side: str, ref: str) -> str:
         """The commit a plan is reported for. A full SHA is taken as given, since the checkout of a
         plan job may be shallow; a name is resolved in the checkout; "" when there is none."""
@@ -983,12 +1011,25 @@ class Gate:
             return finish([self._unreadable(c, Project(), plans.files()[0][0], exc)])
         several = bool(sets[0][0])  # a directory, also with one plan in it
         c.alone = not several
-        c.head_files = self._read_code(c, "head", self.head_ref)
-        if plans.base is not None or s.projects:
-            c.base_files = self._read_code(c, "base", self.base_ref)
         # With a list of the projects it is known which of them need a plan: the job that makes the
         # plans may have failed for one, and the comment must not look complete then.
-        need = self._need_plans(c, s) if s.projects else ()
+        need: tuple[Project, ...] = ()
+        with tempfile.TemporaryDirectory(prefix="eg-merged-") as tmp:
+            try:
+                after = self._after(c, Path(tmp) / "objects")
+            except gitrefs.GitError as exc:
+                if s.projects or not isinstance(exc, gitrefs.PartOfHistory):
+                    return finish([], reason=NOT_MERGED.format(exc), code="not_mergeable")
+                after = self.head_ref
+                c.notes.append(
+                    "the checkout has only a part of the history, so the code was read from the "
+                    "last commit, which can differ from what merging gives"
+                )
+            c.head_files = self._read_code(c, "head", after)
+            if plans.base is not None or s.projects:
+                c.base_files = self._read_code(c, "base", self.base_ref)
+            if s.projects:
+                need = self._need_plans(c, s, after)
         if not several and len(need) > 1:
             names = ", ".join(p.name for p in need[:5]) + (", ..." if len(need) > 5 else "")
             why = f"there is one plan, and {len(need)} projects changed ({names})"
@@ -1016,11 +1057,23 @@ class Gate:
     def _is_of(self, c: _Ctx, found: diff_collector.Comparison, folder: str) -> bool:
         return any(locate.declares(f, found.config, folder) for f in (c.head_files, c.base_files))
 
-    def _need_plans(self, c: _Ctx, s: Settings) -> tuple[Project, ...]:
+    def _after(self, c: _Ctx, objects: Path) -> str | gitrefs.Merged:
+        """The code after merging, or the ref of the last commit if the checkout lacks one of the
+        two. `GitError` if both are there and cannot be merged."""
+        if self.estate_dir is None:
+            return self.head_ref
+        try:
+            for ref in (self.base_ref, self.head_ref):
+                gitrefs.rev_parse(self.estate_dir, ref)
+        except gitrefs.GitError:
+            return self.head_ref
+        return self._merged(c, objects)
+
+    def _need_plans(self, c: _Ctx, s: Settings, after: str | gitrefs.Merged) -> tuple[Project, ...]:
         """The projects that the pull request changes, in a repository that lists them."""
         assert self.estate_dir is not None  # the configuration was read from it
         try:
-            names = gitrefs.changed(self.estate_dir, self.base_ref, self.head_ref)
+            names = gitrefs.changed(self.estate_dir, self.base_ref, after)
         except gitrefs.GitError:
             names = None
         if names is None or not c.base_files or not c.head_files:
@@ -1096,7 +1149,7 @@ class Gate:
         # can make. The comment says so.
         return self._quantify(c, s, project, found, None, planned)
 
-    def _read_code(self, c: _Ctx, side: str, ref: str) -> dict[str, str | None]:
+    def _read_code(self, c: _Ctx, side: str, ref: str | gitrefs.Merged) -> dict[str, str | None]:
         """One side's files, only read: to say where a resource is written, and to confirm a region
         that is a variable. Without them, as in a shallow checkout of another commit, the check has
         no annotations and such a region is not known."""
@@ -1154,7 +1207,9 @@ class Gate:
         written = locate.Sources(c.head_files, found.config, planned)
         for ch in relevant:
             parts = found.after[ch.address].parts if ch.address in found.after else ()
-            blocks = [b for b in map(written.block, dict.fromkeys(parts)) if b is not None]
+            # The lines are those of the branch, where the annotations go.
+            here = (b for b in map(written.block, dict.fromkeys(parts)) if b is not None)
+            blocks = [b for b in here if b.path not in c.moved]
             if blocks:
                 c.sources[in_project(project.name, ch.address)] = blocks
         facts: list[Fact] = []
@@ -1404,6 +1459,12 @@ class Gate:
                         )
                     if (one := self._check(c, ws, o, texts)) is not None:
                         out.append(one)
+                        if o.file in c.moved:
+                            c.note(
+                                o.project,
+                                f"others have changed {o.file} since the branch began; bring the "
+                                "branch up to date before using a suggestion for it",
+                            )
                 except BudgetExceeded as exc:
                     c.notes.append(f"suggestions stopped at ceiling {exc.ceiling}")
                     break

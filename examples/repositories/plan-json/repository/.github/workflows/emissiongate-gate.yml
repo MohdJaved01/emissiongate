@@ -34,15 +34,25 @@ jobs:
         with:
           tofu_wrapper: false # the wrapper adds text to what `show -json` prints
       # There is no AWS account behind this example, so there is no state either, and one plan would show
-      # everything as new. It therefore plans both commits. With real state, one plan of the pull
-      # request is enough: `plan-json` instead of the two inputs below.
+      # everything as new. It therefore plans the default branch, and what merging gives: the commit that
+      # GitHub makes for a pull request, and its first parent. With real state, one plan of the merged
+      # code is enough: `plan-json` instead of the two inputs below.
       - name: Plan before and after
+        id: plans
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          MERGED: ${{ github.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          INTO: refs/remotes/origin/${{ github.event.pull_request.base.ref }}
         run: |
-          before="$(git -C estate merge-base "$BASE" "$HEAD")"
-          for side in "base $before" "head $HEAD"; do
+          # A re-run has the old merge commit.
+          if [ "$(git -C estate rev-parse "$MERGED^2")" != "$HEAD" ] \
+            || ! git -C estate merge-base --is-ancestor "$INTO" "$MERGED"; then
+            echo "::error::not the merge of this commit into the target as it is now: update the branch and push"
+            exit 1
+          fi
+          before="$(git -C estate rev-parse "$MERGED^1")"
+          echo "base=$before" >> "$GITHUB_OUTPUT"
+          for side in "base $before" "head $MERGED"; do
             read -r name commit <<< "$side"
             git -C estate worktree add --quiet --detach "$RUNNER_TEMP/$name" "$commit"
             cd "$RUNNER_TEMP/$name"
@@ -59,4 +69,5 @@ jobs:
           path: estate
           base-plan: ${{ runner.temp }}/base.json
           head-plan: ${{ runner.temp }}/head.json
+          base-sha: ${{ steps.plans.outputs.base }}
           data-origin: synthetic # `customer` in your repository

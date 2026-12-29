@@ -323,6 +323,7 @@ NotEvaluated = Literal[
     "no_configuration",  # a listed project has none
     "unlisted_change",  # changed code that belongs to no listed project
     "too_many_projects",
+    "not_mergeable",  # conflicts, or a checkout without the whole history
     "ceiling",  # a budget of the policy
     "low_coverage",  # fewer figures than the policy asks for
     "nothing_quantifiable",
