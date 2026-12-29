@@ -63,7 +63,7 @@ Copy [`emissiongate-gate.plan-json.yml`](../examples/workflows/emissiongate-gate
 `emissiongate-gate.yml`, and [`emissiongate-publish.yml`](../examples/workflows/emissiongate-publish.yml),
 to `.github/workflows/` on the default branch. Both must name the same commit.
 
-If you already have a plan job, check that it plans the merge of the right commit, as that workflow does. Then add two steps to it: write the plan as JSON, and run the Action.
+If you already have a plan job, check that it plans the merge of the right commit into the target branch as it is now, as that workflow does. Then add two steps to it: write the plan as JSON, and run the Action.
 
 ```yaml
       - run: tofu show -json plan.bin > "$RUNNER_TEMP/plan.json"
@@ -128,6 +128,7 @@ checkout="$(git rev-parse --show-toplevel)"
 dir="$(mktemp -d)" # outside the checkout, and removed: the plan holds secrets
 trap 'rm -rf "$dir"' EXIT
 tofu show -json "$PLANFILE" > "$dir/plan.json"
+[[ "$(git remote get-url origin)" =~ [/:]"$BASE_REPO_OWNER/$BASE_REPO_NAME"(\.git)?$ ]] || { echo "origin is a fork" >&2; exit 1; }
 git fetch --quiet origin "refs/heads/$BASE_BRANCH_NAME"
 base="$(git rev-parse FETCH_HEAD)"
 for commit in "$base" "$HEAD_COMMIT"; do

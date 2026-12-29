@@ -42,8 +42,14 @@ jobs:
         env:
           MERGED: ${{ github.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          INTO: refs/remotes/origin/${{ github.event.pull_request.base.ref }}
         run: |
-          [ "$(git -C estate rev-parse "$MERGED^2")" = "$HEAD" ] || { echo "GitHub has not merged this commit; run it again"; exit 1; }
+          # A re-run has the old merge commit.
+          if [ "$(git -C estate rev-parse "$MERGED^2")" != "$HEAD" ] \
+            || ! git -C estate merge-base --is-ancestor "$INTO" "$MERGED"; then
+            echo "::error::not the merge of this commit into the target as it is now: update the branch and push"
+            exit 1
+          fi
           before="$(git -C estate rev-parse "$MERGED^1")"
           echo "base=$before" >> "$GITHUB_OUTPUT"
           for side in "base $before" "head $MERGED"; do

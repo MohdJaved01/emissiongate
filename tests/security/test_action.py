@@ -67,7 +67,8 @@ def _run(command: str, tmp: Path, **env: str) -> subprocess.CompletedProcess[str
         "TARGET": (tmp / "estate").as_posix(),
     }
     (tmp / "estate" / ".git").mkdir(parents=True, exist_ok=True)
-    config = '[remote "origin"]\n\turl = https://github.com/o/r\n' + env.pop("SETUP", "") + "\n"
+    origin = env.pop("ORIGIN", "https://github.com/o/r")
+    config = f'[remote "origin"]\n\turl = {origin}\n' + env.pop("SETUP", "") + "\n"
     (tmp / "estate" / ".git" / "config").write_text(config, encoding="utf-8")
     path = f'export PATH="$(cd "{bin_dir.as_posix()}" && pwd):$PATH"; '
     script = (ROOT / "scripts" / "action.sh").as_posix()
@@ -102,6 +103,25 @@ def test_the_target_is_the_branch_in_the_checkout(tmp_path: Path) -> None:
     assert f" --base refs/remotes/origin/release/1 --head {SHA} " in gate
     inputs = yaml.safe_load((ROOT / "action.yml").read_text(encoding="utf-8"))["inputs"]
     assert inputs["base-sha"]["default"] == ""
+
+
+@pytest.mark.parametrize(
+    ("url", "ok"),
+    [
+        ("https://github.com/o/r", True),
+        ("https://github.com/O/R.git", True),
+        ("git@github.com:o/r.git", True),
+        ("https://github.com/fork/r", False),
+        ("https://example.invalid/github.com/o/r", False),
+        ("https://github.com/fork/r\n\turl = https://github.com/o/r", False),
+        ("", False),
+    ],
+)
+def test_a_checkout_of_a_fork_is_refused(tmp_path: Path, url: str, ok: bool) -> None:
+    """Its `origin/main` is the fork's, and could already have the increase."""
+    proc = _run("evaluate", tmp_path, BASE_SHA="", INTO="main", ORIGIN=url)
+    assert (proc.returncode == 0) is ok, proc.stderr
+    assert ok or "not of a fork" in proc.stderr
 
 
 KEY = "a key for a test, 32 characters or more"

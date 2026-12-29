@@ -17,10 +17,10 @@ branch began, the two cancel out. Merging adds only the increase.
 
 - **The gate plans the tip of the target, and the result of merging the pull request into it.** That is what a merge does, whatever the history of the branch is. If the branch already has everything of the target, the result is its last commit.
 - **The tip comes from the checkout, not from the event.** `pull_request.base.sha` can be an old commit: on 29 December 2026 our demo pull request still named one from October. With such a base the copied decrease works
-  again. `fetch-depth: 0` brings every branch as it is, and the Action takes `refs/remotes/origin/<target>`. An input `base-sha` still wins.
+  again. `fetch-depth: 0` brings every branch as it is, and the Action takes `refs/remotes/origin/<target>`. It refuses a checkout of a fork, which has the fork's branch of that name. An input `base-sha` still wins.
 - **Git merges, into a directory of the run** (`git merge-tree`). The repository is only read, and no commit is made. The pull request's `.gitattributes` is not used, because it could settle a conflict in a way that GitHub does not.
 - **What cannot be merged is "not evaluated"** (`not_mergeable`): conflicts, unrelated branches, or a checkout without the whole history.
-- **With given plans** the plans say what they say, so they must be of the merged code. Our workflows check that they planned the merge of the right commit. The gate refuses what cannot be merged there too, and if the configuration
+- **With given plans** the plans say what they say, so they must be of the merged code. Our workflows check that they planned the merge of the right commit into the target as it is now: a re-run gets the old merge commit from GitHub. The gate refuses what cannot be merged there too, and if the configuration
   lists projects, the same comparison tells which of them need a plan. Only without such a list, a checkout with a part of the history gets a note instead.
 - **`gate --local` still starts where the branch began.** It informs one person, and passes or fails nothing for others.
 

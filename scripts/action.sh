@@ -119,6 +119,15 @@ evaluate() {
   else  # not the event's base.sha, which can be behind the branch: an old base hides an increase (ADR-0066)
     need INTO '[^[:space:][:cntrl:]]+' "the target branch is not known: run evaluate on pull_request, or give base-sha"
     base="refs/remotes/origin/$INTO"
+    # A checkout of a fork has the fork's own branch of that name.
+    local url host="${GITHUB_SERVER_URL:-https://github.com}"
+    url="$(git config --file "${TARGET:?}/.git/config" --get-all remote.origin.url)" || url=""
+    url="${url%/}" url="${url%.git}"
+    case "${url,,}" in
+      "${host,,}/${GITHUB_REPOSITORY,,}" | "git@${host#https://}:${GITHUB_REPOSITORY,,}" \
+        | "ssh://git@${host#https://}/${GITHUB_REPOSITORY,,}") ;;
+      *) fail "path must be a checkout of ${GITHUB_REPOSITORY}, the pull request's target, and not of a fork" ;;
+    esac
   fi
   need HEAD_SHA '[0-9a-f]{40}' "head-sha must be a full commit SHA"
   need PR_NUMBER '[1-9][0-9]*' "pr-number is missing: run evaluate on pull_request"
