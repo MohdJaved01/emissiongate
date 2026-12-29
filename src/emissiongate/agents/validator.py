@@ -9,6 +9,7 @@ from __future__ import annotations
 import difflib
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from emissiongate.agents import collector, diff_collector
@@ -317,8 +318,10 @@ def draft(
     origin: DataOrigin,
     directory: str = "",
     figure: tuple[float, int] | None = None,
+    measured_from: datetime | None = None,
 ) -> PullRequestDraft:
-    """`directory`: of the code in its repository. `figure`: (kg saved a year, its event)."""
+    """`directory`: of the code in its repository. `figure`: (kg saved a year, its event).
+    `measured_from`: the first hour of the loads that it is based on."""
     return PullRequestDraft(
         candidate_id=candidate.candidate_id,
         branch=delivery.branch(
@@ -338,6 +341,7 @@ def draft(
         status="drafted" if validation.ok else "escalated",
         base=validation.base,
         addresses=validation.addresses,
+        measured_from=measured_from,
         kg_co2e_saved_yr=figure[0] if figure and validation.ok else None,
         ledger_event_id=figure[1] if figure and validation.ok else None,
     )

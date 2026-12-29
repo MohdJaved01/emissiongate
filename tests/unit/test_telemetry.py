@@ -141,6 +141,14 @@ def test_a_class_that_a_bucket_has_no_more_is_history() -> None:
     assert isinstance(got, dict) and got["stored_gb"] == {"GLACIER_IR": 5000.0}
 
 
+def test_a_bucket_that_is_empty_now_has_no_size() -> None:
+    """S3 sends nothing for it any more. Its size of three weeks ago is no figure of today."""
+    ix = index(("aws_s3_bucket.logs", "stored:StandardStorage", 0), hours=35 * 24)
+    assert isinstance(doc_of(ix, answer({14 * 24: 5e12})), str)
+    late = doc_of(ix, answer({32 * 24: 5e12}))  # it is only late
+    assert isinstance(late, dict) and late["stored_gb"] == {"STANDARD": 5000.0}
+
+
 def test_a_gpu_whose_load_is_not_known_leaves_the_hour_unknown() -> None:
     ix = index((GROUP, "cpu", 0), (GROUP, "running", 0), (GROUP, "gpu", 0))
     got = doc_of(ix, answer({0: 50, 1: 50}, {0: 1, 1: 1}, {1: 75}))
@@ -195,6 +203,13 @@ def matrix(*rows: tuple[dict, dict[int, float]]) -> dict:
         for labels, points in rows
     ]
     return {"status": "success", "data": {"resultType": "matrix", "result": result}}
+
+
+def test_a_count_that_is_always_zero_is_a_wrong_label() -> None:
+    """`or vector(0)` gives a 0 for a job that does not exist, too."""
+    zeros = ({"address": GROUP, "series": "running"}, {h: 0 for h in range(1, 841)})
+    (hourly,) = t.prometheus([matrix(zeros)]).values()
+    assert "wrong label" in str(t.document(hourly, GROUP, "", synthetic=True))
 
 
 def test_prometheus_looks_back() -> None:

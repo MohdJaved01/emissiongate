@@ -58,6 +58,7 @@ def test_a_draft_that_was_changed_after_the_run_is_not_opened(tmp_path: Path) ->
         {"candidate_id": "web:delete"},
         {"body_md": "x" * 60_001},
         {"kg_co2e_saved_yr": None},
+        {"measured_from": None},
         {"addresses": []},
         {"addresses": ["aws_db_instance.other"]},
     ],

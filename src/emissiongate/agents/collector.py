@@ -13,6 +13,7 @@ import math
 import re
 from collections import Counter
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 
 from emissiongate.agents import diff_collector
@@ -269,6 +270,8 @@ def _facts(
     meta |= {"no_fix": no_fix} if no_fix else {}
     if tel.get("running"):  # times of day are read as they are where the data ends
         meta["until"] = metrics.end(tel)
+        used = min(len(tel["running"]), th["lookback_days"] * 24)
+        meta["since"] = meta["until"] - timedelta(hours=used)
     hours = ran[1] * u.copies if ran else None
     return ResourceFacts(resource, util, hours, meta, tuple(f.tags))
 

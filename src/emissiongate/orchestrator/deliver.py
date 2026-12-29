@@ -146,6 +146,7 @@ def _written(d: PullRequestDraft, directory: str) -> dict[str, tuple[bytes, str]
         or not d.addresses
         or d.branch != delivery.branch(directory, rid, kind, d.addresses[0])
         or d.kg_co2e_saved_yr is None
+        or (d.measured_from is None and kind != "storage_tier")
         or len(d.body_md) > MAX_BODY
     ):
         raise Stop(f"the draft of {rid[:100]} is not one that this version writes")
@@ -259,11 +260,14 @@ class Deliverer:
             raise Stop(why, 0)
         if not source.drafts:
             raise Stop("the run has no drafts", 0)
-        ready, before = [], self.host.ours(now - delivery.LOOK_BACK)
+        since = [d.measured_from for d in source.drafts if d.measured_from is not None]
+        ready, before = [], self.host.ours(min([now - delivery.WEEK, *since]))
         for d in source.drafts:
             files = _written(d, source.code.directory)
             why = self._not_again(d, files, policy, now, head)
-            why = why or delivery.too_soon(d.addresses[0], source.code.directory, before, now)
+            if not why and d.measured_from is not None:
+                where = source.code.directory
+                why = delivery.too_soon(d.addresses[0], where, before, d.measured_from)
             if why:
                 self._note(out, d, "skipped", why)
             else:

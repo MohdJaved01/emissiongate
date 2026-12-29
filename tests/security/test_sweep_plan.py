@@ -13,7 +13,7 @@ from sweeprepo import HOURS, commit, metrics_file
 
 from emissiongate import cli
 from emissiongate.config import load_settings
-from emissiongate.core import telemetry
+from emissiongate.core import safety, telemetry
 from emissiongate.core.factors import Factors
 from emissiongate.core.ledger import Ledger
 from emissiongate.core.projects import Project
@@ -220,6 +220,8 @@ def test_a_list_of_modules_that_was_there_is_not_used(
             raise tf.TofuError("enough")
 
     monkeypatch.setattr(tf, "Workspace", Seen)
+    monkeypatch.setattr(code, "unsafe", lambda *_: [])  # the test's code has no provider
+    monkeypatch.setattr(safety, "offline_override", lambda *_: "")
     _run(tmp_path, factors, monkeypatch)
     assert used == [tmp_path / "home" / "tofu-data"]
 

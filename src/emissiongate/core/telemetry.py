@@ -19,6 +19,7 @@ from emissiongate.contracts import MetricQuery, MetricsIndex
 MAX_FILE = 240  # with `.json`, below what file systems take
 QUERIES_MAX = 500  # in one GetMetricData request
 HOUR, DAY = timedelta(hours=1), timedelta(days=1)
+S3_LATE = timedelta(days=3)  # S3 sends the size of a bucket once a day, and some time later
 BYTES_PER_GB = 1e9  # decimal, as in METHODOLOGY G4
 NAME = re.compile(r"[A-Za-z0-9-]{1,240}")
 # S3's StorageType -> the class that its objects are in. What S3 adds to an object is not in it.
@@ -164,6 +165,7 @@ class Hourly:
     requests: dict[datetime, float] = field(default_factory=dict)
     stored_gb: dict[str, float] = field(default_factory=dict)
     as_of: datetime | None = None
+    counted: bool = True  # False: a 0 in `running` can also mean that nobody counted
 
     def add(self, other: Hourly, address: str) -> None:
         for name in (*SERIES, "stored_gb"):
@@ -172,6 +174,7 @@ class Hourly:
                 raise TelemetryError(f"{address}: its {name} is given twice")
             mine.update(theirs)
         self.as_of = self.as_of or other.as_of
+        self.counted = other.counted if other.running else self.counted
 
 
 def _number(value: Any, what: str) -> float:
@@ -259,11 +262,13 @@ def _together(
     begins = min((t for p in instances.values() for t in p.get("cpu", {})), default=end)
     known: dict[str, dict[datetime, list[tuple[float, float]]]] = {"cpu": {}, "gpu": {}}
     for parts in instances.values():
-        # A class that is empty now sends nothing more. Its last size is history.
+        # A class or bucket that is empty now sends nothing more. Its last size is history.
         sizes = [t for name, p in parts.items() if name.startswith("stored:") for t in p]
         newest = max(sizes, default=end)
         for name, points in parts.items():
             if name.startswith("stored:") and points and newest - max(points) <= DAY:
+                if end - newest > S3_LATE:
+                    continue
                 latest = max(points)
                 klass = STORED.get(name.removeprefix("stored:"))
                 if klass is None:
@@ -312,7 +317,8 @@ def prometheus(docs: Iterable[Any]) -> dict[tuple[str, str], Hourly]:
                     "a series needs the labels `address`, and `series`: " + ", ".join(SERIES)
                 )
             what = f"{address}: {series}"
-            target = getattr(out.setdefault((labels.get("project", ""), address), Hourly()), series)
+            of = out.setdefault((labels.get("project", ""), address), Hourly(counted=False))
+            target = getattr(of, series)
             if target:
                 raise TelemetryError(f"{what}: more than one series has these labels")
             for t, v in row.get("values") or []:
@@ -339,6 +345,8 @@ def document(h: Hourly, address: str, project: str, synthetic: bool) -> dict | s
             "stored_gb": dict(sorted(h.stored_gb.items())),
             "as_of": _iso(h.as_of),
         }
+    if h.running and not h.counted and not any(h.running.values()):
+        return "its series says that none ever ran, as it does with a wrong label"
     if not h.cpu and (not h.running or any(h.running.values())):
         return "it is not known how busy it was, or how many instances ran"
     if not h.running:

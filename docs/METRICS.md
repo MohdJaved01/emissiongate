@@ -69,11 +69,11 @@ groups:
         expr: avg(avg_over_time(DCGM_FI_DEV_GPU_UTIL{job="inference"}[1h])) / 100
         labels: {address: aws_autoscaling_group.inference, series: gpu}
       - record: emissiongate:load
-        expr: avg_over_time((sum(up{job="inference"}) or vector(0))[1h:1m])
+        expr: avg_over_time((count(count by (instance) (node_cpu_seconds_total{job="inference"})) or vector(0))[1h:1m])
         labels: {address: aws_autoscaling_group.inference, series: running}
 ```
 
-`or vector(0)` matters: without it an hour in which none ran has no value. If Prometheus itself was down, that hour looks as if none ran, so leave it out of the time you ask for.
+The last rule counts machines, by the node exporter. If you count `up` instead, a machine with two exporters counts twice. `or vector(0)` matters: without it an hour in which none ran has no value. But a machine whose exporter is down looks as if it did not run, and so does everything while Prometheus is down: leave such days out of the time you ask for. If a series says that none ever ran, the import leaves the resource out, because a wrong label looks the same.
 
 Ask with a step of one hour, from a full hour:
 
@@ -95,7 +95,7 @@ emissiongate metrics import --prometheus loads.json --data-dir ~/eg-data --data-
 
 The number of a group is its mean of the hour, so it can be 0.4. Hours in which none ran count too. For a single machine the hour in which it was started or stopped counts in full, and its hours begin when it first sent something.
 
-**After a change of size** the loads of the weeks before are of the old size. So the sweep opens no further fix for a resource until 35 days after its last one was merged. It cannot know of a change that somebody made without it: if a load looks too low for the new type, wait.
+**After a change of size** the loads of the weeks before are of the old size. So the sweep opens no further fix for a resource if a part of its loads is from before its last one was merged. With 35 days of loads that is 35 days. It does not know when a merged fix was applied, nor of a change that somebody made without it: if a load looks too low for the new type, wait.
 
 ## The files
 

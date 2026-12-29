@@ -23,7 +23,7 @@ read what will be opened, and not only a budget.
   - nothing in the planned directory, and no OpenTofu file anywhere, has changed on the default branch since that commit. A file of another kind outside the directory, such as a template that a module reads, is not noticed;
   - each file is on the default branch exactly as the run read it. GitHub checks this again: a write names the version that it replaces;
   - the policy still says the same about fixes, and the suppressions of now allow it;
-  - no fix of the same resource was merged in the last 35 days. The loads would partly be of the size it had before.
+  - no fix of the same resource was merged after the first hour of the loads that this one is based on. They would partly be of the size it had before. When a merged fix is applied is not known.
 - **One pull request for a resource and a kind of fix.** The branch has a fixed name. If a pull request from it is open, or somebody closed one without merging, there is no second one. To get it proposed again, delete nothing: a merged one
   does not count, and for a closed one a person opens it again.
 - **What it writes:** one branch, the files of the fix in it, one pull request with labels. Never a push to a branch that somebody else made, no force push, no merge, no approval. If it fails halfway, the next run finds its branch and goes on,

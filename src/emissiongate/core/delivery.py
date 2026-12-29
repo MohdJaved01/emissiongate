@@ -21,7 +21,6 @@ from emissiongate.core.policyfile import QuietHours, Sweep
 PREFIX = "emissiongate/"
 FEEDBACK = f"{PREFIX}feedback-"
 WEEK = timedelta(days=7)
-LOOK_BACK = timedelta(days=35)
 MAX_AGE = timedelta(days=7)  # of a run: what it measured is that old
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 Rejection = Literal["eg/false-positive", "eg/needs-context", "eg/wrong-fix"]
@@ -106,16 +105,20 @@ def seen_before(name: str, ours: Iterable[Opened]) -> str | None:
     return None
 
 
-def too_soon(address: str, directory: str, ours: Iterable[Opened], now: datetime) -> str | None:
-    """Why a fix has to wait: the loads are of 35 days, and in a part of them the resource was not
-    yet what a merged fix made it."""
+def too_soon(
+    address: str, directory: str, ours: Iterable[Opened], measured_from: datetime
+) -> str | None:
+    """Why a fix has to wait: a part of its loads is from before a merged fix, when the resource
+    was another. `measured_from`: the first hour of those loads."""
     for o in ours:
         about = read_marker(o.body, o.branch) if o.outcome == "merged" else None
-        if about is None or o.closed_at is None or now - o.closed_at > LOOK_BACK:
+        if about is None or o.closed_at is None or o.closed_at <= measured_from:
             continue
         if (about.address, about.directory) == (address, directory):
-            again = o.closed_at + LOOK_BACK
-            return f"#{o.number} changed it: its loads are of what it is now from {again:%Y-%m-%d}"
+            return (
+                f"#{o.number} changed it on {o.closed_at:%Y-%m-%d}, and its loads begin on "
+                f"{measured_from:%Y-%m-%d}: measure it again later"
+            )
     return None
 
 

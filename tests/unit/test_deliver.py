@@ -148,15 +148,16 @@ def test_the_record_can_be_read_as_json(tmp_path: Path) -> None:
 
 
 def test_a_fix_waits_until_the_loads_are_of_what_it_is_now(tmp_path: Path) -> None:
-    """A type that was made smaller three weeks ago looks idle, by the loads from before."""
+    """A type that was made smaller three weeks ago looks idle, by the loads from before. What
+    counts is when the loads begin, not how long ago it was."""
     marker = Marker("envs", "web", "graviton", "aws_autoscaling_group.web")
     name = delivery.branch("envs", "web", "graviton", marker.address)
-    for days, opened in ((34, False), (36, True)):
-        case = d.Case(tmp_path / str(days))
+    for days, begins, opened in ((34, 36, False), (37, 36, True), (37, 70, False), (20, 19, True)):
+        case = d.Case(tmp_path / f"{days}-{begins}")
         long_ago, closed = d.NOW - timedelta(days=90), d.NOW - timedelta(days=days)
         body = delivery.write_marker(marker)
         case.host.pulls = [Opened(7, name, "merged", long_ago, closed_at=closed, body=body)]
-        done = case.deliver()
+        done = case.deliver(d.draft(measured_from=d.NOW - timedelta(days=begins)))
         assert (len(case.host.pulls) == 2) is opened
         assert opened or "#7 changed it" in done.delivery.drafts[0].reason
     other = d.Case(tmp_path / "other")

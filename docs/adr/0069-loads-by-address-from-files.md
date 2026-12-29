@@ -24,7 +24,8 @@ Nobody could make these files either, except by writing a program. The roadmap o
   - A single machine sends nothing while it is off, so an hour without data after the first one with data counts as off.
   - An hour without a load is unknown. A machine with a GPU has a load only if both are known, and several machines only if all that ran have one.
   - Hours in which none ran count. So a group that worked one hour in four has a quarter of the hours in a year.
-  - A storage class counts only if the bucket still sends its size. An old size is history.
+  - A storage class counts only if the bucket still sends its size, at most three days late. An old size is history.
+  - A Prometheus series that says that none ever ran is not used. A wrong label looks the same.
   - An answer that is not complete, or a load above 100%, stops the import, and no file is written.
 - **What is in a module gets a figure and no pull request.** The sweep names the best change and its saving, and says why somebody has to make it by hand. The code of a module may be used elsewhere, also by other repositories.
   The same holds for instances that differ but share their code, and for two resources of one name.

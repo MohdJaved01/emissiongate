@@ -325,7 +325,7 @@ class Machine:
         )
         (run_dir / "manifest.json").write_text(manifest.model_dump_json(indent=1), encoding="utf-8")
         index = [
-            d.model_dump()
+            d.model_dump(mode="json")
             | {
                 "resource_id": d.candidate_id.split(":")[0],
                 "intervention": d.candidate_id.split(":")[1],
@@ -542,7 +542,9 @@ class Machine:
             body = _escalation_body(title, v, ctx.origin, valued_event)
         directory = self._code.directory if self._code else ""
         figure = (valuation.kg_co2e_saved_yr, valued_event)
-        draft = validator.draft(cand, v, title, body, ctx.origin, directory, figure)
+        draft = validator.draft(
+            cand, v, title, body, ctx.origin, directory, figure, f.meta.get("since")
+        )
         name = f"{rid}.md" if v.ok else f"{rid}.escalated.md"
         (ctx.run_dir / "prs" / name).write_text(body, encoding="utf-8", newline="\n")
         row = {

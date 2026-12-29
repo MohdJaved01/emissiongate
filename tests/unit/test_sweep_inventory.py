@@ -261,6 +261,7 @@ def test_the_size_is_that_of_the_same_hours_as_the_load(tmp_path: Path, collect:
     _metrics(tmp_path, "web", running=long_ago, cpu=[0.1] * 2 * HOURS, start=start)
     facts, _ = collect(*_group())
     assert (facts["web"].resource.count, facts["web"].instance_hours_yr) == (2, 17_520.0)
+    assert facts["web"].meta["since"] == datetime(2026, 8, 31, tzinfo=UTC)  # the last 35 days
 
 
 def test_a_year_is_made_of_whole_weeks(tmp_path: Path, collect: Collect) -> None:
@@ -271,6 +272,7 @@ def test_a_year_is_made_of_whole_weeks(tmp_path: Path, collect: Collect) -> None
     _metrics(tmp_path, "web", running=running, cpu=[0.1] * 552, hours=552, start=start)
     facts, _ = collect(*_group())
     assert facts["web"].instance_hours_yr == pytest.approx(5214.286, abs=0.001)
+    assert facts["web"].meta["since"] == datetime(2026, 9, 10, tzinfo=UTC)
 
 
 def test_a_few_hours_give_no_figure(tmp_path: Path, collect: Collect, factors: Factors) -> None:

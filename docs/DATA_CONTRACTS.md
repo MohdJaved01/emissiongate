@@ -179,6 +179,7 @@ class PullRequestDraft(Frozen):
     url: str | None = None
     base: dict[str, str] = Field(default_factory=dict)  # path -> git's name of what it replaces
     addresses: list[str] = Field(default_factory=list)  # what a suppression of it may name
+    measured_from: AwareDatetime | None = None  # the first hour of its loads; None: storage
     kg_co2e_saved_yr: float | None = None  # as published in the body
     ledger_event_id: int | None = None  # of that figure
 

@@ -68,6 +68,7 @@ def draft(rid: str = "web", directory: str = "envs", **changes: Any) -> PullRequ
         status="drafted",
         base={f"{rid}.tf": delivery.git_blob(OLD.encode())},
         addresses=[f"aws_autoscaling_group.{rid}", f"aws_launch_template.{rid}"],
+        measured_from=NOW - timedelta(days=36),
         kg_co2e_saved_yr=98.2,
         ledger_event_id=1,
     )
@@ -116,7 +117,10 @@ def sweep(
         sci=None,
     )
     evidence.write(folder / "manifest.json", manifest)
-    rows = [d.model_dump() | {"resource_id": "x", "intervention": "rightsize"} for d in drafts]
+    rows = [
+        d.model_dump(mode="json") | {"resource_id": "x", "intervention": "rightsize"}
+        for d in drafts
+    ]
     for d in drafts:
         (folder / "prs" / f"{d.candidate_id.partition(':')[0]}.md").write_bytes(
             (text or d.body_md).encode()

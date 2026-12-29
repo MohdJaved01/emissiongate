@@ -138,7 +138,7 @@ It opens nothing, and says why, if
 - the planned directory, a module or the policy has changed on the default branch since the run;
 - a suppression covers the fix now;
 - the text of a draft does not show the whole change, for example because it is very long;
-- a fix for the same resource was merged in the last 35 days, because the loads are partly from before it;
+- a fix for the same resource was merged, and a part of the loads is from before that;
 - a pull request for the same fix is open, or somebody closed one without merging it. To get that one again, reopen it.
 
 Each fix is one branch, `emissiongate/…`, and one pull request. It never merges, approves or pushes to a branch of yours. The record is `runs/<id>/delivery.json`, with [evidence](EVIDENCE.md) as for every run.
