@@ -25,8 +25,10 @@ For maintainers. Why it works this way: [ADR-0035](adr/0035-release-pipeline.md)
    The `release` workflow refuses the tag if the version, changelog, image and commit do not agree, if CI has
    not passed, or if the image is not public or not from the `image` workflow. Otherwise it publishes the release.
 5. **Compatibility.** For a new minor version, add its folder to `tests/compat/`, as the text in `tests/compat/make.py` says ([ADR-0063](adr/0063-upgrades.md)).
-6. **Examples.** In a third pull request, put the release's commit SHA and version in `examples/workflows/`, `LOCAL.md`,
-   `PLAN_JSON.md` and `CONFIGURATION.md`.
+6. **Examples.** In a third pull request, put the release's commit SHA and version in `examples/workflows/`, `examples/repositories/`, `LOCAL.md`,
+   `PLAN_JSON.md` and `CONFIGURATION.md`, and the version in the commands of `README.md` and `QUICKSTART.md`. For a new minor version, add a row to the table in
+   [COMPATIBILITY.md](COMPATIBILITY.md#upgrade).
+7. **Example repositories.** When that is merged, [write them again](MAINTAINING.md#the-example-repositories).
 
 If a step fails, fix it on `main` and start again from step 1 with the next version. A published release and its
 tag cannot be changed. If only a draft was left behind, delete the draft.

@@ -85,6 +85,8 @@ def test_updates_are_proposed_for_everything_pinned_by_a_bot() -> None:
         "/",
         "/estate-repo/.github/workflows",
         "/examples/workflows",
+        "/examples/repositories/forks/repository/.github/workflows",
+        "/examples/repositories/plan-json/repository/.github/workflows",
     }
 
 

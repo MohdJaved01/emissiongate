@@ -35,6 +35,7 @@ last row, which only each maintainer can see.
 | Secret scanning and push protection | on |
 | Private vulnerability reporting | on |
 | Immutable releases | on |
+| Pages | built by GitHub Actions, HTTPS enforced |
 | Workflow permissions | read only; Actions may not approve pull requests |
 | Actions | must be pinned to a full commit SHA |
 | Maintainers' accounts | a passkey or an authenticator app, not SMS |
@@ -57,6 +58,31 @@ The list of the same day can differ between tools: Go's own advisories have no s
 When the date has passed, the scan fails again. To extend it, change both dates after looking at the reason again. A Python package has
 its own file, [.github/accepted-python-vulnerabilities.toml](../.github/accepted-python-vulnerabilities.toml), which says what an entry needs. Nothing else is obeyed: a
 `.gitleaksignore` or a `.grype.yaml` in the repository has no effect, and a test refuses it.
+
+## The documentation site
+
+The workflow [docs.yml](../.github/workflows/docs.yml) builds it for every pull request and publishes it from `main` ([ADR-0064](adr/0064-a-documentation-site-and-examples.md)). To see it on your machine:
+
+```bash
+pip install --require-hashes --only-binary :all: -r .github/docs-requirements.txt   # in an environment of its own
+scripts/build_site.sh /tmp/site && python -m http.server --directory /tmp/site
+```
+
+- A new page needs a place in `mkdocs.yml`, or a line under `exclude_docs`. A test says so.
+- Mermaid is pinned in `scripts/build_site.sh`. The theme is made for version 11, so nobody proposes newer ones. Look for a newer 11 now and then.
+- **By 5 May 2027** the theme gets no more security fixes. Move to its successor before.
+- The job `quickstart` runs the commands of the quickstart, also once a week. If it fails and nothing changed here, look at the image and at the repository `emissiongate-example-minimal`.
+
+## The example repositories
+
+Their source is [examples/repositories](../examples/repositories). Change them only there, then write them again:
+
+```bash
+python scripts/build_example_repos.py /tmp/examples
+```
+
+`NAME/` is the default branch of `emissiongate-example-NAME`, and `NAME.pull-request/` has the files that its open pull request changes. `emissiongate-example-minimal` also has the branch `try-me`, with
+the same files as its pull request, for the quickstart. Commit what differs, in a pull request there: it changes `.github/`, so its own check is red, as it should be.
 
 ## The Codex review
 

@@ -9,7 +9,7 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
-  - package-ecosystem: pip         # zizmor, for the workflow-lint job
+  - package-ecosystem: pip         # zizmor, and the tools of the documentation site
     directory: /.github
     schedule:
       interval: weekly
@@ -30,6 +30,8 @@ updates:
       - /
       - /estate-repo/.github/workflows   # outside the root it must name the folder itself
       - /examples/workflows
+      - /examples/repositories/forks/repository/.github/workflows
+      - /examples/repositories/plan-json/repository/.github/workflows
     schedule:
       interval: weekly
     groups:

@@ -7,7 +7,7 @@ infrastructure PR before merge and posts its carbon delta with validated lower-c
 
 This document is organised by the judging brief: goal, user, data sources, tools, orchestration,
 decision points, human oversight and failure handling. What is built for this submission and what is
-designed only is listed in the [README status table](../README.md#status-built-vs-designed).
+designed only is listed in the [status table](SWEEP.md#status-built-vs-designed).
 
 ![Two modes, one engine](img/architecture-overview.png)
 

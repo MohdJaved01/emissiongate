@@ -9,6 +9,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 
+from emissiongate.contracts import PilotSummary
 from emissiongate.report import sanitize
 
 TEMPLATES = Path(__file__).parent / "templates"
@@ -114,3 +115,7 @@ TEMPLATE_NARRATIVE = {
 
 def change_summary(template: str, params: dict[str, str], old_type: str | None) -> str:
     return CHANGE_SUMMARY[template].format(old_type=old_type or "?", **params)
+
+
+def render_pilot(summary: PilotSummary) -> str:
+    return render_markdown("pilot.md.j2", s=summary)

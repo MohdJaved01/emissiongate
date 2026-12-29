@@ -1,0 +1,62 @@
+# EmissionGate, step 1 of 2: evaluate, in a repository that makes its own plans.
+name: emissiongate-gate # emissiongate-publish.yml is triggered by this name
+
+on:
+  pull_request:
+    # Labels too: adding or removing the acceptance label must run the gate again.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths: ["**/*.tf", "**/*.tf.json", "**/*.tofu", "**/*.tofu.json", "**/*.tfvars"]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions: {}
+
+concurrency:
+  group: emissiongate-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  evaluate:
+    # Planning runs the pull request's code, with network. Never for a fork, also without credentials:
+    # that code can change the plan, and so the figure.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: estate
+          fetch-depth: 0
+          persist-credentials: false # the Action refuses a checkout that holds a token
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_wrapper: false # the wrapper adds text to what `show -json` prints
+      # There is no AWS account behind this example, so there is no state either, and one plan would show
+      # everything as new. It therefore plans both commits. With real state, one plan of the pull
+      # request is enough: `plan-json` instead of the two inputs below.
+      - name: Plan before and after
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          before="$(git -C estate merge-base "$BASE" "$HEAD")"
+          for side in "base $before" "head $HEAD"; do
+            read -r name commit <<< "$side"
+            git -C estate worktree add --quiet --detach "$RUNNER_TEMP/$name" "$commit"
+            cd "$RUNNER_TEMP/$name"
+            tofu init -input=false
+            tofu plan -input=false -lock=false -out="$RUNNER_TEMP/$name.bin"
+            tofu show -json "$RUNNER_TEMP/$name.bin" > "$RUNNER_TEMP/$name.json"
+            cd "$GITHUB_WORKSPACE"
+            git -C estate worktree remove --force "$RUNNER_TEMP/$name"
+          done
+      # Plans hold secrets in plain text. They stay on this runner: never upload them.
+      - uses: MohdJaved01/emissiongate@6a2403d02f8006a08e1b4b7af3b5a2b9c1e7dedd # v0.7.0
+        with:
+          command: evaluate
+          path: estate
+          base-plan: ${{ runner.temp }}/base.json
+          head-plan: ${{ runner.temp }}/head.json
+          data-origin: synthetic # `customer` in your repository

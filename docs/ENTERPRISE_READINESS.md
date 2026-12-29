@@ -9,6 +9,26 @@ a phase only when its **Done when** criteria are shown with a command or test ou
 > ADR-0018 to ADR-0021 were accepted on 19 Nov 2026, so the targets below marked *proposed* are now
 > the accepted values in ADR-0021.
 
+## Where we stand
+
+29 December 2026, version 0.7.0. **Not ready for 1.0**: five of the eleven [exit criteria](#definition-of-production-ready-10-exit-criteria) are met, and most of what is missing needs people outside the project.
+
+| | Criterion | Met | What shows it, or what is missing |
+|---|---|---|---|
+| 1 | Signed release | yes | the `release` workflow, and [how to verify one](../SECURITY.md#verifying-a-release) |
+| 2 | Safe with untrusted code | **no** | built, and tested in `tests/security/`. **Nobody independent has reviewed it** |
+| 3 | No increase passes without a person | yes | [threat model](THREAT_MODEL.md) B4, with a test for each control |
+| 4 | Real code and plans | yes | OpenTofu 1.13 and Terraform 1.9.8 plans, modules, monorepos. On public modules 91% of the compute and disk resources get a figure (`tests/corpus`) |
+| 5 | Figures with their origin | **no** | origin and golden tests are there. **No practitioner has reviewed the [methodology](METHODOLOGY.md)** |
+| 6 | Evidence | **no** | verify, replay and export work. **Never stored in a real bucket with Object Lock** |
+| 7 | Supply chain | **no** | all but the Scorecard: 6.9 of 10, and the target is 8. It needs a second maintainer who reviews |
+| 8 | Legal pack | **no** | [published](compliance/README.md). **No lawyer has reviewed it** |
+| 9 | Speed, runbooks, upgrades | yes | load tests in CI, [runbooks](RUNBOOKS.md), [upgrades](COMPATIBILITY.md#upgrade). No runbook was needed in a real incident yet |
+| 10 | Two organisations, four weeks each | **no** | the [pilot guide](PILOT.md) is ready. **No organisation has started** |
+| 11 | The sweep still works, and the invariants fit the product | yes | CI checks the score on every change. The invariants in `AGENTS.md` were rewritten for real data in ADR-0018 to ADR-0021 |
+
+What this means for you: it can inform on a pull request today. Do not let it block one on infrastructure that matters.
+
 ## Starting point
 
 **Keep.** These are the product's value and its safety case:
@@ -129,6 +149,7 @@ Boxes are ticked only when an item is complete. Partial work is listed here.
 | E7 | everything that can be built (ADR-0055 to ADR-0057), 28 Dec, released as 0.6.1: scans of code, packages, secrets, licences and the image; fuzzing; rules for `main` and release tags as files; runbook; security reviewer | for the owner: the Best Practices badge, PyPI. The Scorecard is 6.9 of 10, and 8 needs a second maintainer who reviews |
 | E8 | everything that can be built (ADR-0058, ADR-0059), 28 Dec, released as 0.6.2: sign-off, notices of the Go code, `docs/compliance/`, tests that nothing phones home | for the owner: a lawyer's review and the trademark search |
 | E9 | everything (ADR-0060 to ADR-0063), 28 Dec, released as 0.7.0: budgets with load tests, GitHub's limits and failures, codes for reasons, logs, OpenTelemetry spans as a file, runbooks, files of the version before | runbooks not yet tried in a real incident; the pilot (E10) will show |
+| E10 | everything that can be built (ADR-0064, ADR-0065), 29 Dec: docs site, example repositories, pilot guide with `evidence summary`, go/no-go | the pilot itself, and what [is missing for 1.0](#where-we-stand) |
 
 Behaviour changes in E1: a PR whose plan has resource changes but none carbon-relevant now gets a comment
 stating coverage (before, no comment); an acknowledgement is the label plus a pull-request review on the
@@ -533,20 +554,20 @@ behave as documented; the runbooks are reviewed.
 
 ## E10 — Documentation, pilot and 1.0  `[ ]`
 
-- [ ] **Docs site** (for example mkdocs-material):
-  - a quickstart that takes under 10 minutes, and concepts;
-  - a configuration reference generated from the schemas, a policy cookbook and plan-JSON recipes;
+- [x] **Docs site** (ADR-0064), [mohdjaved01.github.io/emissiongate](https://mohdjaved01.github.io/emissiongate/):
+  - a quickstart that takes under 10 minutes, whose commands CI runs, and concepts;
+  - a configuration reference generated from the schemas, a policy cookbook whose recipes are tested, and plan-JSON recipes;
   - the security model, data handling and methodology;
   - a compatibility matrix, an upgrade guide and troubleshooting.
-- [ ] **Example repositories:** minimal, monorepo, plan-JSON with an existing pipeline, and fork PRs.
-- [ ] **Design-partner pilot.** Two or three organisations, for four to six weeks: first as a
+- [x] **[Example repositories](EXAMPLES.md):** minimal, monorepo, plan-JSON with an existing pipeline, and fork PRs. *(The job for forks has not run on a real fork: that needs a second account.)*
+- [ ] **Design-partner pilot.** *The [guide](PILOT.md) and `emissiongate evidence summary` (ADR-0065) are ready. The owner has to find the organisations.* Two or three organisations, for four to six weeks: first as a
   non-blocking check, then as a required one. Measure:
   - install time;
   - false positives;
   - the acknowledgement rate;
   - suggestions applied;
   - kgCO2e/yr proposed and kgCO2e/yr merged, reported separately.
-- [ ] **Go/no-go** against the exit criteria below.
+- [x] **Go/no-go** against the exit criteria below. *29 Dec: [no](#where-we-stand).*
 
 **Done when:** every 1.0 exit criterion is met.
 

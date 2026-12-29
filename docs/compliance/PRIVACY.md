@@ -58,6 +58,7 @@ Do not put names into an archive that nobody can delete from: `emissiongate evid
 
 - **You are the controller** of the data in your repositories, as you are without EmissionGate. GitHub is your processor, under your contract with GitHub.
 - **We are neither controller nor processor of it**: we never have it. So there is no data processing agreement to sign and there are no subprocessors. That is our reading; [a lawyer has to confirm it](LEGAL_QUESTIONS.md).
+- **The documentation site** is on GitHub Pages. It loads nothing from other hosts and has no analytics. GitHub sees the address of whoever opens it, under its own privacy statement.
 - **For this project's own repository it is different.** Whoever opens an issue or a pull request, or signs off a commit, publishes their name, login and address on GitHub, for good:
   a commit cannot be changed later without changing all that follow. GitHub has a private address that you can use for commits.
 - **Requests from people** (access, deletion): look for the login in comments, logs and summaries of runs, artefacts and your archive.

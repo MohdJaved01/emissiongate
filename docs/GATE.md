@@ -10,7 +10,7 @@ reports (a PR comment and a check, not a new PR).
 
 > This is the gate's specification, including parts designed but not built (`sync-feedback`). How the built gate behaves on a real PR, and what another
 > repository needs: [USING_THE_GATE.md](USING_THE_GATE.md). Status of everything:
-> [README](../README.md#status-built-vs-designed).
+> [SWEEP.md](SWEEP.md#status-built-vs-designed).
 
 ## 1. How it behaves — one pull request, start to finish
 

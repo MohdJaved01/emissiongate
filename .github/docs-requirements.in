@@ -1,0 +1,3 @@
+# The documentation site (ADR-0064). Not part of the product, its image or its tests.
+mkdocs>=1.6.1,<2
+mkdocs-material>=9.8,<10

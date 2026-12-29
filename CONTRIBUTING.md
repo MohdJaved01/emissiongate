@@ -29,7 +29,7 @@ A change to one of these rules, to the methodology or to a recorded decision nee
 
 ## Make the change
 
-Set up as in the [README](README.md#setup). Then:
+Set up as in [The sweep](docs/SWEEP.md#setup). Then:
 
 ```bash
 make lint test agent-check    # what CI runs first; no network

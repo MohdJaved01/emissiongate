@@ -90,8 +90,8 @@ skipped, so a required check stays pending there and a maintainer has to decide.
 
 ## Other platforms
 
-These need the `emissiongate` command where the plan runs. There is no release yet, so install it from a
-pinned commit, or build the image. The commands below post the comment themselves (`--post`) with a GitHub
+These need the `emissiongate` command where the plan runs. Install the wheel of a [release](https://github.com/MohdJaved01/emissiongate/releases), or
+use its image. The commands below post the comment themselves (`--post`) with a GitHub
 token. They set no check run: the command's exit code is the result, and 1 means that an acknowledgement
 is needed or that nothing could be evaluated.
 

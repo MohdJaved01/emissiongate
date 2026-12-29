@@ -113,8 +113,12 @@ class Approval(Strict):
     separation_of_duties: bool | None = Field(
         None, description="Whoever accepts must not be the author of the pull request."
     )
-    approvers: Approvers | None = None
-    min_reason_chars: Annotated[int, Field(ge=1, le=500)] | None = None
+    approvers: Approvers | None = Field(
+        None, description="Who can accept. Without it: whoever has write access."
+    )
+    min_reason_chars: Annotated[int, Field(ge=1, le=500)] | None = Field(
+        None, description="How long the reason must be."
+    )
     ticket: Ticket | None = Field(
         None, description="A ticket the reason must name; `#` is a number, as in `OPS-#`."
     )
@@ -123,16 +127,27 @@ class Approval(Strict):
 class Rule(Strict):
     """Stricter for some environments, some directories, or both. Rules only add up."""
 
-    name: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,49}$")]
+    name: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,49}$")] = Field(
+        description=(
+            "What the comment calls it. The same name as a default rule replaces that one, but "
+            "never a rule of the organisation."
+        )
+    )
     environments: Annotated[list[Environment], Field(min_length=1)] | None = Field(
         None, description="Values of the `Environment` tag, in any case."
     )
     paths: Annotated[list[Directory], Field(min_length=1)] | None = Field(
         None, description="Directories of projects, with all below them; `.` is everything."
     )
-    warn_kg_co2e_yr: KgPerYear | None = None
-    ack_kg_co2e_yr: KgPerYear | None = None
-    approval: Approval | None = None
+    warn_kg_co2e_yr: KgPerYear | None = Field(
+        None, description="Net change of what the rule covers that adds a warning, kgCO2e a year."
+    )
+    ack_kg_co2e_yr: KgPerYear | None = Field(
+        None, description="Net change of what the rule covers that needs an acknowledgement."
+    )
+    approval: Approval | None = Field(
+        None, description="Asked, besides the rest, of whoever accepts what the rule covers."
+    )
 
     @model_validator(mode="after")
     def _says_something(self) -> Rule:
@@ -149,17 +164,21 @@ class Rule(Strict):
 class BreakGlass(Strict):
     """Who may let an increase through in an incident. Off until someone is named."""
 
-    label: Label = "eg/break-glass"
-    users: list[User] = []
-    teams: list[Team] = []
+    label: Label = Field("eg/break-glass", description="The label that says it is an incident.")
+    users: list[User] = Field([], description="GitHub user names.")
+    teams: list[Team] = Field(
+        [], description="Short names of teams in the repository's organisation."
+    )
 
 
 class Gate(Strict):
     """The pull-request gate (docs/GATE.md)."""
 
-    warn_kg_co2e_yr: KgPerYear | None = Field(None, description="Net change that adds a warning.")
+    warn_kg_co2e_yr: KgPerYear | None = Field(
+        None, description="Net change that adds a warning, kgCO2e a year."
+    )
     ack_kg_co2e_yr: KgPerYear | None = Field(
-        None, description="Net change that needs a human's acknowledgement."
+        None, description="Net change that needs a human's acknowledgement, kgCO2e a year."
     )
     ack_label: Label | None = Field(
         None, description="The label that, with a review, acknowledges an increase."
@@ -179,7 +198,9 @@ class Gate(Strict):
     assumed_gpu_utilisation: Share | None = Field(
         None, description="GPU load assumed for a resource without telemetry."
     )
-    max_suggestions: Annotated[int, Field(ge=0, le=20)] | None = None
+    max_suggestions: Annotated[int, Field(ge=0, le=20)] | None = Field(
+        None, description="The most suggestions in one comment. 0: none."
+    )
     assumed_schedule: (
         Annotated[
             list[Annotated[str, Field(max_length=100)]],
@@ -192,7 +213,9 @@ class Gate(Strict):
     rules: Annotated[list[Rule], Field(max_length=50)] | None = Field(
         None, description="Stricter thresholds or approvals for a part of a pull request."
     )
-    break_glass: BreakGlass | None = None
+    break_glass: BreakGlass | None = Field(
+        None, description="Who may let an increase through in an incident. Without it: nobody."
+    )
 
     @model_validator(mode="after")
     def _holds_together(self) -> Gate:
@@ -206,23 +229,39 @@ class Gate(Strict):
 
 
 class ProtectedTag(Strict):
-    key: Name
-    values: Annotated[list[Name], Field(min_length=1)]
-    action: Literal["refuse", "restrict"]
-    allow_interventions: list[Intervention] = []
-    forbid: list[Literal["expiration", "deletion"]] = []
+    """Resources with this tag get no suggestion, or only some. They are still measured."""
+
+    key: Name = Field(description="The name of the tag.")
+    values: Annotated[list[Name], Field(min_length=1)] = Field(description="Any of these values.")
+    action: Literal["refuse", "restrict"] = Field(
+        description="`refuse`: no suggestion at all. `restrict`: only `allow_interventions`."
+    )
+    allow_interventions: list[Intervention] = Field(
+        [], description="With `restrict`: what may be suggested."
+    )
+    forbid: list[Literal["expiration", "deletion"]] = Field(
+        [], description="What the sweep may never propose for stored data."
+    )
 
 
 class Suppression(Strict):
-    resource_id: Name
-    intervention: Intervention | Literal["*"]
+    """A suggestion that is not wanted, until a date."""
+
+    resource_id: Name = Field(description="The resource's address in the code.")
+    intervention: Intervention | Literal["*"] = Field(
+        description="The kind of suggestion, or `*` for all."
+    )
     owner: Annotated[str, Field(min_length=1, max_length=100)] = Field(
         description="The person or team that answers for it."
     )
-    reason: Annotated[str, Field(min_length=1, max_length=500)]
+    reason: Annotated[str, Field(min_length=1, max_length=500)] = Field(description="Why.")
     until: Annotated[date, BeforeValidator(_iso)] = Field(description="The last day it applies.")
-    label: Literal["eg/false-positive", "eg/needs-context", "eg/wrong-fix"] | None = None
-    source_pr: Annotated[str, Field(max_length=500)] | None = None
+    label: Literal["eg/false-positive", "eg/needs-context", "eg/wrong-fix"] | None = Field(
+        None, description="What was wrong with it, for your own overview."
+    )
+    source_pr: Annotated[str, Field(max_length=500)] | None = Field(
+        None, description="Where it was decided, for example a pull request's address."
+    )
 
 
 class SuppressionsFile(Strict):

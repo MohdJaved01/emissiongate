@@ -13,12 +13,14 @@
           "title": "Separation Of Duties"
         },
         "approvers": {
-          "$ref": "#/$defs/Approvers"
+          "$ref": "#/$defs/Approvers",
+          "description": "Who can accept. Without it: whoever has write access."
         },
         "min_reason_chars": {
           "maximum": 500,
           "minimum": 1,
           "type": "integer",
+          "description": "How long the reason must be.",
           "title": "Min Reason Chars"
         },
         "ticket": {
@@ -66,12 +68,14 @@
       "properties": {
         "label": {
           "default": "eg/break-glass",
+          "description": "The label that says it is an incident.",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,49}$",
           "title": "Label",
           "type": "string"
         },
         "users": {
           "default": [],
+          "description": "GitHub user names.",
           "items": {
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$",
             "type": "string"
@@ -81,6 +85,7 @@
         },
         "teams": {
           "default": [],
+          "description": "Short names of teams in the repository's organisation.",
           "items": {
             "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$",
             "type": "string"
@@ -144,14 +149,14 @@
           "maximum": 1000000000000.0,
           "minimum": 0,
           "type": "number",
-          "description": "Net change that adds a warning.",
+          "description": "Net change that adds a warning, kgCO2e a year.",
           "title": "Warn Kg Co2E Yr"
         },
         "ack_kg_co2e_yr": {
           "maximum": 1000000000000.0,
           "minimum": 0,
           "type": "number",
-          "description": "Net change that needs a human's acknowledgement.",
+          "description": "Net change that needs a human's acknowledgement, kgCO2e a year.",
           "title": "Ack Kg Co2E Yr"
         },
         "ack_label": {
@@ -199,6 +204,7 @@
           "maximum": 20,
           "minimum": 0,
           "type": "integer",
+          "description": "The most suggestions in one comment. 0: none.",
           "title": "Max Suggestions"
         },
         "assumed_schedule": {
@@ -226,7 +232,8 @@
           "title": "Rules"
         },
         "break_glass": {
-          "$ref": "#/$defs/BreakGlass"
+          "$ref": "#/$defs/BreakGlass",
+          "description": "Who may let an increase through in an incident. Without it: nobody."
         }
       },
       "title": "Gate",
@@ -268,14 +275,17 @@
     },
     "ProtectedTag": {
       "additionalProperties": false,
+      "description": "Resources with this tag get no suggestion, or only some. They are still measured.",
       "properties": {
         "key": {
+          "description": "The name of the tag.",
           "maxLength": 256,
           "minLength": 1,
           "title": "Key",
           "type": "string"
         },
         "values": {
+          "description": "Any of these values.",
           "items": {
             "maxLength": 256,
             "minLength": 1,
@@ -286,6 +296,7 @@
           "type": "array"
         },
         "action": {
+          "description": "`refuse`: no suggestion at all. `restrict`: only `allow_interventions`.",
           "enum": [
             "refuse",
             "restrict"
@@ -295,6 +306,7 @@
         },
         "allow_interventions": {
           "default": [],
+          "description": "With `restrict`: what may be suggested.",
           "items": {
             "enum": [
               "rightsize",
@@ -310,6 +322,7 @@
         },
         "forbid": {
           "default": [],
+          "description": "What the sweep may never propose for stored data.",
           "items": {
             "enum": [
               "expiration",
@@ -334,6 +347,7 @@
       "description": "Stricter for some environments, some directories, or both. Rules only add up.",
       "properties": {
         "name": {
+          "description": "What the comment calls it. The same name as a default rule replaces that one, but never a rule of the organisation.",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,49}$",
           "title": "Name",
           "type": "string"
@@ -365,16 +379,19 @@
           "maximum": 1000000000000.0,
           "minimum": 0,
           "type": "number",
+          "description": "Net change of what the rule covers that adds a warning, kgCO2e a year.",
           "title": "Warn Kg Co2E Yr"
         },
         "ack_kg_co2e_yr": {
           "maximum": 1000000000000.0,
           "minimum": 0,
           "type": "number",
+          "description": "Net change of what the rule covers that needs an acknowledgement.",
           "title": "Ack Kg Co2E Yr"
         },
         "approval": {
-          "$ref": "#/$defs/Approval"
+          "$ref": "#/$defs/Approval",
+          "description": "Asked, besides the rest, of whoever accepts what the rule covers."
         }
       },
       "required": [

@@ -541,6 +541,55 @@ class Evidence(Frozen):
     without_evaluation: str | None = None  # why such a copy does not have it
 
 
+class Totals(Frozen):
+    """A sum over pull requests or suggestions, with its range: assumed loads always have one."""
+
+    count: int
+    kg_co2e_yr: float
+    kg_co2e_yr_low: float
+    kg_co2e_yr_high: float
+
+
+class PilotSummary(Frozen):
+    """What a period with the gate came to (core/pilot.py, `evidence summary`). Numbers only: no
+    name of a person, a repository or a resource, so that it can be shown to others."""
+
+    schema_version: Literal[1] = 1
+    first_run: datetime
+    last_run: datetime
+    runs: int
+    runs_sha256: Sha256  # of the sorted hashes of the runs' evidence.json, one on a line
+    repositories: int
+    data_origin: DataOrigin | None
+    methodology_versions: list[str]  # more than one: the sums mix results that differ by it
+    factors_versions: list[str]
+    grid_tiers: list[str]
+    reasons: dict[str, int]  # runs without a result, or with a part of one, by code
+    seconds_p50: float | None  # of the evaluation
+    seconds_p95: float | None
+    pull_requests: int
+    last_status: dict[str, int]  # pull requests by their last result; `no_result`
+    needed_acknowledgement: int
+    accepted: int
+    break_glass: int
+    resources_measurable: int  # changed, and of a kind the gate can measure
+    resources_quantified: int
+    resources_not_assessed: int
+    with_suggestions: int
+    with_suggestions_taken: int
+    proposed_increases: Totals  # the last result of every pull request, merged or not
+    proposed_decreases: Totals
+    suggestions_offered: Totals  # the best one for each resource
+    suggestions_taken: Totals  # those that the last result has
+    # What was merged; None if that was not given. Never to be added to the proposed figures.
+    merged: int | None
+    merged_without_result: int | None  # the merged commit has none
+    merged_open: int | None  # merged with ack_required or not_evaluated
+    merged_increases: Totals | None
+    merged_decreases: Totals | None
+    merged_suggestions: Totals | None
+
+
 class PredictedMachine(Frozen):
     """What a projection is of, so that it can be compared after deploy."""
 

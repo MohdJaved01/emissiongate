@@ -18,6 +18,7 @@ LOCKS = ("runtime", "dev", "build")
 INSTALLERS = [
     ROOT / "Makefile",
     ROOT / "README.md",
+    ROOT / "docs" / "SWEEP.md",
     ROOT / "Dockerfile",
     *sorted((ROOT / "scripts").glob("*.sh")),
     *sorted((ROOT / ".github" / "workflows").glob("*.y*ml")),
@@ -32,6 +33,8 @@ ALLOWED = {
     "our own wheel": r'--no-deps ("\$RUNNER_TEMP"|)/dist/\*\.whl',
     "zizmor, from its own lock": r"--require-hashes --only-binary :all: --no-deps "
     r"-r \.github/workflow-lint-requirements\.txt",
+    "the documentation site, from its own lock": r"--require-hashes --only-binary :all: "
+    r"-r \.github/docs-requirements\.txt",
 }
 ALLOWED_COMMANDS = re.compile(
     "|".join(f"install {shape}" for shape in ALLOWED.values())
@@ -158,10 +161,11 @@ def test_the_installers_are_found() -> None:
     from_lock = {p.name for p in INSTALLERS if LOCKED in p.read_text(encoding="utf-8")}
     assert from_lock == {
         "Makefile",
-        "README.md",
+        "SWEEP.md",
         "Dockerfile",
         "codex-cloud-install.sh",
         "ci.yml",
+        "docs.yml",
         "release.yml",
         "emissiongate-gate.yml",
         "emissiongate-publish.yml",
