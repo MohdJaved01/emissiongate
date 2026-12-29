@@ -16,8 +16,11 @@ ESTATE = ROOT / "estate-repo" / ".github" / "workflows"
 EVALUATE = ESTATE / "emissiongate-gate.yml"
 PUBLISH = ESTATE / "emissiongate-publish.yml"
 EXAMPLES = ROOT / "examples" / "workflows"
+REPOSITORIES = sorted((ROOT / "examples" / "repositories").glob("*/repository/.github/workflows"))
 ALL = [
-    p for d in (ROOT / ".github" / "workflows", ESTATE, EXAMPLES) for p in sorted(d.glob("*.yml"))
+    p
+    for d in (ROOT / ".github" / "workflows", ESTATE, EXAMPLES, *REPOSITORIES)
+    for p in sorted(d.glob("*.yml"))
 ]
 PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 
@@ -278,4 +281,5 @@ def test_ci_lints_every_workflow_it_ships() -> None:
     (zizmor,) = [s["run"] for s in lint if s.get("run", "").startswith("zizmor ")]
     for run in (actionlint, zizmor):
         assert "examples/workflows/*.yml" in run and "estate-repo/.github/workflows" in run
+        assert "examples/repositories/*/repository/.github/workflows" in run
     assert "action.yml" in zizmor

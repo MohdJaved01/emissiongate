@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/MohdJaved01/emissiongate/main/src/emissiongate/data/config.schema.json
+# The directories are planned on their own, and production has a lower threshold.
+version: 1
+projects:
+  - dir: envs/dev
+  - dir: envs/prod
+gate:
+  rules:
+    - name: production
+      environments: [prod]
+      ack_kg_co2e_yr: 50
+      approval:
+        separation_of_duties: true

@@ -114,9 +114,9 @@ jobs:
           echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/actionlint.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/actionlint.tgz" -C "$RUNNER_TEMP" actionlint
       - name: actionlint (with shellcheck on every run step)
-        run: '"$RUNNER_TEMP/actionlint" .github/workflows/*.yml estate-repo/.github/workflows/*.yml examples/workflows/*.yml'
+        run: '"$RUNNER_TEMP/actionlint" .github/workflows/*.yml estate-repo/.github/workflows/*.yml examples/workflows/*.yml examples/repositories/*/repository/.github/workflows/*.yml'
       - name: zizmor (offline; any finding fails, suppressions are inline with a reason)
-        run: zizmor --offline .github/workflows estate-repo/.github/workflows examples/workflows/*.yml action.yml
+        run: zizmor --offline .github/workflows estate-repo/.github/workflows examples/workflows/*.yml examples/repositories/*/repository/.github/workflows action.yml
 
   # The container image (ADR-0028), built and tested on each architecture it ships for. Not pushed.
   image:

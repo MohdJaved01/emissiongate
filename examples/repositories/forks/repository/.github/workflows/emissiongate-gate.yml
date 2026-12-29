@@ -1,0 +1,58 @@
+# EmissionGate, step 1 of 2: evaluate, in a repository that also gets pull requests from forks. A branch
+# of this repository is planned by your own job, which may have credentials. A fork's code is a
+# stranger's, so it is planned by the gate, in a container without network and without credentials.
+name: emissiongate-gate # emissiongate-publish.yml is triggered by this name
+
+on:
+  pull_request: # never pull_request_target: that would give a stranger's code your token
+    # Labels too: adding or removing the acceptance label must run the gate again.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths: ["**/*.tf", "**/*.tf.json", "**/*.tofu", "**/*.tofu.json", "**/*.tfvars"]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions: {}
+
+concurrency:
+  group: emissiongate-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  ours:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: estate
+          fetch-depth: 0
+          persist-credentials: false # the Action refuses a checkout that holds a token
+      # Here your job gets its role, plans with real state and writes plan.json, as in
+      # https://github.com/MohdJaved01/emissiongate/blob/main/examples/workflows/emissiongate-gate.plan-json.yml
+      # and the Action gets `plan-json`. This example has no AWS account, so the gate plans here too.
+      - uses: MohdJaved01/emissiongate@6a2403d02f8006a08e1b4b7af3b5a2b9c1e7dedd # v0.7.0
+        with:
+          command: evaluate
+          path: estate
+          data-origin: synthetic # `customer` in your repository
+
+  fork:
+    if: github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read # and nothing else, ever: no role, no secret, no `id-token`
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: estate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: MohdJaved01/emissiongate@6a2403d02f8006a08e1b4b7af3b5a2b9c1e7dedd # v0.7.0
+        with:
+          command: evaluate
+          path: estate
+          data-origin: synthetic # `customer` in your repository
