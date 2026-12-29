@@ -23,6 +23,9 @@ project's name, and nothing else may be in the directory. A name has at most 100
 One plan against real state measures **what applying it would do**. That includes changes that were merged
 but not applied yet, and undoing changes made by hand. The comment says so.
 
+**Plan the merged code, not the pull request's last commit.** On GitHub that is what `actions/checkout` gives in a `pull_request` workflow, if you name no `ref`. A branch that is behind lacks what others merged. Its plan undoes that,
+and an increase can disappear behind it. With two plans, the base is the default branch and the head is the merged code. The gate cannot see which commit a plan was made of.
+
 Make the file with either tool:
 
 ```bash

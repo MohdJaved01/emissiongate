@@ -34,15 +34,16 @@ jobs:
         with:
           tofu_wrapper: false # the wrapper adds text to what `show -json` prints
       # There is no AWS account behind this example, so there is no state either, and one plan would show
-      # everything as new. It therefore plans both commits. With real state, one plan of the pull
-      # request is enough: `plan-json` instead of the two inputs below.
+      # everything as new. It therefore plans the default branch, and what merging gives: the commit that
+      # GitHub makes for a pull request, and its first parent. With real state, one plan of the merged
+      # code is enough: `plan-json` instead of the two inputs below.
       - name: Plan before and after
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          MERGED: ${{ github.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          before="$(git -C estate merge-base "$BASE" "$HEAD")"
-          for side in "base $before" "head $HEAD"; do
+          [ "$(git -C estate rev-parse "$MERGED^2")" = "$HEAD" ] || { echo "a newer commit has its own run"; exit 1; }
+          for side in "base $(git -C estate rev-parse "$MERGED^1")" "head $MERGED"; do
             read -r name commit <<< "$side"
             git -C estate worktree add --quiet --detach "$RUNNER_TEMP/$name" "$commit"
             cd "$RUNNER_TEMP/$name"

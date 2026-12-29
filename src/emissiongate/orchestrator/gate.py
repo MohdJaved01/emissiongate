@@ -90,6 +90,7 @@ STATE = "EVALUATING"
 SHA = re.compile(r"[0-9a-f]{40}")
 PLAN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._()-]{0,99}")  # shown in the comment
 MAX_PLANS = 200
+NOT_MERGED = "it is not known what merging this gives: {}"
 WORKERS = 4  # plans at the same time (ADR-0062). Each needs a processor, and memory for a provider.
 MAX_CHECKS = 12  # suggestions planned in one run, about 7 seconds each
 TELEMETRY_ID = re.compile(r"[A-Za-z0-9_-]{1,255}")  # names a file: never a path
@@ -213,6 +214,7 @@ class _Ctx:
     notes: list[str] = field(default_factory=list)
     head_files: dict[str, str | None] = field(default_factory=dict)  # the code, by path
     base_files: dict[str, str | None] = field(default_factory=dict)
+    moved: set[str] = field(default_factory=set)  # files that merging makes unlike the branch's
     origin: DataOrigin | None = None  # what the workflow declares
     links: dict[str, str | None] = field(default_factory=dict)  # entries that were not exported
     left_out: bool = False  # whether a note says that something was not evaluated
@@ -683,15 +685,14 @@ class Gate:
         assert self.estate_dir is not None  # checked in __init__
         base_dir, head_dir = tmp / "base", tmp / "head"
         try:
-            began = self._began(c)
+            merged = self._merged(c, tmp / "merged")
         except gitrefs.GitError as exc:
             shas = [self._commit(c, side, r) for side, r in self._refs()]
             finish = self._finisher(c, run_dir, tracker, t0, started, *shas)
-            why = f"it is not known where the branch began: {exc}"
-            return finish([], reason=why, code="base_unknown")
-        base_tree = gitrefs.export_tree(self.estate_dir, began, base_dir)
-        head_tree = gitrefs.export_tree(self.estate_dir, self.head_ref, head_dir)
-        base_sha, head_sha = base_tree.sha, head_tree.sha
+            return finish([], reason=NOT_MERGED.format(exc), code="not_mergeable")
+        base_tree = gitrefs.export_tree(self.estate_dir, self.base_ref, base_dir)
+        head_tree = gitrefs.export_tree(self.estate_dir, merged, head_dir)
+        base_sha, head_sha = base_tree.sha, gitrefs.rev_parse(self.estate_dir, self.head_ref)
         for side, tree in (("base", base_tree), ("head", head_tree)):
             c.ledger.append(
                 state=STATE,
@@ -707,7 +708,7 @@ class Gate:
             for side, d, tree in (("base", base_dir, base_tree), ("head", head_dir, head_tree))
         }
         c.head_files = texts["head"]
-        names = gitrefs.changed(self.estate_dir, base_sha, head_sha)
+        names = gitrefs.changed(self.estate_dir, base_sha, merged)
         c.links = {r.path: r.target for t in (base_tree, head_tree) for r in t.refused if r.path}
         selection = projects.select(s.projects, texts["base"], texts["head"], names, c.links)
         c.alone, c.shared = selection.known == 1, selection.shared
@@ -927,20 +928,22 @@ class Gate:
     def _refs(self) -> tuple[tuple[str, str], tuple[str, str]]:
         return ("base", self.base_ref), ("head", self.head_ref)
 
-    def _began(self, c: _Ctx) -> str:
-        """The commit where the branch left the base. Compared with the base itself, what others
-        merged since then would count as undone, and could hide an increase (THREAT_MODEL B1.10).
-        The configuration still comes from the base itself, which is newer."""
+    def _merged(self, c: _Ctx, objects: Path) -> gitrefs.Merged:
+        """What merging the pull request gives, which is what the base is compared with. The branch
+        itself lacks what others merged since it began. That would count as undone, and could hide
+        an increase (THREAT_MODEL B1.10)."""
         assert self.estate_dir is not None
-        sha = gitrefs.merge_base(self.estate_dir, self.base_ref, self.head_ref)
+        merged = gitrefs.merge(self.estate_dir, self.base_ref, self.head_ref, objects)
+        head = gitrefs.rev_parse(self.estate_dir, self.head_ref)
+        c.moved = set(gitrefs.changed(self.estate_dir, head, merged))
         c.ledger.append(
             state=STATE,
             kind="tool_call",
             agent="diff_collector",
-            tool="git.merge_base",
-            detail={"sha": sha},
+            tool="git.merge_tree",
+            detail={"tree": merged.tree, "behind": merged.objects is not None},
         )
-        return sha
+        return merged
 
     def _commit(self, c: _Ctx, side: str, ref: str) -> str:
         """The commit a plan is reported for. A full SHA is taken as given, since the checkout of a
@@ -1005,16 +1008,21 @@ class Gate:
             return finish([self._unreadable(c, Project(), plans.files()[0][0], exc)])
         several = bool(sets[0][0])  # a directory, also with one plan in it
         c.alone = not several
-        c.head_files = self._read_code(c, "head", self.head_ref)
-        if plans.base is not None or s.projects:
-            try:
-                began = self._began(c)
-            except gitrefs.GitError:  # the checkout of a plan job may be shallow
-                began = self.base_ref
-            c.base_files = self._read_code(c, "base", began)
         # With a list of the projects it is known which of them need a plan: the job that makes the
         # plans may have failed for one, and the comment must not look complete then.
-        need = self._need_plans(c, s) if s.projects else ()
+        need: tuple[Project, ...] = ()
+        with tempfile.TemporaryDirectory(prefix="eg-merged-") as tmp:
+            try:
+                after = self._after(c, Path(tmp) / "objects")
+            except gitrefs.GitError as exc:
+                if s.projects:
+                    return finish([], reason=NOT_MERGED.format(exc), code="not_mergeable")
+                after = self.head_ref  # the plans say what they say; the code only tells where
+            c.head_files = self._read_code(c, "head", after)
+            if plans.base is not None or s.projects:
+                c.base_files = self._read_code(c, "base", self.base_ref)
+            if s.projects:
+                need = self._need_plans(c, s, after)
         if not several and len(need) > 1:
             names = ", ".join(p.name for p in need[:5]) + (", ..." if len(need) > 5 else "")
             why = f"there is one plan, and {len(need)} projects changed ({names})"
@@ -1042,12 +1050,23 @@ class Gate:
     def _is_of(self, c: _Ctx, found: diff_collector.Comparison, folder: str) -> bool:
         return any(locate.declares(f, found.config, folder) for f in (c.head_files, c.base_files))
 
-    def _need_plans(self, c: _Ctx, s: Settings) -> tuple[Project, ...]:
+    def _after(self, c: _Ctx, objects: Path) -> str | gitrefs.Merged:
+        """The code after merging, or the ref of the last commit if the checkout lacks one of the
+        two. `GitError` if both are there and cannot be merged."""
+        if self.estate_dir is None:
+            return self.head_ref
+        try:
+            for ref in (self.base_ref, self.head_ref):
+                gitrefs.rev_parse(self.estate_dir, ref)
+        except gitrefs.GitError:
+            return self.head_ref
+        return self._merged(c, objects)
+
+    def _need_plans(self, c: _Ctx, s: Settings, after: str | gitrefs.Merged) -> tuple[Project, ...]:
         """The projects that the pull request changes, in a repository that lists them."""
         assert self.estate_dir is not None  # the configuration was read from it
         try:
-            began = gitrefs.merge_base(self.estate_dir, self.base_ref, self.head_ref)
-            names = gitrefs.changed(self.estate_dir, began, self.head_ref)
+            names = gitrefs.changed(self.estate_dir, self.base_ref, after)
         except gitrefs.GitError:
             names = None
         if names is None or not c.base_files or not c.head_files:
@@ -1123,7 +1142,7 @@ class Gate:
         # can make. The comment says so.
         return self._quantify(c, s, project, found, None, planned)
 
-    def _read_code(self, c: _Ctx, side: str, ref: str) -> dict[str, str | None]:
+    def _read_code(self, c: _Ctx, side: str, ref: str | gitrefs.Merged) -> dict[str, str | None]:
         """One side's files, only read: to say where a resource is written, and to confirm a region
         that is a variable. Without them, as in a shallow checkout of another commit, the check has
         no annotations and such a region is not known."""
@@ -1181,7 +1200,9 @@ class Gate:
         written = locate.Sources(c.head_files, found.config, planned)
         for ch in relevant:
             parts = found.after[ch.address].parts if ch.address in found.after else ()
-            blocks = [b for b in map(written.block, dict.fromkeys(parts)) if b is not None]
+            # The lines are those of the branch, where the annotations go.
+            here = (b for b in map(written.block, dict.fromkeys(parts)) if b is not None)
+            blocks = [b for b in here if b.path not in c.moved]
             if blocks:
                 c.sources[in_project(project.name, ch.address)] = blocks
         facts: list[Fact] = []

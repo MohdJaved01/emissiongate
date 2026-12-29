@@ -55,7 +55,7 @@ reports (a PR comment and a check, not a new PR).
 ```
 PR event (*.tf changed)
   → Planner      scope = changed files, budget for this check
-  → Diff Collector  plan the commit where the branch began, and head (tofu plan -refresh=false -out, tofu show -json),
+  → Diff Collector  plan the target branch, and what merging gives (tofu plan -refresh=false -out, tofu show -json),
                     pair resources by address: added | removed | changed (carbon-relevant attributes)
   → Quantifier   energy and emissions for both sides; observed utilisation where telemetry exists,
                  assumption bands where it doesn't; provenance and tier on every figure

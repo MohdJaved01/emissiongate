@@ -155,22 +155,50 @@ def test_only_the_suggestions_that_are_shown_are_planned(tmp_path: Path, tofu) -
     assert deltas == sorted(deltas) and deltas[-1] < 0
 
 
-@pytest.mark.parametrize("size", [40, 0], ids=["others added", "others removed"])
-def test_what_others_merged_is_no_part_of_the_change(tmp_path: Path, tofu, size: int) -> None:
-    """Up to 0.7.0 the figure was against the target as it is now. Then an increase that others had
-    merged since hid the pull request's own, and a check that should ask passed."""
+def _git(repo: Path, *args: str) -> None:
+    who = ("-c", "user.email=t@example.invalid", "-c", "user.name=t")
+    subprocess.run(["git", *who, *args], cwd=repo, check=True, capture_output=True)
+
+
+def _another(repo: Path, branch: str, size: int) -> None:
+    """A commit on `branch` that sets the size of a group which the pull request leaves alone."""
+    _git(repo, "checkout", "-q", branch)
+    text = GROUP.format(n=9, itype=TYPES[0], size=size)
+    (repo / "g9.tf").write_text(text, encoding="utf-8", newline="\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", f"{size} on {branch}")
+
+
+def _with_another(tmp_path: Path) -> Path:
     repo = _repo(tmp_path, [""])
+    _another(repo, "main", 20)
+    _git(repo, "checkout", "-q", "change")
+    _git(repo, "merge", "-q", "--no-edit", "main")
+    return repo
+
+
+@pytest.mark.parametrize("size", [100, 0], ids=["others added", "others removed"])
+def test_what_others_merged_is_no_part_of_the_change(tmp_path: Path, tofu, size: int) -> None:
+    """Up to 0.7.0 the last commit was compared with the target as it is now. Then an increase that
+    others had merged since hid the pull request's own, and a check that should ask passed."""
+    repo = _with_another(tmp_path)
     before = _run(tmp_path, repo).result
     assert before.status == "ack_required"
-    git = ["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t"]
-    subprocess.run([*git, "checkout", "-q", "main"], cwd=repo, check=True)
-    for n, itype in enumerate(TYPES):
-        text = GROUP.format(n=n, itype=itype, size=size)
-        (repo / f"g{n}.tf").write_text(text, encoding="utf-8", newline="\n")
-    subprocess.run([*git, "commit", "-q", "-a", "-m", "others"], cwd=repo, check=True)
+    _another(repo, "main", size)
     after = _run(tmp_path, repo, "again").result
-    assert after.status == before.status and after.base_sha == before.base_sha
+    assert after.status == before.status and after.head_sha == before.head_sha
     assert after.net_kg_co2e_yr == before.net_kg_co2e_yr > 0
+
+
+def test_a_decrease_that_the_target_has_does_not_hide_an_increase(tmp_path: Path, tofu) -> None:
+    """The branch copies a decrease that others have merged since it began."""
+    repo = _with_another(tmp_path)
+    alone = _run(tmp_path, repo).result
+    _another(repo, "main", 0)
+    _another(repo, "change", 0)
+    result = _run(tmp_path, repo, "again").result
+    assert result.status == alone.status == "ack_required"
+    assert result.net_kg_co2e_yr == alone.net_kg_co2e_yr > 0
 
 
 def test_one_that_does_not_plan_makes_room_for_the_next(tmp_path: Path, tofu) -> None:
