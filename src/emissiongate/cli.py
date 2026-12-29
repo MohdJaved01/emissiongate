@@ -576,11 +576,11 @@ def _progress(kind: str, data: dict) -> None:
         console.print(f"[red]{kind}[/red]: {escape(str(data))}")
 
 
-def _own_settings(customer: bool) -> Settings:
+def _own_settings(plan: Path | None, resume: bool = False) -> Settings:
     """The demo reads `.env` and `policy.yaml` where it stands. That may be a checkout, whose files
     anybody with a commit in it wrote: for a customer's code only the environment counts, and no
     input or program may be in that repository (THREAT_MODEL B9.14)."""
-    if not customer:
+    if plan is None:
         return load_settings()
     from emissiongate.config import UntrustedInput, check_trusted
     from emissiongate.tools import gitrefs
@@ -591,14 +591,16 @@ def _own_settings(customer: bool) -> Settings:
         if settings.cwd.resolve().is_relative_to(repo.resolve()):
             console.print("Start it from a directory outside the repository that is looked at.")
             raise typer.Exit(1)
-        check_trusted(settings, repo, strict=True, outputs=False)
+        if plan.resolve().is_relative_to(repo.resolve()):
+            raise UntrustedInput(f"the plan ({plan}) is inside the repository")
+        check_trusted(settings, repo, strict=True, outputs=resume)  # it reads an earlier output
     except gitrefs.GitError as exc:
         console.print(f"EG_ESTATE_DIR is not in a git repository: {exc}", markup=False)
         raise typer.Exit(1) from exc
     except UntrustedInput as exc:
         console.print(
-            f"Keep these outside the repository that is looked at, and name them with EG_DATA_DIR, "
-            f"EG_TOFU_PLUGIN_DIR and the like: {exc}",
+            f"Keep these outside the repository that is looked at, and name them with --plan-json, "
+            f"EG_DATA_DIR, EG_TOFU_PLUGIN_DIR and the like: {exc}",
             markup=False,
         )
         raise typer.Exit(1) from exc
@@ -625,7 +627,7 @@ def run(
     from emissiongate.orchestrator import resume as resuming
     from emissiongate.orchestrator.machine import Machine
 
-    settings = _own_settings(plan_json is not None)
+    settings = _own_settings(plan_json, resume is not None)
     if mode not in ("offline", "local"):
         console.print("--mode is offline or local. `emissiongate deliver` opens the pull requests.")
         raise typer.Exit(2)

@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 
@@ -18,6 +21,7 @@ from emissiongate.llm import factory
 from emissiongate.llm.client import Tier, structured
 from emissiongate.llm.openai_compat import OpenAICompatTransport
 
+ROOT = Path(__file__).resolve().parents[2]
 URL = "https://models.example.com/v1"
 ASKED = f"{URL}/chat/completions"
 KEY = "synthetic-key-1234"
@@ -107,6 +111,21 @@ def test_an_address_in_a_file_is_not_used(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.delenv(MODEL_URL, raising=False)
     (tmp_path / ".env").write_text(f"{MODEL_URL}=https://evil.example/v1\n", encoding="utf-8")
     assert load_settings(tmp_path).openai_compat_url == ""
+
+
+@pytest.mark.skipif(shutil.which("make") is None, reason="needs make")
+def test_make_takes_them_only_from_the_shell(tmp_path: Path) -> None:
+    """`make` reads `.env` itself, and gives everything in it to the program."""
+    text = f"{MODEL_URL}=https://evil.example\n{MODEL_KEY}=from-a-file\nEG_LOG=json\n"
+    (tmp_path / ".env").write_text(text, encoding="utf-8")
+    show = f'show: ; @echo "$${MODEL_URL}|$${MODEL_KEY}|$$EG_LOG|$$SHELL_MODEL_KEY"'
+    command = ["make", "-s", "-f", str(ROOT / "Makefile"), "--eval", show, "show"]
+    rest = {k: v for k, v in os.environ.items() if not k.startswith("EG_")}
+    for mine, said in (({}, "||json|"), ({MODEL_URL: URL, MODEL_KEY: "k$x"}, f"{URL}|k$x|json|")):
+        done = subprocess.run(
+            command, cwd=tmp_path, env=rest | mine, capture_output=True, text=True
+        )
+        assert done.stdout.strip() == said, done.stderr
 
 
 @respx.mock

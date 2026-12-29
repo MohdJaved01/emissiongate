@@ -3,10 +3,16 @@ SHELL := /bin/bash
 PY    := .venv/bin/python
 EG    := .venv/bin/emissiongate
 SEED  ?= 42
+# A company's model endpoint and its key are only taken from your shell, never from a file (ADR-0071).
+SHELL_MODEL_URL := $(value EG_OPENAI_COMPAT_URL)
+SHELL_MODEL_KEY := $(value EG_OPENAI_COMPAT_KEY)
 # Defaults come from .env.example (committed); your .env overrides them.
 -include .env.example
 -include .env
+EG_OPENAI_COMPAT_URL := $(value SHELL_MODEL_URL)
+EG_OPENAI_COMPAT_KEY := $(value SHELL_MODEL_KEY)
 export
+unexport SHELL_MODEL_URL SHELL_MODEL_KEY
 TOFU         ?= $(or $(EG_TOFU_BIN),tofu)
 PROVIDER_DIR ?= $(or $(EG_TOFU_PLUGIN_DIR),.tofu-providers)
 

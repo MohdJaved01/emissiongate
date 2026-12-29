@@ -106,15 +106,17 @@ def seen_before(name: str, ours: Iterable[Opened]) -> str | None:
 
 
 def too_soon(
-    address: str, directory: str, ours: Iterable[Opened], measured_from: datetime
+    resource: tuple[str, str, str], ours: Iterable[Opened], measured_from: datetime
 ) -> str | None:
     """Why a fix has to wait: a part of its loads is from before a merged fix, when the resource
-    was another. `measured_from`: the first hour of those loads."""
+    was another. `resource`: its directory, name and address. `measured_from`: the first hour of
+    those loads. The name of the branch says what was merged: anybody can edit the text."""
+    directory, rid, address = resource
+    names = {branch(directory, rid, kind, address) for kind in get_args(Intervention)}
     for o in ours:
-        about = read_marker(o.body, o.branch) if o.outcome == "merged" else None
-        if about is None or o.closed_at is None or o.closed_at <= measured_from:
+        if o.outcome != "merged" or o.closed_at is None or o.closed_at <= measured_from:
             continue
-        if (about.address, about.directory) == (address, directory):
+        if o.branch in names:
             return (
                 f"#{o.number} changed it on {o.closed_at:%Y-%m-%d}, and its loads begin on "
                 f"{measured_from:%Y-%m-%d}: measure it again later"

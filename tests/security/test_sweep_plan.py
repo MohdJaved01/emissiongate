@@ -237,6 +237,7 @@ def test_a_repository_cannot_configure_the_sweep_that_looks_at_it(
     (repo / ".env").write_text("EG_TOFU_BIN=./evil\nEG_LLM_PROVIDER=openai_compat\n", "utf-8")
     (repo / "policy.yaml").write_text("llm: {providers: [openai_compat]}\n", encoding="utf-8")
     commit(repo, ".env", "policy.yaml")
+    plan = tmp_path / "plan.json"
     monkeypatch.chdir(repo)
     for name in ("EG_TOFU_BIN", "EG_LLM_PROVIDER", "EG_POLICY", "EG_DATA_DIR"):
         monkeypatch.setenv(name, "")
@@ -245,15 +246,22 @@ def test_a_repository_cannot_configure_the_sweep_that_looks_at_it(
     monkeypatch.setenv("EG_DATA_DIR", str(data))
     monkeypatch.setenv("EG_TOFU_PLUGIN_DIR", str(tmp_path / "mirror"))
     with pytest.raises(typer.Exit):  # nothing in the current directory may be somebody else's
-        cli._own_settings(customer=True)
+        cli._own_settings(plan)
     away = tmp_path / "away"
     away.mkdir()
     for name in (".env", "policy.yaml"):  # it is not read in any directory
         (away / name).write_bytes((repo / name).read_bytes())
     monkeypatch.chdir(away)
-    s = cli._own_settings(customer=True)
+    s = cli._own_settings(plan)
     assert (s.tofu_bin, s.llm_provider) == ("tofu", "ollama")
     assert away not in s.policy_path.parents and s.model_small  # the package's defaults
+    with pytest.raises(typer.Exit):
+        cli._own_settings(repo / "plan.json")
+    monkeypatch.setenv("EG_RUNS_DIR", str(repo / "runs"))
+    assert cli._own_settings(plan).runs_dir == repo / "runs"  # it may write there
+    with pytest.raises(typer.Exit):  # and not take a fix from there
+        cli._own_settings(plan, resume=True)
+    monkeypatch.setenv("EG_RUNS_DIR", str(tmp_path / "runs"))
     monkeypatch.setenv("EG_DATA_DIR", str(repo / "data"))
     with pytest.raises(typer.Exit):
-        cli._own_settings(customer=True)
+        cli._own_settings(plan)

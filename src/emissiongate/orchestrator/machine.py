@@ -249,7 +249,7 @@ class Machine:
             self._transition(
                 ctx, "DELIVERING", {"candidates": [c.candidate_id for c in strategy.candidates]}
             )
-            tools = tf.identity(ctx.tofu)
+            tools = self._tools(ctx)
             for cand in strategy.candidates:
                 ctx.budget.check()
                 if not ctx.budget.pr_slot():
@@ -650,6 +650,19 @@ class Machine:
             "large": f"{s.model_large}@{s.think_large}",
         }
         return named | ({"provider": s.llm_provider} if s.llm_provider != "ollama" else {})
+
+    def _tools(self, ctx: RunContext) -> str:
+        """What plans here, for the key of a finished fix."""
+        tools = tf.identity(ctx.tofu)
+        sha256 = hashlib.sha256(tools.encode()).hexdigest()
+        ctx.ledger.append(
+            state=ctx.state,
+            kind="tool_call",
+            agent="orchestrator",
+            tool="tofu.identity",
+            detail={"version": tools.partition("\n")[0] or None, "sha256": sha256},
+        )
+        return tools
 
     def _tofu_version(self, ctx: RunContext) -> str | None:
         version = tf.version(ctx.tofu)

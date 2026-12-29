@@ -430,7 +430,7 @@ class GateResult(Frozen):
     projection_event_id: int | None = None  # ledger event holding every projection
     data_origin: DataOrigin | None = None  # EG_DATA_ORIGIN; None: not declared (invariant 12)
     plan_source: PlanSource = "sandbox"  # "sandbox" | "plan-json" | "plan-pair" (ADR-0031)
-    methodology_version: str  # publish refuses an evaluation made with another one
+    methodology_version: str  # publish refuses one that is not in `GATE_VERSIONS`
     price_source: (
         Literal["aws-price-list", "billing", "synthetic"] | None
     )  # None: no prices (ADR-0043)
@@ -806,7 +806,7 @@ class Score(Frozen):
 - 29 Dec 2026 (E11, ADR-0069): an advisory can be `by_hand`. `PredictedMachine.telemetry` is empty if only a file named by the address has its metrics.
 - 29 Dec 2026 (E11, ADR-0068): `Delivery` and `Feedback` are new, with their kinds of evidence. A draft has the names of the blobs it replaces (`base`), the addresses it is about and its figure with the ledger event. `RunManifest` has `policy_sha256`.
   A saving or a rank by cost can be `None`. In a metrics file `stored_gb` and `unattached_days` need `as_of`.
-- 29 Dec 2026 (E11, ADR-0071): `LlmCase` and `LlmLoad` are new, for the bake-off. `SciResult.missing` says what is not in the figure: the energy of a model on another machine, or of a stopped runs.
+- 29 Dec 2026 (E11, ADR-0071): `LlmCase` and `LlmLoad` are new, for the bake-off. `SciResult.missing` says what is not in the figure: the energy of a model on another machine, or of a stopped run.
 - 29 Dec 2026 (E10, ADR-0066): the reason `not_mergeable`. `base_sha` and `head_sha` are still the tip of the target branch and the last commit of the pull request. What was planned as the head is the result of merging the two: its tree is in the ledger event
   `git.merge_tree`, with both commits.
 - 29 Dec 2026 (E10, ADR-0065): `PilotSummary` and `Totals`, what `evidence summary --json` prints. Computed in `core/pilot.py`: `proposed…` are sums over the last result of each pull request, `merged…` over the result of its merged commit, `suggestions…` over all its

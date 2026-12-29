@@ -266,8 +266,8 @@ class Deliverer:
             files = _written(d, source.code.directory)
             why = self._not_again(d, files, policy, now, head)
             if not why and d.measured_from is not None:
-                where = source.code.directory
-                why = delivery.too_soon(d.addresses[0], where, before, d.measured_from)
+                resource = (source.code.directory, _parts(d)[0], d.addresses[0])
+                why = delivery.too_soon(resource, before, d.measured_from)
             if why:
                 self._note(out, d, "skipped", why)
             else:
