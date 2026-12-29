@@ -30,7 +30,7 @@ for _stream in (sys.stdout, sys.stderr):
         )  # Windows consoles default to cp1252
 console = Console()
 app = typer.Typer(
-    help="EmissionGate: carbon at merge time. All data is synthetic.",
+    help="EmissionGate: what an infrastructure change does to electricity use and emissions.",
     no_args_is_help=True,
     add_completion=False,
     pretty_exceptions_enable=False,  # its box can show the values of variables, and so a token
@@ -293,6 +293,28 @@ def evidence_export(
         out.write_text(text, encoding="utf-8", newline="\n")
     else:
         typer.echo(text, nl=False)
+
+
+@evidence_app.command("summary")
+def evidence_summary(
+    runs: list[Path] = typer.Argument(..., help="Runs, or directories with downloaded artefacts."),
+    merged: Path | None = typer.Option(
+        None,
+        "--merged",
+        help="JSON of `gh pr list --state merged --json number,headRefOid`, for one repository.",
+    ),
+    as_json: bool = typer.Option(False, "--json", help="As JSON, unrounded."),
+) -> None:
+    """Add up the gate's results over a period, without names (docs/PILOT.md). Exit 2: a run was
+    changed or cannot be read."""
+    from emissiongate.orchestrator import evidence, pilot
+    from emissiongate.report.render import render_pilot
+
+    try:
+        found = pilot.summarise(runs, merged)
+    except evidence.EvidenceError as exc:
+        raise _unreadable(exc) from None
+    typer.echo(found.model_dump_json(indent=1) if as_json else render_pilot(found))
 
 
 @evidence_app.command("pseudonymise")

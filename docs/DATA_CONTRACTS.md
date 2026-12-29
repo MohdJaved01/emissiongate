@@ -650,6 +650,10 @@ class Score(Frozen):
 
 ## Validation rules outside the type system
 
+- 29 Dec 2026 (E10, ADR-0065): `PilotSummary` and `Totals`, what `evidence summary --json` prints. Every figure is the sum over the last result of each pull request, computed in `core/pilot.py`, with its range.
+  `runs_sha256` is made from the hashes of the runs' `evidence.json`, so the same runs can be shown to give the same summary. No name of a person, repository or resource is in it. `merged…` is `None` if no
+  list of merged pull requests was given, and never to be added to `proposed…`.
+
 - 28 Dec 2026 (E9, ADR-0060): `reason_code` in `GateResult`, `ProjectResult` and `Evidence`. Files of 0.6 do not have it and are still read. A gate run's ledger ends with an event
   `github.usage` before its last transition.
 

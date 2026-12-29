@@ -1,0 +1,54 @@
+{% macro range(t) -%}
+{{ t.kg_co2e_yr | signed }} ({{ t.kg_co2e_yr_low | signed }} to {{ t.kg_co2e_yr_high | signed }})
+{%- endmacro %}
+{% macro of(part, whole) -%}
+{{ part }} of {{ whole }}{% if whole %} ({{ (part / whole) | pct }}){% endif %}
+{%- endmacro %}
+# EmissionGate: summary of {{ s.pull_requests }} pull request{{ "s" if s.pull_requests != 1 }}
+
+{{ s.first_run.strftime("%Y-%m-%d") }} to {{ s.last_run.strftime("%Y-%m-%d") }} (UTC) · {{ s.runs }} run{{ "s" if s.runs != 1 }} · {{ s.repositories }} repositor{{ "ies" if s.repositories != 1 else "y" }} · data origin: {{ s.data_origin or "not declared" }}
+
+| How the check worked | |
+|---|---:|
+| Resources with a figure, of those the gate can measure | {{ of(s.resources_quantified, s.resources_measurable) }} |
+| Other changed resources, not assessed | {{ s.resources_not_assessed }} |
+| Pull requests without any result | {{ of(s.last_status.get("no_result", 0), s.pull_requests) }} |
+| Pull requests whose last result is "not evaluated" | {{ of(s.last_status.get("not_evaluated", 0), s.pull_requests) }} |
+{% if s.seconds_p50 is not none %}
+| Seconds for an evaluation: median · 95th percentile | {{ "%.0f" | format(s.seconds_p50) }} · {{ "%.0f" | format(s.seconds_p95) }} |
+{% endif %}
+{% for code, n in s.reasons.items() %}
+| Runs with the reason `{{ code }}` | {{ n }} |
+{% endfor %}
+
+| What people did | |
+|---|---:|
+| Pull requests that needed an acknowledgement | {{ of(s.needed_acknowledgement, s.pull_requests) }} |
+| … and were accepted, by the last result | {{ of(s.accepted, s.needed_acknowledgement) }} |
+| … by break-glass | {{ s.break_glass }} |
+| Pull requests with a suggestion that later had it | {{ of(s.with_suggestions_taken, s.with_suggestions) }} |
+
+| **Proposed**, merged or not | How many | kgCO2e/yr |
+|---|---:|---:|
+| Increases | {{ s.proposed_increases.count }} | {{ range(s.proposed_increases) }} |
+| Decreases | {{ s.proposed_decreases.count }} | {{ range(s.proposed_decreases) }} |
+| Suggestions made, the best for each resource | {{ s.suggestions_offered.count }} | {{ range(s.suggestions_offered) }} |
+| Suggestions taken over | {{ s.suggestions_taken.count }} | {{ range(s.suggestions_taken) }} |
+
+{% if s.merged is none %}
+**Merged:** not given. With `--merged` this says what was merged. Nothing above is a saving.
+{% else %}
+| **Merged**, a part of the above | How many | kgCO2e/yr |
+|---|---:|---:|
+| Increases | {{ s.merged_increases.count }} | {{ range(s.merged_increases) }} |
+| Decreases | {{ s.merged_decreases.count }} | {{ range(s.merged_decreases) }} |
+| Suggestions taken over, a part of these changes | {{ s.merged_suggestions.count }} | {{ range(s.merged_suggestions) }} |
+
+Of {{ s.merged }} merged pull request{{ "s" if s.merged != 1 }} with a run, {{ s.merged_without_result }} had no result for the commit that was merged, and {{ s.merged_red }} had a red one.
+{% endif %}
+
+{% if s.methodology_versions | length > 1 or s.factors_versions | length > 1 %}
+**The sums mix results of different versions**, which can give the same change different figures.
+
+{% endif %}
+Every figure is an estimate, from the runs' own results: methodology {{ s.methodology_versions | join(", ") | text or "not said" }}, factors {{ s.factors_versions | join(", ") | text or "not said" }}, grid tier {{ s.grid_tiers | join(", ") or "none" }}. Ranges are for loads that had to be assumed. Ledger: that of each run; the hashes of their evidence have together the SHA-256 `{{ s.runs_sha256 }}`.
