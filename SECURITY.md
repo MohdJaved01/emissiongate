@@ -34,8 +34,8 @@ security advisory, with a CVE where one applies. Reporters are credited unless t
 | [0.7.x](https://github.com/MohdJaved01/emissiongate/releases), 0.6.x | yes |
 | older | no |
 
-The latest minor release and the one before it receive security fixes. One exception:
-that a pull request which rewrites its evaluate workflow is always refused ([changelog](CHANGELOG.md#070), under Security) is fixed in 0.7.0 only.
+The latest minor release and the one before it receive security fixes. Two exceptions. A wrong figure for a branch that is behind its target ([changelog](CHANGELOG.md#071), under Security) is fixed in 0.7.1 only: with an older
+version, bring a branch up to date before you trust its figure, or update. And that a pull request which rewrites its evaluate workflow is always refused ([changelog](CHANGELOG.md#070), under Security) is fixed in 0.7.0 only.
 With 0.6.x, make `EmissionGate / carbon` a required check, or update.
 
 ## What we do ourselves

@@ -47,7 +47,7 @@ A wrong figure is worth [telling us](../SUPPORT.md) at once.
 
 ## Measure
 
-Download the artefacts of the publish workflow and the list of merged pull requests, then add them up. Needs a version after 0.7.0.
+Download the artefacts of the publish workflow and the list of merged pull requests, then add them up. Needs 0.7.1 or later.
 
 ```bash
 gh api --paginate "repos/OWNER/REPO/actions/workflows/emissiongate-publish.yml/runs?event=workflow_run&created=>=2027-01-04&per_page=100" \

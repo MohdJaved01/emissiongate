@@ -102,7 +102,7 @@ emissiongate evidence export runs/* --out runs.jsonl                    # everyt
 emissiongate evidence export runs/* --format otlp --out spans.jsonl     # OpenTelemetry spans, without names
 ```
 
-For a report over weeks, `emissiongate evidence summary runs` adds the runs up, without names ([pilot guide](PILOT.md#measure), after 0.7.0).
+For a report over weeks, `emissiongate evidence summary runs` adds the runs up, without names ([pilot guide](PILOT.md#measure), from 0.7.1).
 
 The first line of each run in `runs.jsonl` has `metrics`: seconds, plans, changed and quantified resources, errors, requests to GitHub, and the energy of the check with its label. `spans.jsonl` is in
 [OpenTelemetry's file format](https://opentelemetry.io/docs/specs/otel/protocol/file-exporter/), which a collector can read. That format is still marked as in development.
