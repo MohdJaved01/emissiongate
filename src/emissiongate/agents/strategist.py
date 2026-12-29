@@ -170,6 +170,7 @@ def strategise(
     th = ctx.policy.thresholds
     s = Strategy()
     above: list[iv.Valuation] = []
+    by_hand: list[iv.Valuation] = []  # worth it, of code that is not edited
     options: dict[str, tuple[list[ParamOption], dict[str, str]]] = {}
     for f in sorted(facts, key=lambda x: x.resource.resource_id):
         r = f.resource
@@ -240,6 +241,8 @@ def strategise(
                         kg_co2e_saved_yr=value.kg_co2e_saved_yr,
                     )
                 )
+            elif "no_fix" in f.meta:
+                by_hand.append(value)
             else:
                 above.append(value)
         if not valued:
@@ -253,6 +256,18 @@ def strategise(
                     )
                 )
 
+    for v in best_per_resource(by_hand):
+        what = ", ".join(f"{k} {x}" for k, x in v.params.items())
+        s.advisories.append(
+            Advisory(
+                resource_id=v.resource_id,
+                kind="by_hand",
+                reason=f"{v.intervention} ({what}): no pull request, because "
+                + s.facts[v.resource_id].meta["no_fix"],
+                blocked_by=list(s.verdicts[v.resource_id].blocked_by),
+                kg_co2e_saved_yr=v.kg_co2e_saved_yr,
+            )
+        )
     s.ranks_all = rank(list(s.valuations.values()))
     deliverable = best_per_resource(above)
     ranks = rank(deliverable)
@@ -332,7 +347,7 @@ def rule_decision(candidate: Candidate) -> PatchDecision:
 
 def revalue(ctx: RunContext, s: Strategy, decision: PatchDecision) -> iv.Valuation:
     """Recompute savings in core for the decided template and parameters."""
-    f = s.facts[decision.candidate_id.split(":")[0]]
+    f = s.facts[decision.candidate_id.rpartition(":")[0]]
     p = decision.params
     if decision.template == "rightsize":
         return iv.value_rightsize(f, ctx.factors, ctx.prices, p["target_instance_type"])

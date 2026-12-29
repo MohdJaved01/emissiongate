@@ -8,7 +8,7 @@ from pathlib import Path
 
 import plandocs as d
 import pytest
-from test_gate_plan_mode import WEB, fleet, gate, settings, write  # noqa: F401  (a fixture)
+from test_gate_plan_mode import WEB, _telemetry, fleet, gate, settings, write  # noqa: F401  (a fixture)
 
 from emissiongate.contracts import GateResult, Projection
 from emissiongate.core.projects import Project
@@ -57,6 +57,16 @@ def test_the_total_decides_and_not_a_single_project(settings, tmp_path: Path) ->
     all_ = gate(later, tmp_path, PlanFiles(folder(tmp_path, "many", **docs))).result
     assert all_.net_kg_co2e_yr == pytest.approx(5 * one.net_kg_co2e_yr)
     assert all_.status == "ack_required"
+
+
+def test_a_load_is_of_one_project(settings, tmp_path: Path) -> None:  # noqa: F811
+    """`aws_autoscaling_group.web.json` and `web.json` could be of any of them."""
+    for file in ("web", WEB):
+        _telemetry(tmp_path, file, resource_id=file)
+    _telemetry(tmp_path, f"b~{WEB}", resource_id=WEB, project="b")
+    plans = PlanFiles(folder(tmp_path, "all", a=fleet(6, 7), b=fleet(6, 8)))
+    found = {p.project: p.basis for p in gate(settings, tmp_path, plans).result.projections}
+    assert found["a"] == "assumed" and found["b"] != "assumed"
 
 
 def test_a_project_that_cannot_be_read_fails_the_check(settings, tmp_path: Path) -> None:  # noqa: F811

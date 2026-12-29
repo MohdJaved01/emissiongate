@@ -11,6 +11,13 @@
 #   evidence  checks what publish left before you sign and store it, and can take the names out.
 #             No token, no network.
 #
+# Three are for the sweep, which looks at what runs already (docs/SWEEP.md, ADR-0070):
+#
+#   queries   writes the CloudWatch queries for a plan. No token, no network.
+#   sweep     reports what could be saved, and drafts fixes. No token, no network.
+#   deliver   opens these drafts as pull requests, once a person has approved the job. Holds the token,
+#             and reaches nothing directly but GitHub's API.
+#
 # Pin it by full commit SHA. That also pins the engine, its factors, OpenTofu and the provider: a release
 # uses the signed image that image.lock names by digest, any other commit builds its own (ADR-0035).
 name: EmissionGate
@@ -22,7 +29,7 @@ branding:
 
 inputs:
   command:
-    description: "`evaluate` (unprivileged), `publish` (privileged) or `evidence` (to keep the record)."
+    description: "`evaluate` (unprivileged), `publish` (privileged), `evidence` (to keep the record), or for the sweep `queries`, `sweep` or `deliver` (privileged)."
     required: true
   data-origin:
     description: "Whose data the figures describe: `customer` or `synthetic`. The comment states it."
@@ -31,22 +38,39 @@ inputs:
     description: >-
       evaluate: the pull request's checkout, with full history. publish: a checkout of the default
       branch, for `.emissiongate/config.yml`. Never the pull request's. evidence: the directory that the
-      artefact of publish was downloaded to.
+      artefact of publish was downloaded to. sweep, deliver: a checkout of the default branch, with full
+      history. queries: not used, give `.`.
     required: true
   telemetry:
-    description: "evaluate: optional directory with metrics/ and prices, outside `path`. Read-only."
+    description: "evaluate, sweep: optional directory with metrics/ and prices, outside `path`. Read-only."
     default: ""
   plan-json:
     description: >-
       evaluate: a plan your job made against real state (`tofu show -json` or `terraform show -json`), read
       instead of planning. Or a directory with one such file for each project, named after it. Outside any
-      checkout. It holds secrets: use it in the job that made it, and never upload it.
+      checkout. It holds secrets: use it in the job that made it, and never upload it. queries, sweep: a
+      plan of the default branch.
     default: ""
   base-plan:
     description: "evaluate: with `head-plan`, two plans (or directories) to compare instead of one `plan-json`."
     default: ""
   head-plan:
     description: "evaluate: see `base-plan`."
+    default: ""
+  directory:
+    description: "sweep: the directory that was planned, below `path`. Empty: the top."
+    default: ""
+  project:
+    description: "queries: the project's name, if the repository has several."
+    default: ""
+  cloudwatch:
+    description: "sweep: the directory of `queries-path`, with CloudWatch's answers in it (docs/METRICS.md)."
+    default: ""
+  sweep-run:
+    description: "deliver: the directory that the artefact of sweep was downloaded to."
+    default: ""
+  environment:
+    description: "deliver: the environment of this job. Its required reviewers approve what is opened."
     default: ""
   org-config:
     description: >-
@@ -62,7 +86,9 @@ inputs:
       or else one built from it. `build`: always build.
     default: ""
   github-token:
-    description: "publish only: `github.token` with checks and pull-requests write. Refused by evaluate."
+    description: >-
+      publish: `github.token` with checks and pull-requests write. deliver: a GitHub App's token with contents
+      and pull-requests write, and actions read. Refused by the other commands.
     default: ""
   members-token:
     description: >-
@@ -115,7 +141,7 @@ inputs:
 
 outputs:
   status:
-    description: "pass, pass_with_warning, ack_required, accepted, not_evaluated, refused, or stale (publish: the pull request has moved on, nothing published)."
+    description: "pass, pass_with_warning, ack_required, accepted, not_evaluated, refused, or stale (publish: the pull request has moved on, nothing published). sweep, deliver: done or refused."
     value: ${{ steps.run.outputs.status }}
   reason:
     description: "Why there is no result, or only a part of one, as a code: see docs/OPERATIONS.md. Empty when there is nothing to say."
@@ -126,6 +152,12 @@ outputs:
   coverage:
     description: "Resources quantified out of those changed, such as `2/3`."
     value: ${{ steps.run.outputs.coverage }}
+  drafts:
+    description: "sweep: how many fixes were drafted."
+    value: ${{ steps.run.outputs.drafts }}
+  queries-path:
+    description: "queries: a directory with `requests/`. Put CloudWatch's answers in `answers/`, by the same names."
+    value: ${{ steps.paths.outputs.queries }}
   evidence-path:
     description: "Directory with one directory for the run: its result, its ledger and `evidence.json`."
     value: ${{ steps.paths.outputs.evidence }}
@@ -137,7 +169,9 @@ runs:
     - name: Paths
       id: paths
       shell: bash
-      run: echo "evidence=$RUNNER_TEMP/emissiongate/evidence" >> "$GITHUB_OUTPUT"
+      run: |
+        echo "evidence=$RUNNER_TEMP/emissiongate/evidence" >> "$GITHUB_OUTPUT"
+        echo "queries=$RUNNER_TEMP/emissiongate/queries" >> "$GITHUB_OUTPUT"
 
     - name: Download the evaluation (untrusted data)
       # The artefact actions from v4 on do not support GitHub Enterprise Server (its API is /api/v3).
@@ -159,6 +193,11 @@ runs:
         TARGET: ${{ inputs.path }}
         TELEMETRY: ${{ inputs.telemetry }}
         ORG_CONFIG: ${{ inputs.org-config }}
+        DIRECTORY: ${{ inputs.directory }}
+        PROJECT: ${{ inputs.project }}
+        CLOUDWATCH: ${{ inputs.cloudwatch }}
+        SWEEP_RUN: ${{ inputs.sweep-run }}
+        ENVIRONMENT: ${{ inputs.environment }}
         PLAN_JSON: ${{ inputs.plan-json }}
         BASE_PLAN: ${{ inputs.base-plan }}
         HEAD_PLAN: ${{ inputs.head-plan }}
@@ -180,10 +219,10 @@ runs:
       run: '"$GITHUB_ACTION_PATH/scripts/action.sh" "$COMMAND"'
 
     - name: Keep the result and the ledger
-      if: always() && inputs.command != 'evidence' && steps.paths.outputs.evidence != '' && !endsWith(github.api_url, '/api/v3')
+      if: always() && inputs.command != 'evidence' && inputs.command != 'queries' && steps.paths.outputs.evidence != '' && !endsWith(github.api_url, '/api/v3')
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: emissiongate-${{ inputs.command == 'publish' && format('publish-{0}', inputs.run-id) || format('gate-{0}', inputs.pr-number) }}
+        name: emissiongate-${{ inputs.command == 'publish' && format('publish-{0}', inputs.run-id) || inputs.command == 'evaluate' && format('gate-{0}', inputs.pr-number) || format('{0}-{1}', inputs.command, github.run_id) }}
         path: ${{ steps.paths.outputs.evidence }}
         retention-days: ${{ inputs.retention-days }}
         if-no-files-found: ignore

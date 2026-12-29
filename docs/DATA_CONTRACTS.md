@@ -693,6 +693,27 @@ class Reconciliation(Frozen):
     rows: list[ReconciliationRow]
 
 
+# ---------- metrics from CloudWatch (ADR-0069) ----------
+
+
+class MetricQuery(Frozen):
+    """What one query is for. What AWS calls the resource is only in the request."""
+
+    address: str
+    series: str  # "cpu", "gpu", "running", or "stored:<S3 storage type>"
+    instance: int = Field(0, ge=0)  # which of the resource's instances
+
+
+class MetricsIndex(Frozen):
+    """index.json beside the requests that `emissiongate metrics queries` writes."""
+
+    schema_version: Literal[1] = 1
+    project: str = ""
+    start: AwareDatetime
+    end: AwareDatetime
+    queries: dict[str, MetricQuery]  # by the id of the query
+
+
 # ---------- model bake-off (ADR-0013) ----------
 
 
@@ -736,6 +757,7 @@ class Score(Frozen):
 ## Validation rules outside the type system
 
 - 29 Dec 2026 (E11, ADR-0067): the sweep's `RunManifest` has `data_origin`, `price_source`, `price_as_of`, `code` and `notes`. `Utilisation` has `mask_instances`, its mask is in the time of the region, and `datapoints` counts only hours whose load is known.
+- 29 Dec 2026 (E11, ADR-0069): an advisory can be `by_hand`. `PredictedMachine.telemetry` is empty if only a file named by the address has its metrics.
 - 29 Dec 2026 (E11, ADR-0068): `Delivery` and `Feedback` are new, with their kinds of evidence. A draft has the names of the blobs it replaces (`base`), the addresses it is about and its figure with the ledger event. `RunManifest` has `policy_sha256`.
   A saving or a rank by cost can be `None`. In a metrics file `stored_gb` and `unattached_days` need `as_of`.
 - 29 Dec 2026 (E10, ADR-0066): the reason `not_mergeable`. `base_sha` and `head_sha` are still the tip of the target branch and the last commit of the pull request. What was planned as the head is the result of merging the two: its tree is in the ledger event

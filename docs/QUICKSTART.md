@@ -73,7 +73,7 @@ without an `Environment` tag, it cannot be the author. [All the rules](USING_THE
 
 ## Next
 
-- **Better figures.** New resources are assumed to be half busy, and have a range. [Give the gate measured loads](USING_THE_GATE.md#loads) for those that exist.
+- **Better figures.** New resources are assumed to be half busy, and have a range. [Give the gate measured loads](METRICS.md) for those that exist.
 - **Your own thresholds:** the [cookbook](POLICY_COOKBOOK.md).
 - **Do not require the check yet.** It informs, and nothing waits for it. That is how a [pilot](PILOT.md) starts.
 - **To remove it,** delete the two workflow files. Nothing else was installed.

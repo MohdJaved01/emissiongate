@@ -139,8 +139,9 @@ stateDiagram-v2
   FAILED --> [*]
 ```
 
-`checkpoint.json` is written **before** each transition. `emissiongate run --resume <run_id>` continues
-from the last checkpoint and does not re-spend completed LLM calls.
+`checkpoint.json` is written **before** each transition. `emissiongate run --resume <run_id>`
+is a new run that takes the finished fixes of a stopped one from its ledger, and does not plan them or ask the model about
+them again ([ADR-0070](adr/0070-resume-and-the-sweep-on-a-schedule.md)).
 
 ## 4. Candidate-level state machine
 

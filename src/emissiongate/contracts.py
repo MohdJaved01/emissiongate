@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, FailFast, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, FailFast, Field
 
 Share = Annotated[float, Field(ge=0, le=1)]
 
@@ -95,7 +95,12 @@ class EmissionRecord(Frozen):
 
 Intervention = Literal["rightsize", "schedule", "graviton", "storage_tier", "time_shift"]
 AdvisoryKind = Literal[
-    "region_shift", "decommission", "guardrail", "below_threshold", "insufficient_evidence"
+    "region_shift",
+    "decommission",
+    "guardrail",
+    "below_threshold",
+    "insufficient_evidence",
+    "by_hand",  # worth it, but the sweep cannot edit its code (ADR-0069)
 ]
 
 
@@ -689,7 +694,7 @@ class PredictedMachine(Frozen):
     copies: int = 1  # a series counts the database once, whatever stands by
     region: str
     hours_per_year: float  # per instance
-    telemetry: str  # the name of its series
+    telemetry: str  # the name of its file with metrics; "": only one named by its address has them
 
 
 class GatePrediction(Frozen):
@@ -789,6 +794,27 @@ class Reconciliation(Frozen):
     accounts_left_out: int  # in only one of the two files
     left_out: list[str]  # months, regions and services on one side only, with the reason
     rows: list[ReconciliationRow]
+
+
+# ---------- metrics from CloudWatch (ADR-0069) ----------
+
+
+class MetricQuery(Frozen):
+    """What one query is for. What AWS calls the resource is only in the request."""
+
+    address: str
+    series: str  # "cpu", "gpu", "running", or "stored:<S3 storage type>"
+    instance: int = Field(0, ge=0)  # which of the resource's instances
+
+
+class MetricsIndex(Frozen):
+    """index.json beside the requests that `emissiongate metrics queries` writes."""
+
+    schema_version: Literal[1] = 1
+    project: str = ""
+    start: AwareDatetime
+    end: AwareDatetime
+    queries: dict[str, MetricQuery]  # by the id of the query
 
 
 # ---------- model bake-off (ADR-0013) ----------

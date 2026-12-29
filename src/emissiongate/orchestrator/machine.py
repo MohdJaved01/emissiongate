@@ -32,7 +32,7 @@ from emissiongate.core.methodology import METHODOLOGY_VERSION
 from emissiongate.core.policy import Policy
 from emissiongate.core.projects import Project
 from emissiongate.core.sci import sci
-from emissiongate.orchestrator import checkpoint, code, evidence, pricing
+from emissiongate.orchestrator import checkpoint, code, evidence, pricing, resume
 from emissiongate.orchestrator.budget import Budget, BudgetExceeded
 from emissiongate.orchestrator.configuration import trusted_settings
 from emissiongate.orchestrator.evidence import About
@@ -138,9 +138,11 @@ class Machine:
         progress: Progress | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         plan: Path | None = None,
+        earlier: resume.Earlier | None = None,
     ) -> None:
         """`plan`: of the default branch, made against real state (ADR-0067). Without one the code
-        is planned here, offline: that is the demo."""
+        is planned here, offline: that is the demo. `earlier`: a run that was stopped, whose
+        finished fixes are taken (ADR-0070)."""
         self.settings = settings
         self.mode = mode
         self.seed = seed
@@ -151,6 +153,7 @@ class Machine:
         self.progress = progress or (lambda kind, data: None)
         self.clock = clock
         self.plan = plan
+        self.earlier = earlier
         self._opened: tf.Workspace | None = None
         self._tree: code.Tree | None = None  # of a customer's code
         self._project = Project()
@@ -207,6 +210,7 @@ class Machine:
                 "data_origin": self.origin,
                 "inventory": "plan-json" if self.plan else "sandbox",
                 "inject": ",".join(self.inject),
+                "resumes": self.earlier.run_id if self.earlier else None,
             },
         )
         self.progress("scoped", {"run_id": run_id, "approved_by": self.approved_by})
@@ -218,6 +222,7 @@ class Machine:
         strategy = strategist.Strategy()
         facts: list = []
         skipped: list = []
+        taken = 0
         stack = ExitStack()  # what is open until the run ends
         try:
             self._transition(ctx, "COLLECTING")
@@ -244,34 +249,38 @@ class Machine:
             self._transition(
                 ctx, "DELIVERING", {"candidates": [c.candidate_id for c in strategy.candidates]}
             )
-            ws = self._workspace(ctx, stack) if strategy.candidates else None
-            for cand in strategy.candidates if ws is not None else ():
+            for cand in strategy.candidates:
                 ctx.budget.check()
                 if not ctx.budget.pr_slot():
                     self.progress("budget", {"reason": "max_prs_per_run"})
                     break
-                decision, decided_by = decider.decide(ctx, strategy, cand)
-                self.progress(
-                    "decided", {"candidate": cand, "decision": decision, "by": decided_by}
-                )
-                v = validator.validate(
-                    ctx,
-                    ws,
-                    strategy.facts[cand.resource_id],
-                    cand,
-                    decision,
-                    strategy.verdicts[cand.resource_id].forbid,
-                    decider.repair_fn(ctx),
-                    int(ctx.policy.ceilings["max_repair_attempts"]),
-                )
+                resource = strategy.facts[cand.resource_id].resource
+                key = resume.key(ctx, cand, resource, self._code, self._models())
+                got = resume.taken(ctx, self.earlier, key, cand) if self.earlier else None
+                if got is None:
+                    if (ws := self._workspace(ctx, stack)) is None:
+                        break
+                    v, decided_by = self._validated(ctx, ws, strategy, cand)
+                    said = None
+                else:
+                    v, decided_by, said = got
+                    taken += 1
                 validations.append(v)
                 valuation = strategist.revalue(ctx, strategy, v.decision)
-                draft, row = self._draft(ctx, strategy, cand, v, valuation, records, decided_by)
+                if v.ok:
+                    said = said or resume.Said(*decider.narrate(ctx, cand, valuation))
+                    resume.record(ctx, key, cand, v, decided_by, said)
+                draft, row = self._draft(
+                    ctx, strategy, cand, v, valuation, records, decided_by, said
+                )
                 drafts.append(draft)
                 draft_rows.append(row)
                 if draft.status == "drafted":
                     ctx.budget.charge_pr()
                 self.progress("validated", {"candidate": cand, "validation": v, "row": row})
+            if self.earlier:
+                n = len(self.earlier.finished)
+                ctx.notes.append(f"{taken} of {n} finished fixes are from {self.earlier.run_id}")
             self._transition(ctx, "DONE")
         except BudgetExceeded as exc:
             final_state = "BUDGET_STOPPED"
@@ -393,6 +402,7 @@ class Machine:
             (p for p in s.projects if p.dir == tree.directory), Project(tree.directory)
         )
         self._tree, ctx.estate_dir = tree, tree.folder
+        ctx.project, ctx.alone = self._project.name or tree.directory, len(s.projects) < 2
         self._code = CodeRef(commit=tree.commit, directory=tree.directory)
 
     def _open(self, ctx: RunContext, stack: ExitStack) -> tf.Workspace:
@@ -452,6 +462,23 @@ class Machine:
 
     # ---- helpers ---------------------------------------------------------------------------
 
+    def _validated(
+        self, ctx: RunContext, ws: tf.Workspace, strategy: strategist.Strategy, cand: Candidate
+    ) -> tuple[validator.Validation, str]:
+        decision, decided_by = decider.decide(ctx, strategy, cand)
+        self.progress("decided", {"candidate": cand, "decision": decision, "by": decided_by})
+        v = validator.validate(
+            ctx,
+            ws,
+            strategy.facts[cand.resource_id],
+            cand,
+            decision,
+            strategy.verdicts[cand.resource_id].forbid,
+            decider.repair_fn(ctx),
+            int(ctx.policy.ceilings["max_repair_attempts"]),
+        )
+        return v, decided_by
+
     def _draft(
         self,
         ctx: RunContext,
@@ -461,16 +488,16 @@ class Machine:
         valuation: Valuation,
         records: dict,
         decided_by: str,
+        said: resume.Said | None,
     ) -> tuple[PullRequestDraft, dict]:
         rid = cand.resource_id
         f = strategy.facts[rid]
         old_type = f.resource.instance_type
         delta = published_delta(valuation.kg_co2e_before_yr, valuation.kg_co2e_after_yr)
         title = _title(cand.intervention, rid, v.decision.params, delta, old_type)
-        source = "template"
         valued_event = strategist.ledger_valuation(ctx, valuation, "validator")
         if v.ok:
-            narrative, risks, source = decider.narrate(ctx, cand, valuation)
+            assert said is not None
             body = render_markdown(
                 "pr_body.md.j2",
                 title=title,
@@ -480,9 +507,9 @@ class Machine:
                 run_id=ctx.run_id,
                 v=valuation,
                 change=change_summary(cand.intervention, v.decision.params, old_type),
-                narrative=narrative,
-                narrative_source=source,
-                risks=risks,
+                narrative=said.narrative,
+                narrative_source=said.source,
+                risks=said.risks,
                 util=f.util,
                 resource=f.resource,
                 attempts=len(v.attempts),
@@ -507,7 +534,7 @@ class Machine:
             "attempts": len(v.attempts),
             "repaired": len(v.attempts) > 1 and v.ok,
             "decided_by": decided_by,
-            "narrative_source": source,
+            "narrative_source": said.source if said else "template",
             "status": draft.status,
             "kg_saved": valuation.kg_co2e_saved_yr if v.ok else 0.0,
         }
@@ -545,13 +572,6 @@ class Machine:
                 merged_kg_yr=None,
                 accepted_recommendations=0,
             )
-        models: dict[str, str] = {}
-        if self.llm is not None:
-            st = self.settings
-            models = {
-                "small": f"{st.model_small}@{st.think_small}",
-                "large": f"{st.model_large}@{st.think_large}",
-            }
         return RunManifest(
             run_id=ctx.run_id,
             mode=self.mode,  # type: ignore[arg-type]
@@ -590,10 +610,19 @@ class Machine:
             ),
             factors_version=ctx.factors.version,
             methodology_version=METHODOLOGY_VERSION,
-            models=models,
+            models=self._models(),
             tofu_version=self._tofu_version(ctx),
             sci=sci_result,
         )
+
+    def _models(self) -> dict[str, str]:
+        if self.llm is None:
+            return {}
+        s = self.settings
+        return {
+            "small": f"{s.model_small}@{s.think_small}",
+            "large": f"{s.model_large}@{s.think_large}",
+        }
 
     def _tofu_version(self, ctx: RunContext) -> str | None:
         version = tf.version(ctx.tofu)
@@ -625,13 +654,16 @@ class Machine:
             for a in strategy.advisories
             if a.kind == "below_threshold"
         }
+        by_hand = {a.resource_id for a in strategy.advisories if a.kind == "by_hand"}
         ranking = []
         for cid, (rc, rcost) in sorted(strategy.ranks_all.items(), key=lambda kv: kv[1][0]):
-            rid, intervention = cid.split(":")
+            rid, _, intervention = cid.rpartition(":")
             if rid in delivered and delivered[rid]["template"] == intervention:
                 outcome = "PR drafted"
             elif (rid, intervention) in below:
                 outcome = "advisory: below carbon threshold"
+            elif rid in by_hand:
+                outcome = "advisory: its code is not edited"
             elif cid in selected:
                 outcome = "selected, not delivered"
             else:

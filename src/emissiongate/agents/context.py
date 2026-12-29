@@ -29,6 +29,8 @@ class RunContext:
     today: Any  # date, for suppression expiry
     now: datetime  # when the run started
     origin: DataOrigin  # whose data all of this is
+    project: str = ""  # of a customer's code: its name, or its directory
+    alone: bool = True  # whether the repository lists no other project
     prices: Prices | None = None
     llm: Any = None  # emissiongate.llm.client.LLMClient | None
     budget: Any = None  # emissiongate.orchestrator.budget.Budget (duck-typed)

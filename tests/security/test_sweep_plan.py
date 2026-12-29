@@ -2,24 +2,24 @@
 
 from __future__ import annotations
 
-import json
-import subprocess
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 import plandocs as d
 import pytest
+from sweeprepo import HOURS, commit, metrics_file
 
 from emissiongate.config import load_settings
+from emissiongate.core import telemetry
 from emissiongate.core.factors import Factors
 from emissiongate.core.ledger import Ledger
 from emissiongate.core.projects import Project
 from emissiongate.orchestrator import code
 from emissiongate.orchestrator.machine import Machine
 from emissiongate.report.render import env
+from emissiongate.tools import metrics
 
-HOURS = 35 * 24
 WEB, TEMPLATE = "aws_autoscaling_group.web", "aws_launch_template.t"
 CODE = """resource "aws_launch_template" "t" {
   instance_type = "m5.2xlarge"
@@ -32,28 +32,23 @@ resource "aws_autoscaling_group" "web" {
 """
 
 
-def _metrics(folder: Path, name: str, **changes: object) -> None:
-    series = {
-        "synthetic": False,
-        "resource_id": name,
-        "start": "2026-08-31T00:00:00Z",
-        "hours": HOURS,
-        "running": [6] * HOURS,
-        "cpu": [0.1] * HOURS,
-        "gpu": None,
-        "requests": None,
-    }
-    (folder / "metrics").mkdir(exist_ok=True)
-    text = json.dumps(series | changes)
-    (folder / "metrics" / f"{name}.json").write_text(text, encoding="utf-8")
+def _metrics_by_address(tmp_path: Path, address: str, monkeypatch: pytest.MonkeyPatch) -> str:
+    """`_run` makes the directory, so the file is added when the run looks for it."""
+    name = telemetry.file_name(address)
+    assert name
+    before = metrics.find
+
+    def find(folder: Path, keys: list) -> tuple:
+        metrics_file(folder.parent, name, resource_id=address, running=[1] * HOURS)
+        return before(folder, keys)
+
+    monkeypatch.setattr(metrics, "find", find)
+    return name
 
 
-def commit(repo: Path, *names: str) -> str:
-    who = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
-    for args in (("init", "-q"), ("add", *names), (*who, "commit", "-qm", "code")):
-        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
-    out = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True)
-    return out.stdout.decode().strip()
+def _loads(run_dir: Path) -> list:
+    events = Ledger(run_dir / "ledger.sqlite", "read", lambda: None).events()  # type: ignore[arg-type,return-value]
+    return [e for e in events if e.tool == "metrics.load"]
 
 
 def _run(  # type: ignore[no-untyped-def]
@@ -66,8 +61,8 @@ def _run(  # type: ignore[no-untyped-def]
     (repo / "main.tf").write_text(CODE + (more[2] if more else ""), encoding="utf-8")
     (repo / "secret.auto.tfvars").write_text('password = "on-the-disk-only"', encoding="utf-8")
     commit(repo, "main.tf")
-    _metrics(data, "web")
-    _metrics(data, "db", running=[1] * HOURS)
+    metrics_file(data, "web")
+    metrics_file(data, "db", running=[1] * HOURS)
     monkeypatch.setenv("EG_DATA_ORIGIN", "customer")
     settings = replace(
         load_settings(tmp_path),
@@ -106,6 +101,29 @@ def test_a_customers_plan_gives_figures_without_opentofu(
     report = (result.run_dir / "report.html").read_text(encoding="utf-8")
     assert "Customer data." in report and "unknown" in report and "no fix was made" in report
     assert "synthetic" not in report.lower()
+
+
+def test_what_is_in_a_module_is_suggested_and_never_drafted(
+    tmp_path: Path, factors: Factors, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The code of a module may be of other resources too, also where the tags forbid a change."""
+    address = "module.a.aws_db_instance.db"
+    values = {"instance_class": "db.r5.4xlarge", "availability_zone": "eu-west-1a"}
+    values |= {"multi_az": False, "tags": {"Owner": "data", "Environment": "prod"}}
+    name = _metrics_by_address(tmp_path, address, monkeypatch)
+    inside = d.change(address, "no-op", values, values)
+    result = _run(tmp_path, factors, monkeypatch, (inside, d.config("aws_db_instance.db"), ""))
+    assert result.records[address].kg_co2e_yr > 0
+    assert address not in {c.resource_id for c in result.strategy.candidates}
+    (told,) = [a for a in result.strategy.advisories if a.kind == "by_hand"]
+    assert told.resource_id == address and "it is in a module" in told.reason
+    assert told.kg_co2e_saved_yr == max(
+        v.kg_co2e_saved_yr for v in result.strategy.valuations.values() if v.resource_id == address
+    )
+    report = (result.run_dir / "report.html").read_text(encoding="utf-8")
+    assert "advisory: its code is not edited" in report
+    loads = {e.detail["resource_id"]: e.detail for e in _loads(result.run_dir)}
+    assert loads[address]["file"] == name and len(loads[address]["sha256"]) == 64
 
 
 def test_nothing_from_inside_the_plan_is_kept(

@@ -72,3 +72,5 @@ Short, immutable records. To change a decision, add a new ADR that supersedes th
 | [0066](0066-compare-with-what-merging-gives.md) | The target branch is compared with what merging gives | accepted |
 | [0067](0067-the-sweep-reads-a-plan.md) | The sweep reads a plan, the metrics and the prices | proposed |
 | [0068](0068-the-sweep-delivers-in-a-step-of-its-own.md) | The sweep's pull requests are opened by a step of its own | proposed |
+| [0069](0069-loads-by-address-from-files.md) | Loads are found by address, and come from files the customer fetched | proposed |
+| [0070](0070-resume-and-the-sweep-on-a-schedule.md) | A stopped sweep can go on, and a schedule can start one | proposed |

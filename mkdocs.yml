@@ -76,6 +76,7 @@ nav:
       - Pilot guide: PILOT.md
   - Set up:
       - Using the gate: USING_THE_GATE.md
+      - Measured loads: METRICS.md
       - Configuration: CONFIGURATION.md
       - Policy cookbook: POLICY_COOKBOOK.md
       - Configuration reference: CONFIG_REFERENCE.md

@@ -8,10 +8,13 @@ in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
 ### Added
 
-- **The sweep reads your own infrastructure**, as a first version: `emissiongate run --plan-json` takes what runs from a plan of the default branch, the load from your metrics and the cost from your prices. It writes a report and drafts as files, and opens no pull requests ([SWEEP.md](docs/SWEEP.md#your-own-infrastructure)).
-
+- **The sweep reads your own infrastructure**, as a first version: `emissiongate run --plan-json` takes what runs from a plan of the default branch, the load from your metrics and the cost from your prices. It writes a report and drafts as files ([SWEEP.md](docs/SWEEP.md#your-own-infrastructure)).
 - **The sweep opens pull requests**, if the repository allows it in its configuration and a person approves: `emissiongate deliver`. An organisation can limit it or switch it off ([SWEEP.md](docs/SWEEP.md#open-the-pull-requests)).
 - **`emissiongate sync-feedback`** says what became of them, proposes a suppression for each one that was rejected with a label, and fetches the gate's predictions for merged pull requests ([GATE.md](docs/GATE.md#7-calibration-loop--predict-on-the-pr-verify-after-deploy)).
+- **Measured loads for resources in modules and in several projects**, for the gate and the sweep. A file is now named by the resource's address; the old names still work.
+- **`emissiongate metrics`** writes the queries for CloudWatch and makes these files from its answers, or from Prometheus. It uses no network and no credentials ([METRICS.md](docs/METRICS.md)).
+- **The sweep on a schedule.** The Action has the commands `queries`, `sweep` and `deliver`. There is an [example workflow](examples/workflows/emissiongate-sweep.yml), and an [example role](examples/aws/sweep-role.tf) that can only read ([SWEEP.md](docs/SWEEP.md#every-week-in-github-actions)).
+- **`emissiongate run --resume`** goes on after a run that was stopped or killed.
 
 ### Changed
 

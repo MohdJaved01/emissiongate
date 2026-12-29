@@ -13,7 +13,7 @@ import pytest
 from conftest import EstatePaths, make_context
 
 from emissiongate.agents import collector
-from emissiongate.core import planjson
+from emissiongate.core import planjson, telemetry
 from emissiongate.core.factors import Factors
 from emissiongate.core.interventions import footprint
 
@@ -114,8 +114,15 @@ def test_metrics_that_do_not_fit_give_no_figure(
     assert facts == {} and why in skipped[WEB]
 
 
-def test_a_module_and_a_name_used_twice_are_listed(tmp_path: Path, collect: Collect) -> None:
-    """The metrics have the name of a resource. Two with one name could be given each other's."""
+def _by_address(folder: Path, address: str, **changes: object) -> None:
+    name = telemetry.file_name(address)
+    assert name
+    _metrics(folder, name, **{"resource_id": address} | changes)
+
+
+def test_a_name_used_twice_needs_metrics_by_address(tmp_path: Path, collect: Collect) -> None:
+    """`web.json` could be of either, so it is not used. A file by address is of one of them, and
+    then there is a figure, but no fix: its branch would have the name of both."""
     _metrics(tmp_path, "web")
     values = {"instance_class": "db.r5.large", "multi_az": False}
     twice = CODE + 'resource "aws_db_instance" "web" {\n}\n'
@@ -124,16 +131,47 @@ def test_a_module_and_a_name_used_twice_are_listed(tmp_path: Path, collect: Coll
     assert facts == {}
     assert "more than one resource has the name web" in skipped[WEB]
     assert "more than one resource has the name web" in skipped[DB]
-    inside = d.resource(f"module.a.{DB}", values)
+    _by_address(tmp_path, DB)
+    facts, skipped = collect(*_group(), d.resource(DB, values), configs=configs, code=twice)
+    assert list(facts) == [DB] and list(skipped) == [WEB]
+    assert "more than one resource has the name web" in facts[DB].meta["no_fix"]
+
+
+def test_what_is_in_a_module_gets_a_figure_and_no_fix(tmp_path: Path, collect: Collect) -> None:
+    _metrics(tmp_path, "web")
+    address = f'module.a["x"].{DB}'
+    values = {"instance_class": "db.r5.large", "multi_az": True, "availability_zone": "eu-west-1a"}
+    inside = d.resource(address, values)
     facts, skipped = collect(*_group(), inside)
     assert list(facts) == ["web"]
-    assert "it is in a module" in skipped[f"module.a.{DB}"]
+    assert "module.a%5B%22x%22%5D.aws_db_instance.web.json" in skipped[address]
+    _by_address(tmp_path, address, running=[1] * HOURS)
+    facts, skipped = collect(*_group(), inside)
+    assert set(facts) == {"web", address} and skipped == {}
+    db = facts[address]
+    assert (db.resource.count, db.instance_hours_yr) == (2, 17_520.0)  # with its standby
+    assert (db.resource.tf_file, db.resource.tf_address) == (None, address)
+    assert "in a module" in db.meta["no_fix"] and "no_fix" not in facts["web"].meta
+    assert db.meta["schedules"] == {"unsure": True}
 
 
-def test_a_resource_without_code_gets_no_figure(tmp_path: Path, collect: Collect) -> None:
+def test_instances_that_differ_each_have_metrics(tmp_path: Path, collect: Collect) -> None:
+    names = [f"aws_instance.w[{n}]" for n in range(2)]
+    found = [
+        d.resource(a, {"instance_type": t, "availability_zone": "eu-west-1a"})
+        for a, t in zip(names, ("m5.large", "m5.xlarge"), strict=True)
+    ]
+    _by_address(tmp_path, names[1], running=[1] * HOURS)
+    code = 'resource "aws_instance" "w" {\n}\n'
+    facts, skipped = collect(*found, configs=[d.config("aws_instance.w")], code=code)
+    assert list(facts) == [names[1]] and list(skipped) == [names[0]]
+    assert "its instances differ" in facts[names[1]].meta["no_fix"]
+
+
+def test_a_resource_without_code_gets_no_fix(tmp_path: Path, collect: Collect) -> None:
     _metrics(tmp_path, "web")
     facts, skipped = collect(*_group(), code="# nothing\n")
-    assert facts == {} and "where it is written" in skipped[WEB]
+    assert skipped == {} and "where it is written" in facts[WEB].meta["no_fix"]
 
 
 def test_a_change_that_was_not_applied_stops_the_proposal(tmp_path: Path, collect: Collect) -> None:

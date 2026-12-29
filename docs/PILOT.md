@@ -19,7 +19,7 @@ It costs nothing and there is no contract. You run everything, and we get nothin
 1. Pick the mode: [does your code plan without network](QUICKSTART.md#2-add-it-to-a-repository)?
 2. Add the workflows, with the policy ["inform, and stop nothing"](POLICY_COOKBOOK.md#inform-and-stop-nothing). **Do not require the check.**
 3. Write down how long it took, from the first page you read to the first comment on a pull request.
-4. If you can, give it [measured loads](USING_THE_GATE.md#loads). Without them most figures are ranges.
+4. If you can, give it [measured loads](METRICS.md). Without them most figures are ranges.
 5. Set `retention-days: 90`. The numbers at the end come from the runs' artefacts.
 6. Tell the teams: what the comment is, that it stops nothing yet, and where to say that it is wrong.
 

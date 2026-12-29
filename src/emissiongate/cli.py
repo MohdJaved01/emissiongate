@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from emissiongate.core.consumer import ConsumerConfig
     from emissiongate.core.policy import Policy
     from emissiongate.core.policyfile import Suppression
+    from emissiongate.orchestrator.telemetry import Done
     from emissiongate.tools.scm import Fixes
 
 for _stream in (sys.stdout, sys.stderr):
@@ -421,7 +422,78 @@ def prices(
         console.print("These are your own rates: the gate's comments show costs made with them.")
 
 
+metrics_app = typer.Typer(help="Measured loads for the sweep and the gate, from files. No network.")
+app.add_typer(metrics_app, name="metrics", no_args_is_help=True)
+
+
+def _measured(done: Done, what: str) -> None:
+    for address, why in done.left:
+        console.print(f"left out: {address}: {why}", markup=False)
+    console.print(what, markup=False)
+
+
+@metrics_app.command("queries")
+def metrics_queries(
+    plan_json: Path = typer.Option(
+        ..., "--plan-json", help="A plan of the default branch, made against real state."
+    ),
+    out: Path = typer.Option(..., "--out", help="A new directory for the queries."),
+    project: str = typer.Option(
+        "", "--project", help="The project's name, if the repository has several."
+    ),
+    days: int = typer.Option(35, "--days", min=1, max=366, help="How many days to ask for."),
+) -> None:
+    """Write CloudWatch queries for what a plan says is running. You run them, with your role."""
+    from emissiongate.core.factors import FACTORS_FILE, Factors
+    from emissiongate.core.planjson import PlanError
+    from emissiongate.orchestrator import telemetry
+
+    settings = load_settings()
+    factors = Factors.load(settings.factors_dir / FACTORS_FILE)
+    try:
+        done = telemetry.queries(plan_json, out, project, days, datetime.now(UTC), factors)
+    except (PlanError, telemetry.TelemetryError, OSError) as exc:
+        console.print(f"Cannot make the queries: {exc}", markup=False)
+        raise typer.Exit(1) from exc
+    _measured(done, f"{len(done.files)} requests in {out / telemetry.REQUESTS}")
+    if not done.files:
+        console.print("Nothing to ask for. Was the plan made against real state?")
+        raise typer.Exit(1)
+
+
+@metrics_app.command("import")
+def metrics_import(
+    cloudwatch: Path | None = typer.Option(
+        None, "--cloudwatch", help="The directory of `metrics queries`, with the answers in it."
+    ),
+    prometheus: list[Path] = typer.Option(
+        [], "--prometheus", help="Prometheus's answer to a range query, as JSON. Repeatable."
+    ),
+    data_dir: Path = typer.Option(..., "--data-dir", help="Where `metrics/` is written."),
+    data_origin: str = typer.Option(
+        ..., "--data-origin", envvar="EG_DATA_ORIGIN", help="customer, or synthetic for a test."
+    ),
+) -> None:
+    """Make the files with loads from the answers of CloudWatch and Prometheus."""
+    from emissiongate.orchestrator import telemetry
+    from emissiongate.tools.metrics import MetricsError
+
+    if data_origin not in ("customer", "synthetic") or not (cloudwatch or prometheus):
+        console.print("Give --cloudwatch or --prometheus, and --data-origin customer or synthetic.")
+        raise typer.Exit(2)
+    try:
+        done = telemetry.take(cloudwatch, prometheus, data_dir, data_origin == "synthetic")
+    except (telemetry.TelemetryError, MetricsError, OSError) as exc:
+        console.print(f"Cannot use them: {exc}", markup=False)
+        raise typer.Exit(1) from exc
+    _measured(done, f"{len(done.files)} files in {data_dir / 'metrics'}")
+    if not done.files:
+        raise typer.Exit(1)
+
+
 def _approver() -> str:
+    if os.environ.get("GITHUB_ACTIONS") == "true":  # the drafts are approved by a person later
+        return f"a workflow that {os.environ.get('GITHUB_TRIGGERING_ACTOR', 'somebody')} started"
     return os.environ.get("USER") or os.environ.get("USERNAME") or "unknown-human"
 
 
@@ -515,8 +587,12 @@ def run(
         help="Your own infrastructure: a plan of the default branch, made against real state "
         "(docs/SWEEP.md). It holds secrets. Without it, the demo's code is planned.",
     ),
+    resume: str | None = typer.Option(
+        None, "--resume", help="A run that was stopped: take the fixes that it had finished."
+    ),
 ) -> None:
     """Sweep the estate: quantify, rank, render, validate, draft PRs."""
+    from emissiongate.orchestrator import resume as resuming
     from emissiongate.orchestrator.machine import Machine
 
     settings = load_settings()
@@ -529,6 +605,11 @@ def run(
     if plan_json is None and not (settings.data_dir / "ground_truth.json").exists():
         console.print("No estate found: run `emissiongate estate --seed 42` first.")
         raise typer.Exit(1)
+    try:
+        earlier = resuming.read(settings.runs_dir, resume) if resume else None
+    except resuming.ResumeError as exc:
+        console.print(f"Cannot resume it: {exc}", markup=False)
+        raise typer.Exit(1) from exc
     ceilings = settings.policy()["ceilings"]
     console.print(
         f"[bold]Scope[/bold]: estate {settings.estate_dir} "
@@ -559,6 +640,7 @@ def run(
         llm_note=note if mode == "local" else None,
         progress=_progress,
         plan=plan_json,
+        earlier=earlier,
     ).run()
     m = result.manifest
     console.print(
@@ -573,6 +655,10 @@ def run(
             f"payback (proposed) {m.sci.payback_ratio_proposed or 0:,.0f}x"
         )
     console.print(f"Report: {result.run_dir / 'report.html'}")
+    if m.final_state == "BUDGET_STOPPED":
+        console.print(
+            f"It was stopped by a limit. Go on with the same command and --resume {m.run_id}"
+        )
     if m.final_state == "FAILED":
         raise typer.Exit(1)
 

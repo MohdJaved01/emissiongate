@@ -7,6 +7,7 @@ no figure and no fix.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from collections import Counter
@@ -17,7 +18,7 @@ from emissiongate.agents import diff_collector
 from emissiongate.agents.context import RunContext
 from emissiongate.agents.diff_collector import TagSet, Unit
 from emissiongate.contracts import Resource, ResourceKind
-from emissiongate.core import hcl, locate, planjson
+from emissiongate.core import hcl, locate, planjson, telemetry
 from emissiongate.core.interventions import ResourceFacts
 from emissiongate.core.regions import REGION_TIME_ZONES
 from emissiongate.core.utilisation import summarise
@@ -28,7 +29,6 @@ HOURS_PER_YEAR = 8760.0
 GB_PER_TB = 1000.0  # decimal, as in METHODOLOGY G4 (500 GB = 0.5 TB)
 SCHEDULE = "aws_autoscaling_schedule"
 BUCKET, LIFECYCLE = "aws_s3_bucket", "aws_s3_bucket_lifecycle_configuration"
-TELEMETRY_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,127}", re.IGNORECASE)
 GROUP_OF = re.compile(r"aws_autoscaling_group\.([A-Za-z0-9_-]+)\.(?:name|id)")
 TF_KINDS: dict[str, ResourceKind] = {
     "aws_autoscaling_group": "ec2_asg",
@@ -126,35 +126,39 @@ def found_in(side: planjson.Side) -> list[Found]:
     return sorted(out, key=lambda f: f.unit.address)
 
 
-def _unusable(f: Found, names: Counter[str], refs: dict[str, TfRef]) -> str | None:
-    """Why a resource gets no figure, before its metrics are looked for."""
+def _no_fix(f: Found, names: Counter[str], refs: dict[str, TfRef]) -> str | None:
+    """Why the sweep does not edit the code of a resource. Its figure does not depend on that."""
     u, ref = f.unit, refs.get(f.name)
-    if u.tf_type not in TF_KINDS:
-        return "the sweep does not read this kind of resource yet"
     if u.module:
-        return "it is in a module, and the sweep reads the top directory only"
+        return "it is in a module, whose code may be of other resources too"
     if not u.in_root:
-        return "its instances differ, and metrics have the name of one resource"
-    if names[f.name.casefold()] > 1:  # Windows and macOS have one file for both
-        return f"more than one resource has the name {f.name}, so its metrics are not certain"
-    if not TELEMETRY_ID.fullmatch(f.name):
-        return "its name cannot be the name of a file with metrics"
+        return "its instances differ, and have the same code"
+    if names[f.name.casefold()] > 1:  # its branch would have the same name
+        return f"more than one resource has the name {f.name}"
     if ref is None or ref.address != u.address:
         return "it is not certain where it is written"
+    return None
+
+
+def _unusable(f: Found) -> str | None:
+    """Why a resource gets no figure, before its metrics are looked for."""
+    u = f.unit
+    if u.tf_type not in TF_KINDS:
+        return "the sweep does not read this kind of resource yet"
     if u.missing:
         return f"the plan does not say its {', '.join(u.missing)}"[:200]
     if not u.region:
         return "the plan does not say its region"
-    if ref.kind not in ("ebs", "s3") and not u.instance_type:
+    if TF_KINDS[u.tf_type] not in ("ebs", "s3") and not u.instance_type:
         return "it has more than one instance type"
     if u.several_sizes:
         return "its schedules give it several sizes, so its load is of no one size"
     return None
 
 
-def _stored(f: Found, ref: TfRef, tel: dict | None) -> tuple[float, str] | str:
+def _stored(f: Found, kind: ResourceKind, tel: dict | None) -> tuple[float, str] | str:
     """(TB, class) of a volume or a bucket, or why that is not known."""
-    if ref.kind == "ebs":
+    if kind == "ebs":
         assert f.unit.storage_gb is not None and f.unit.storage_type is not None  # not `missing`
         return f.unit.storage_gb * f.unit.count / GB_PER_TB, f.unit.storage_type
     held = {k: v for k, v in ((tel or {}).get("stored_gb") or {}).items() if v}
@@ -164,13 +168,19 @@ def _stored(f: Found, ref: TfRef, tel: dict | None) -> tuple[float, str] | str:
     return gb / GB_PER_TB, storage_class
 
 
-def _load(ctx: RunContext, name: str) -> tuple[dict | None, str | None]:
-    """The metrics of a resource, and why they cannot be used."""
-    problem, tel = None, None
+def _load(ctx: RunContext, f: Found, only: bool) -> tuple[dict | None, str | None, bool]:
+    """The metrics of a resource, why they cannot be used, and whether there are none. `only`: no
+    other resource has its name."""
+    problem, tel, key, missing = None, None, None, False
+    keys = telemetry.keys(f.unit.address, ctx.project, f.name if only else "", ctx.alone)
     try:
-        tel = metrics.load(ctx.data_dir / "metrics", name)
+        key, tel = metrics.find(ctx.data_dir / "metrics", keys)
         if tel is None:
-            problem = "no metrics series"
+            missing = True
+            file = next((k.file for k in keys), "for it, as its address is too long for a name")
+            problem = f"no metrics series {file}.json" if keys else f"no metrics series {file}"
+            if f.unit.in_root and not only:
+                problem += f"; more than one resource has the name {f.name}"
         elif tel["synthetic"] is not (ctx.origin == "synthetic"):
             what = "synthetic" if tel["synthetic"] else "not synthetic"
             problem = f"its metrics say they are {what}, and this run is of {ctx.origin} data"
@@ -180,14 +190,22 @@ def _load(ctx: RunContext, name: str) -> tuple[dict | None, str | None]:
             problem = f"its metrics end on {metrics.end(tel):%Y-%m-%d}, before the look-back period"
     except metrics.MetricsError as exc:
         problem = f"its metrics cannot be used: {exc}"
+    path = ctx.data_dir / "metrics" / f"{key.file}.json" if key else None
+    raw = path.read_bytes() if path else None
     ctx.ledger.append(
         state=ctx.state,
         kind="tool_call",
         agent="collector",
         tool="metrics.load",
-        detail={"resource_id": name, "found": tel is not None, "problem": problem},
+        detail={
+            "resource_id": f.unit.address,
+            "file": key.file if key else None,
+            "sha256": hashlib.sha256(raw).hexdigest() if raw else None,
+            "found": tel is not None,
+            "problem": problem,
+        },
     )
-    return (None, problem) if problem else (tel, None)
+    return (None, problem, missing) if problem else (tel, None, False)
 
 
 def _ran(tel: dict, window_days: int) -> tuple[int, float] | None:
@@ -196,14 +214,17 @@ def _ran(tel: dict, window_days: int) -> tuple[int, float] | None:
     return (max(running), sum(running) / len(running) * HOURS_PER_YEAR) if running else None
 
 
-def _facts(ctx: RunContext, f: Found, ref: TfRef) -> ResourceFacts | str:
+def _facts(
+    ctx: RunContext, f: Found, ref: TfRef | None, no_fix: str | None, only: bool
+) -> ResourceFacts | str:
     """The facts, or why there are none."""
     th = ctx.policy.thresholds
-    tel, problem = _load(ctx, f.name)
-    stores = ref.kind in ("ebs", "s3")
-    if tel is None and not (ref.kind == "ebs" and problem == "no metrics series"):
+    kind = TF_KINDS[f.unit.tf_type]
+    tel, problem, missing = _load(ctx, f, only)
+    stores = kind in ("ebs", "s3")
+    if tel is None and not (kind == "ebs" and missing):
         return problem or "no metrics series"
-    size = _stored(f, ref, tel) if stores else None
+    size = _stored(f, kind, tel) if stores else None
     if isinstance(size, str):
         return size
     tel = tel or {}
@@ -213,22 +234,23 @@ def _facts(ctx: RunContext, f: Found, ref: TfRef) -> ResourceFacts | str:
     idle = tel.get("unattached_days")
     u = f.unit
     assert u.region  # checked in `_unusable`
+    rid = f.unit.address if no_fix else f.name
     resource = Resource(
-        resource_id=f.name,
-        kind=ref.kind,
+        resource_id=rid,
+        kind=kind,
         region=u.region,
         instance_type=None if stores else u.instance_type,
         count=ran[0] * u.copies if ran else 1,  # the series does not count a standby
         storage_tb=size[0] if size else None,
         storage_class=size[1] if size else None,
-        attached=False if ref.kind == "ebs" and idle else None,
+        attached=False if kind == "ebs" and idle else None,
         tags=u.tags,
-        tf_file=ref.file,
-        tf_address=ref.address,
+        tf_file=ref.file if ref and not no_fix else None,
+        tf_address=u.address,
     )
     series = (tel.get(k) for k in ("running", "cpu", "gpu", "requests"))
     util = summarise(
-        f.name,
+        rid,
         tel.get("start") or ctx.now,
         *series,
         window_days=th["lookback_days"],
@@ -236,7 +258,10 @@ def _facts(ctx: RunContext, f: Found, ref: TfRef) -> ResourceFacts | str:
         idle_cpu=th["idle_cpu_p95"],
         time_zone=REGION_TIME_ZONES.get(u.region, "UTC"),
     )
-    meta = {"schedules": ref.schedules, "unattached_days": idle or 0, "lifecycle": f.lifecycle}
+    # Of a resource without certain code nobody knows whether it has a schedule: none is proposed.
+    schedules = ref.schedules if ref and not no_fix else {"unsure": True}
+    meta = {"schedules": schedules, "unattached_days": idle or 0, "lifecycle": f.lifecycle}
+    meta |= {"no_fix": no_fix} if no_fix else {}
     if tel.get("running"):  # times of day are read as they are where the data ends
         meta["until"] = metrics.end(tel)
     hours = ran[1] * u.copies if ran else None
@@ -284,10 +309,12 @@ def collect(
     facts: list[ResourceFacts] = []
     skipped: list[tuple[str, str]] = []
     for f in all_found:
-        why = _unusable(f, names, refs)
+        why = _unusable(f)
         if not why and f.unit.address in pending:
             why = "what runs is not what the code says: a change was not applied"
-        got = why if why else _facts(ctx, f, refs[f.name])
+        no_fix = _no_fix(f, names, refs)
+        only = f.unit.in_root and names[f.name.casefold()] == 1
+        got = why if why else _facts(ctx, f, refs.get(f.name), no_fix, only)
         if isinstance(got, str):
             skipped.append((f.unit.address, got))
             continue

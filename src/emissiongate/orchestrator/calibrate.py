@@ -18,7 +18,7 @@ from emissiongate.contracts import (
     PredictedMachine,
     Projection,
 )
-from emissiongate.core import calibration
+from emissiongate.core import calibration, telemetry
 from emissiongate.core.factors import FACTORS_FILE, Factors
 from emissiongate.core.ledger import Ledger
 from emissiongate.core.methodology import METHODOLOGY_VERSION
@@ -194,8 +194,11 @@ def _row(
     if since is None:
         return without("not_deployed")
     series, problem = None, None
+    keys = telemetry.keys(
+        machine.address, machine.project, machine.telemetry, alone=not machine.project
+    )
     try:
-        series = metrics.load(data_dir / "metrics", machine.telemetry)
+        _, series = metrics.find(data_dir / "metrics", keys)
         gpus = factors.instance(machine.instance_type).value.gpu_count
         if series and series["running"] is not None and gpus and series["gpu"] is None:
             problem = "no gpu series, and the type has a GPU"
@@ -206,7 +209,7 @@ def _row(
         kind="tool_call",
         tool="metrics.load",
         detail={
-            "resource_id": machine.telemetry,
+            "resource_id": machine.address,
             "found": series is not None or problem is not None,
             "problem": problem,
         },

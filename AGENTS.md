@@ -70,7 +70,7 @@ Diagrams: `docs/ARCHITECTURE.md`. Short version:
 
 ```
 src/emissiongate/
-  cli.py               typer app: estate | run | deliver | gate | score | sync-feedback | grid-snapshot | report | bakeoff
+  cli.py               typer app: estate | metrics | run | deliver | gate | score | sync-feedback | grid-snapshot | report | bakeoff
   config.py            env (.env) + policy.yaml + suppressions.yaml -> Settings
   contracts.py         pydantic v2 models — the interface between components (docs/DATA_CONTRACTS.md)
   orchestrator/        run-level + candidate-level state machines, checkpoint, budget
@@ -86,7 +86,8 @@ src/emissiongate/
   report/              run report (HTML) + PR body (markdown) templates
 scripts/               generate_estate.py, extract_factors.py, check_agent_files.py, codex-cloud-install.sh
 action.yml             the GitHub Action: evaluate | publish, in the image (ADR-0030; scripts/action.sh);
-                       the workflows that use it are in examples/workflows/, whole repositories in
+                       the workflows that use it are in examples/workflows/, a read-only role
+                       for the sweep in examples/aws/ (ADR-0070), whole repositories in
                        examples/repositories/ (scripts/build_example_repos.py)
 Dockerfile             the image: engine + pinned OpenTofu and provider (ADR-0028)
 image.lock             the published image and the hash of the files it was built from (ADR-0035)
@@ -253,6 +254,7 @@ Single test: `.venv/bin/pytest tests/unit/test_energy.py -k gpu -q`
 | What to build next | `docs/BUILD_PLAN.md`, then `docs/ENTERPRISE_READINESS.md` |
 | Gate threats and their controls | `docs/THREAT_MODEL.md` |
 | The sweep, also on a customer's own data | `docs/SWEEP.md` |
+| Measured loads: files, CloudWatch, Prometheus | `docs/METRICS.md` |
 | How a user starts, what a page of the docs site is for | `docs/README.md`, `mkdocs.yml` (ADR-0064) |
 | Tool setup: Codex, Claude Code, sandbox, cloud, reviews | `docs/DEVELOPING.md` |
 | Reviewer instructions | `docs/review/` |

@@ -76,7 +76,7 @@ The gate waits up to four minutes and then stops with exit code 2. A required ch
 
    | What is wrong | Do |
    |---|---|
-   | the load: assumed 50%, and yours is known | give the gate [telemetry](USING_THE_GATE.md#loads), or set the [range](CONFIGURATION.md) you expect |
+   | the load: assumed 50%, and yours is known | give the gate [telemetry](METRICS.md), or set the [range](CONFIGURATION.md) you expect |
    | the change is right and wanted | [accept it](USING_THE_GATE.md#turning-a-red-check-green), with the reason. That is not a false alarm |
    | a suggestion that does not suit | a [suppression](CONFIGURATION.md), with an owner and an end |
    | the size, number or hours of a resource were read wrongly | a bug. Go on with 3 |

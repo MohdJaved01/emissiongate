@@ -168,9 +168,14 @@ def test_telemetry_is_not_guessed_for_a_resource_in_a_module(settings, tmp_path:
         res["change"][side]["region"] = "eu-west-1"
     (p,) = gate(settings, tmp_path, write(tmp_path, plan=d.plan([res]))).result.projections
     assert p.quantified and p.basis == "assumed"
+    _telemetry(tmp_path, address, resource_id=address, running=[1] * 600)
+    again = dataclasses.replace(settings, runs_dir=tmp_path / "runs2")
+    run = gate(again, tmp_path, write(tmp_path, plan=d.plan([res])))
+    (p,) = run.result.projections
+    assert p.basis != "assumed" and "measured load not used" not in run.comment
 
 
-def _telemetry(tmp_path: Path, **changes: object) -> None:
+def _telemetry(tmp_path: Path, file: str = "web", **changes: object) -> None:
     start = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=600)
     doc = {
         "synthetic": False,
@@ -180,7 +185,7 @@ def _telemetry(tmp_path: Path, **changes: object) -> None:
     }
     folder = tmp_path / "telemetry" / "metrics"
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "web.json").write_text(json.dumps(doc | changes), encoding="utf-8")
+    (folder / f"{file}.json").write_text(json.dumps(doc | changes), encoding="utf-8")
 
 
 def test_a_customers_own_telemetry_is_used(settings, tmp_path: Path) -> None:
@@ -243,13 +248,14 @@ def test_a_gpu_load_is_never_taken_from_the_cpu(settings, tmp_path: Path, gpu) -
     assert ("no gpu series" in run.comment) == (gpu is None)
 
 
-def test_a_prediction_can_be_compared_after_deploy(settings, tmp_path: Path) -> None:
+@pytest.mark.parametrize("by", ["web", WEB], ids=["name", "address"])
+def test_a_prediction_can_be_compared_after_deploy(settings, tmp_path: Path, by: str) -> None:
     """Predicted without telemetry; then 10 instances run at 50%, which is what was assumed."""
     run = gate(settings, tmp_path, write(tmp_path, plan=fleet(6, 10)))
     prediction = json.loads((run.run_dir / "prediction.json").read_text(encoding="utf-8"))
     (machine,) = prediction["machines"]
     assert (machine["telemetry"], machine["count"]) == ("web", 10)
-    _telemetry(tmp_path, running=[10] * 600, cpu=[0.5] * 600)
+    _telemetry(tmp_path, by, resource_id=by, running=[10] * 600, cpu=[0.5] * 600)
     (tmp_path / "deployed.json").write_text(json.dumps({HEAD: "2026-01-01T00:00:00Z"}))
     out = tmp_path / "calibration"
     args = ["calibrate", "--predictions", str(run.run_dir), "--out", str(out)]
