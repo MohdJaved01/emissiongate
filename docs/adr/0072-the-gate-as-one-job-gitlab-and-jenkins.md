@@ -18,7 +18,7 @@ GitLab has a commit status, but everybody who may push can set one with any name
 - **The platform says which commit is meant**, where it goes and whether it is open. It also says which commit the target branch is at. What is checked out must be exactly the merge of the two, or there is no result. The checkout's own branches are not asked: code that planned there could have set them. A plan that is a file of the repository, or a symbolic link, is refused.
 - **The target branch is written in the trusted file.** Its configuration has the thresholds, so a merge request to a branch of one's own would bring its own.
 - **The API's address is written in the trusted file** and not taken from `CI_API_V4_URL`, because a pipeline's variables can be replaced by whoever starts it.
-- **An acceptance keeps the rules of invariant 14**: the label, and by the same person, who may push, a reason for exactly this commit. A review on GitHub belongs to a commit; a comment on GitLab does not. So the comment has to begin with the commit, with 8 characters or more. Comparing times instead would accept what was written just before a push. A comment that was changed later does not count: on GitLab a maintainer can change what somebody else wrote.
+- **An acceptance keeps the rules of invariant 14**: the label, and by the same person, who may push, a reason for exactly this commit. A review on GitHub belongs to a commit; a comment on GitLab does not. So the comment has to begin with the commit, in full: another one with the same first characters is quickly made. Comparing times instead would accept what was written just before a push. A comment that was changed later does not count: on GitLab a maintainer can change what somebody else wrote.
 - **"May push" is the role Developer.** A protected branch can ask for more, as on GitHub.
 - **Our comment cannot give commands.** GitLab runs a line that begins with `/`, such as `/merge`, with the rights of the token. We encode the slash, also in names from the plan.
 - **What makes the check binding is documentation, not code.** The pipeline's file has to be in another project (GitLab), or be reviewed (Jenkins). [PIPELINES.md](../PIPELINES.md) says so first.
@@ -38,7 +38,7 @@ So the invariant gets an exception: on GitLab, an access token for one project, 
 - After an acceptance somebody has to start the pipeline again.
 - GitLab's token has the scope `api`, which can do more than the gate needs. We found no smaller one for comments.
 - Without *merged results pipelines*, a branch that is behind has to be rebased before it gets a result.
-- **Azure DevOps and Bitbucket are not part of this.** As far as we could read, Azure DevOps does not tell a token whether *another* person may push, and Bitbucket has no labels on pull requests. Both need a decision about invariant 14 first.
+- **Azure DevOps and Bitbucket** need another rule for who may accept: [ADR-0073](0073-azure-devops-and-bitbucket-with-named-people.md).
 - **A self-hosted GitHub App and a run task for HCP Terraform are not built.** Both need a web server, which ADR-0009 rules out, and the maintainer keeps that rule. The Action works across an organisation, with a central policy. A pilot that needs more can reopen this.
 - In Jenkins the plan and the gate need two agents. Our example has them, and we cannot check it.
 

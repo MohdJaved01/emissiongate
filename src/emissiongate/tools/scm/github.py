@@ -22,6 +22,7 @@ from emissiongate.tools.scm import (
     MAX_ANNOTATIONS,
     Annotation,
     ChangedFile,
+    Fits,
     PullRequest,
     ScmError,
 )
@@ -186,7 +187,9 @@ class GitHub(GitHubRest):
         return data.get("state") == "active"
 
     @understood
-    def acceptance(self, pr: int, label: str, head_sha: str) -> tuple[str | None, str | None]:
+    def acceptance(
+        self, pr: int, label: str, head_sha: str, fits: Fits | None = None
+    ) -> tuple[str | None, str | None]:
         """(who accepted, their reason) for exactly `head_sha`, or (None, None).
 
         Bound to the head commit server-side (THREAT_MODEL B4): the label must be on the PR, the

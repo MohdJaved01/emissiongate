@@ -96,7 +96,9 @@ Directory = Annotated[Path, AfterValidator(_directory)]
 class Approvers(Strict):
     """One of these must be the person who accepts."""
 
-    users: list[User] = Field([], description="User names on GitHub or GitLab.")
+    users: list[User] = Field(
+        [], description="User names on GitHub or GitLab, account IDs on Azure DevOps or Bitbucket."
+    )
     teams: list[Team] = Field(
         [], description="Short names of teams in the repository's organisation."
     )
@@ -166,7 +168,9 @@ class BreakGlass(Strict):
     """Who may let an increase through in an incident. Off until someone is named."""
 
     label: Label = Field("eg/break-glass", description="The label that says it is an incident.")
-    users: list[User] = Field([], description="User names on GitHub or GitLab.")
+    users: list[User] = Field(
+        [], description="User names on GitHub or GitLab, account IDs on Azure DevOps or Bitbucket."
+    )
     teams: list[Team] = Field(
         [], description="Short names of teams in the repository's organisation."
     )

@@ -29,16 +29,21 @@ MAY_CONNECT = {
     "llm/openai_compat.py",  # the same, for a company's own endpoint. It has no address of its own
     "tools/grid_uk.py",
     "tools/scm/fixes.py",  # the same address, by the class in github.py
+    "tools/scm/azure.py",  # at the address that the job gives, as for GitLab
+    "tools/scm/bitbucket.py",
     "tools/scm/github.py",
     "tools/scm/gitlab.py",
-    "tools/scm/rest.py",  # what both do; it has no address of its own
+    "tools/scm/rest.py",  # what all do; it has no address of its own
 }
 ADDRESSES = {  # each has to be in PRIVACY.md
     "https://api.github.com": "tools/scm/github.py",
+    "https://api.bitbucket.org/2.0": "tools/scm/bitbucket.py",
     "https://api.carbonintensity.org.uk": "tools/grid_uk.py",
     "http://localhost:11434": "config.py",
 }
 NOT_CONNECTED_TO = {
+    "https://bitbucket.org": "the address of a comment, which a person may open",
+    "https://dev.azure.com/ORGANISATION": "the help of an option, whose address the job gives",
     "https://carbonintensity.org.uk": "the attribution in the snapshot",
     "https://json-schema.org/draft/2020-12/schema": "which version of JSON Schema a file has",
     "https://raw.githubusercontent.com/MohdJaved01/emissiongate/main/src/emissiongate/data": (
@@ -66,7 +71,7 @@ def test_only_these_files_can_connect_and_only_to_these_addresses() -> None:
     assert connects == MAY_CONNECT
     assert {u: f for u, f in found.items() if u not in NOT_CONNECTED_TO} == ADDRESSES
     for address in ADDRESSES:
-        assert address.split("//")[1] in PRIVACY
+        assert address.split("/")[2] in PRIVACY
 
 
 RUN = """

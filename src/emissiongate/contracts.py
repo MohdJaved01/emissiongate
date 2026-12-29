@@ -574,7 +574,7 @@ class SavingFact(Frozen):
     gpu: float | None
 
 
-Platform = Literal["github", "gitlab"]
+Platform = Literal["github", "gitlab", "azure", "bitbucket"]
 
 
 class RunInputs(Frozen):

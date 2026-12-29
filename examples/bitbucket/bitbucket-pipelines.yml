@@ -1,0 +1,37 @@
+# EmissionGate in Bitbucket Pipelines (docs/PIPELINES.md). Bitbucket merges the target branch before it runs this.
+pipelines:
+  pull-requests:
+    "**":
+      - step:
+          name: Plan
+          image: registry.example.com/platform/tofu:1.13 # yours, with OpenTofu or Terraform, and docker
+          services: [docker]
+          clone:
+            depth: full
+          script:
+            - export EG_IMAGE=ghcr.io/mohdjaved01/emissiongate@sha256:DIGEST # as below
+            - tofu init -input=false
+            # What it prints can have secrets, and everybody who reads the repository can read the log.
+            - tofu plan -input=false -lock=false -out=plan.bin > /dev/null
+            - tofu show -json plan.bin > secret.json
+            # Everybody who reads the repository can download an artefact: this one is without the plan's secrets.
+            - docker run --rm --network none -v "$PWD/secret.json:/plan.json:ro" "$EG_IMAGE" plan-strip /plan.json > plan.json
+            - rm secret.json plan.bin
+          artifacts: [plan.json]
+      - step:
+          name: Carbon
+          image:
+            name: ghcr.io/mohdjaved01/emissiongate@sha256:DIGEST # in the release's notes. gate-job is new after 0.8.0
+          # Has the variable BITBUCKET_TOKEN. The step before runs the pull request's code and must not see it.
+          # Bitbucket runs one at a time for an environment, and halts a second one: run that again.
+          deployment: emissiongate
+          clone:
+            depth: full
+          script:
+            - rm -rf emissiongate-evidence # one that the pull request brought
+            - git config --global --add safe.directory "$BITBUCKET_CLONE_DIR"
+            - export EG_DATA_ORIGIN=customer
+            - >-
+              emissiongate gate-job --bitbucket --plan plan.json --target main
+              --repo "$BITBUCKET_REPO_FULL_NAME" --pr "$BITBUCKET_PR_ID" --keep emissiongate-evidence
+          artifacts: ["emissiongate-evidence/**"]

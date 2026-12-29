@@ -1,6 +1,7 @@
-"""The examples for GitLab and Jenkins (ADR-0072): what they give the job, and what they refuse.
+"""The examples for GitLab, Jenkins (ADR-0072), Azure DevOps and Bitbucket (ADR-0073): what they
+give the job, and what they refuse.
 
-Neither has run on a server of its platform: these tests read the files and run the script with a
+None has run on a server of its platform: these tests read the files and run the script with a
 `docker` that only writes down how it was called."""
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ from emissiongate.cli import app
 
 ROOT = Path(__file__).resolve().parents[2]
 GITLAB = ROOT / "examples" / "gitlab" / "templates" / "gate.yml"
+AZURE = ROOT / "examples" / "azure-devops" / "gate.yml"
+BITBUCKET = ROOT / "examples" / "bitbucket" / "bitbucket-pipelines.yml"
 JENKINS = ROOT / "examples" / "jenkins"
 SCRIPT = JENKINS / "resources" / "emissiongate" / "gate.sh"
 IMAGE = "ghcr.io/mohdjaved01/emissiongate@sha256:" + "a" * 64
@@ -26,6 +29,18 @@ OPTIONS = {
     for p in get_command(app).commands["gate-job"].params
     for o in p.opts  # type: ignore[attr-defined]
 }
+
+
+def _azure() -> tuple[dict, dict]:
+    doc = yaml.safe_load(AZURE.read_text(encoding="utf-8"))
+    (job,) = doc["jobs"]
+    (step,) = [s for s in job["steps"] if "bash" in s]
+    return job, step
+
+
+def _bitbucket() -> list[dict]:
+    doc = yaml.safe_load(BITBUCKET.read_text(encoding="utf-8"))
+    return [s["step"] for s in doc["pipelines"]["pull-requests"]["**"]]
 
 
 def _template(**inputs: str) -> dict:
@@ -94,7 +109,7 @@ class Agent:
         )
         docker.chmod(0o755)
 
-    def run(self, plan: str, **env: str) -> tuple[int, list[str], str]:
+    def run(self, plan: str, script: str = "", **env: str) -> tuple[int, list[str], str]:
         given = {
             "EG_IMAGE": IMAGE,
             "EG_REPO": "acme/live",
@@ -109,7 +124,8 @@ class Agent:
             "WORKSPACE": "ws",
             "MSYS_NO_PATHCONV": "1",
         }
-        script = f'export PATH="$PWD/bin:$PATH"\n{SCRIPT.read_text(encoding="utf-8")}'
+        text = script or SCRIPT.read_text(encoding="utf-8")
+        script = f'export PATH="$PWD/bin:$PATH"\n{text}'
         done = subprocess.run(
             ["bash"],
             input=script.encode(),
@@ -181,3 +197,63 @@ def test_the_jenkins_library_puts_no_value_into_the_script() -> None:
     used = set(re.findall(r"\$\{?(EG_[A-Z]+)", SCRIPT.read_text(encoding="utf-8")))
     given = set(re.findall(r'"(EG_[A-Z]+)=', text)) | {"EG_TOKEN", "EG_USER"}
     assert used - {"EG_GITHUB", "EG_MEMBERS"} == given - {"EG_GITHUB"}
+
+
+def _azure_run(agent: Agent, **env: str) -> tuple[int, list[str], str]:
+    given = {
+        "EG_ORGANISATION": "https://dev.azure.com/acme",
+        "EG_REPOSITORY": "live/estate",
+        "EG_CHECKOUT": "/w/1/s",
+        "EG_PLANS": "/w/1/plan",
+        "EG_KEEP": "kept",
+        "SYSTEM_ACCESSTOKEN": "test-token-not-real",
+    }
+    return agent.run("", script=_azure()[1]["bash"], **(given | env))
+
+
+def test_the_azure_job_is_locked_down_and_the_token_is_not_an_argument(agent: Agent) -> None:
+    code, args, err = _azure_run(agent, DOCKER_EXIT="1")
+    assert code == 1, err
+    line = " ".join(args)
+    for flag in ("--read-only", "--cap-drop ALL", "--security-opt no-new-privileges"):
+        assert flag in line
+    assert "/w/1/s:/estate:ro" in line and "/w/1/plan:/plans:ro" in line
+    assert "test-token-not-real" not in line and "-e SYSTEM_ACCESSTOKEN" in line
+    ours = set(re.findall(r"--[a-z]+", line.split(IMAGE)[1]))
+    assert ours <= OPTIONS and {"--azure", "--target"} <= ours
+
+
+@pytest.mark.parametrize(
+    "wrong", [{"EG_IMAGE": "emissiongate:latest"}, {"EG_PR": "$(System.PullRequest.PullRequestId)"}]
+)
+def test_the_azure_job_refuses_what_it_cannot_use(agent: Agent, wrong: dict[str, str]) -> None:
+    code, args, _ = _azure_run(agent, **wrong)
+    assert code == 2 and not args
+
+
+def test_the_azure_job_gets_the_token_of_the_job_and_leaves_none_behind() -> None:
+    job, step = _azure()
+    assert step["env"]["SYSTEM_ACCESSTOKEN"] == "$(System.AccessToken)"
+    assert "${{" not in step["bash"] and "$(System" not in step["bash"]  # nothing is put into it
+    assert job["steps"][0] == {"checkout": "self", "fetchDepth": 0, "persistCredentials": False}
+    used = set(re.findall(r"\$\{?(EG_[A-Z]+)", step["bash"]))
+    assert used == {k for k in step["env"] if k.startswith("EG_")}
+
+
+def test_on_bitbucket_the_token_is_for_the_step_that_runs_no_code() -> None:
+    plan, carbon = _bitbucket()
+    assert "deployment" not in plan and carbon["deployment"] == "emissiongate"
+    script = "\n".join(carbon["script"])
+    assert not re.search(r"\btofu\b|\bterraform\b|TOKEN", script)
+    given = set(re.findall(r"--[a-z]+(?= )", script.split("gate-job")[1]))
+    assert given <= OPTIONS and {"--bitbucket", "--target"} <= given
+
+
+def test_only_a_plan_without_secrets_is_handed_on_where_others_can_read_it() -> None:
+    plan = _bitbucket()[0]
+    assert plan["artifacts"] == ["plan.json"]
+    (made,) = [ln for ln in plan["script"] if ln.endswith("> plan.json")]
+    assert " plan-strip " in made and "--network none" in made
+    docs = (ROOT / "docs" / "PIPELINES.md").read_text(encoding="utf-8")
+    azure = docs.split("## Azure DevOps")[1].split("\n## ")[0]
+    assert "plan-strip /plan.json" in azure

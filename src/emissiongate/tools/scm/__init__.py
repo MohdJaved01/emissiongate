@@ -1,6 +1,6 @@
 """What EmissionGate needs from the platform that hosts the code (ADR-0032).
 
-`Discussion` is what the gate needs when its own job is the check (GitLab, ADR-0072), `Scm` also
+`Discussion` is what the gate needs when its own job is the check (ADR-0072, ADR-0073), `Scm` also
 what sets a check, and `Fixes` what the sweep's delivery does (ADR-0068). They are apart, so that
 the gate has no code to write to a repository's contents.
 
@@ -12,14 +12,16 @@ answer raises `ScmError`, and never returns a part of the answer: the callers fa
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, Protocol
 
+from emissiongate.contracts import Platform
 from emissiongate.core.delivery import Opened
 
 MARKER = "<!-- emissiongate-gate -->"  # what the gate's own comment starts with
+Fits = Callable[[str, str], bool]  # who, why: whether that is enough
 CHECK_CONCLUSIONS = frozenset({"success", "failure", "neutral"})
 MAX_ANNOTATIONS = 50
 
@@ -62,7 +64,7 @@ class Annotation:
 
 
 class Discussion(Protocol):
-    kind: str  # names the calls in the ledger
+    kind: Platform  # names the calls in the ledger
     usage: dict[str, float]  # what the run cost the platform's limits, for the ledger
 
     def pull(self, pr: int) -> PullRequest: ...
@@ -71,8 +73,11 @@ class Discussion(Protocol):
         """The commit that a branch of the repository is at."""
         ...
 
-    def acceptance(self, pr: int, label: str, head_sha: str) -> tuple[str | None, str | None]:
-        """(who accepted exactly `head_sha`, their reason), or (None, None). THREAT_MODEL B4."""
+    def acceptance(
+        self, pr: int, label: str, head_sha: str, fits: Fits | None = None
+    ) -> tuple[str | None, str | None]:
+        """(who accepted exactly `head_sha`, their reason), or (None, None). THREAT_MODEL B4.
+        `fits` says of who and why whether that is enough, if several people may have accepted."""
         ...
 
     def member(self, team: str, login: str) -> bool:
@@ -224,3 +229,16 @@ def connect_gitlab(repo: str, api_url: str) -> Discussion:
     from emissiongate.tools.scm.gitlab import GitLab
 
     return GitLab(os.environ.get("GITLAB_TOKEN", ""), repo, api_url)
+
+
+def connect_azure(repo: str, organisation: str) -> Discussion:
+    """Azure Repos. The token is the job's own, which ends with it."""
+    from emissiongate.tools.scm.azure import Azure
+
+    return Azure(os.environ.get("SYSTEM_ACCESSTOKEN", ""), repo, organisation)
+
+
+def connect_bitbucket(repo: str) -> Discussion:
+    from emissiongate.tools.scm.bitbucket import Bitbucket
+
+    return Bitbucket(os.environ.get("BITBUCKET_TOKEN", ""), repo)

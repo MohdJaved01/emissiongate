@@ -117,7 +117,7 @@ def _people(events: list[dict], need: Needs, gate: dict, head_sha: str, removed:
 def _without_reason(gate: dict, need: Needs, claim: Claim, glass: bool, said: str) -> list[str]:
     """The same where the reason was removed: everything else is judged again, and what the ledger
     says of the reason is taken from it."""
-    easy = Needs(need.separation_of_duties, need.approvers)
+    easy = Needs(need.separation_of_duties, need.approvers, named=need.named)
     again = approval.refusals(gate, easy, claim, glass)
     if glass:
         return again or ([said] if said else [])
@@ -139,7 +139,7 @@ def publication(
     found = judged(ev, gate) if published else judge(ev.result, gate, inputs.reason)
     said = _Said()
     if found.result.status == "ack_required":  # else nobody is asked
-        need = approval.needs(list(found.result.projections), gate, found.dirs)
+        need = approval.needs(list(found.result.projections), gate, found.dirs, inputs.platform)
         said = _people(events, need, gate, result.head_sha, removed)
     elif result.accepted_by:
         said.wrong.append("it was accepted, and nothing asked for that")

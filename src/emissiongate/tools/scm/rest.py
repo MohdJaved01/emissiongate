@@ -15,6 +15,7 @@ from typing import Any
 
 import httpx
 
+from emissiongate.contracts import Platform
 from emissiongate.tools.scm import ScmError, Why
 
 TOKEN = re.compile(r"[!-~]+")  # what a header may hold; an error about it would quote the token
@@ -67,7 +68,7 @@ def until(value: str) -> float | None:
 class Rest:
     """Requests to one repository's API, without any of its own: the adapters say what is asked."""
 
-    kind: str
+    kind: Platform
     platform: str  # its name, in errors
     address: re.Pattern[str]  # what the API's address may look like: the token goes there
 

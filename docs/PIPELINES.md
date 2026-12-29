@@ -1,9 +1,9 @@
-# GitLab and Jenkins
+# GitLab, Jenkins, Azure DevOps and Bitbucket
 
 The gate as one job of a pipeline that has already planned the change. It reads the plan as JSON, writes a comment and passes or fails. It runs no OpenTofu and no code of the merge request.
 
 > [!WARNING]
-> **Not in 0.8.0**: the command `gate-job` comes with the next version. **Nobody has run this on a real GitLab or Jenkins yet.** It is tested against made-up answers of GitLab's API, and written from the documentation of both as of 29 December 2026. Try it on a test project first, and [tell us](https://github.com/MohdJaved01/emissiongate/issues) what differs.
+> **Not in 0.8.0**: the command `gate-job` comes with the next version. **Nobody has run this on a real server of any of the four yet.** It is tested against made-up answers of their APIs, and written from their documentation as of 29 December 2026. Try it on a test project first, and [tell us](https://github.com/MohdJaved01/emissiongate/issues) what differs.
 
 On GitHub without Jenkins, use [the Action](USING_THE_GATE.md): there a second workflow, which a pull request cannot change, sets the check.
 
@@ -41,7 +41,7 @@ plan:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   script:
     - tofu init -input=false
-    - tofu plan -input=false -lock=false -out=plan.bin
+    - tofu plan -input=false -lock=false -out=plan.bin > /dev/null # it can print secrets into the log
     - tofu show -json plan.bin > plan.json
   artifacts:
     paths: [plan.json]
@@ -49,7 +49,7 @@ plan:
     expire_in: 1 hour
 ```
 
-GitLab's pages do not say in so many words that a later job still gets an artefact with `access: none`. They say that it concerns downloads from the pages and the API. If the gate says "there is no plan", this is where to look.
+GitLab's pages do not say in so many words that a later job still gets an artefact with `access: none`. They say that it concerns downloads from the pages and the API. If the gate says "there is no plan", this is where to look. If you do not want to rely on it, make [a copy without the secrets](#a-plan-without-its-secrets) and hand that on.
 
 On your own server, also give the input `api-url`, for example `https://gitlab.example.com/api/v4`. For several projects, write one file for each into a directory, and give the directory as `plan` ([names](PLAN_JSON.md#which-plans-to-give-it)).
 
@@ -83,17 +83,17 @@ Save it as the CI/CD variable `GITLAB_TOKEN`: **masked**, and with the **environ
 The comment says what to do. In short:
 
 1. Add the label `eg/carbon-accepted` to the merge request.
-2. The same person writes a comment that begins with the commit, and then gives the reason:
+2. The same person writes a comment that begins with the whole commit, and then gives the reason:
 
    ```text
-   1a2b3c4d Needed for the launch in May
+   1a2b3c4d5e6f1a2b3c4d5e6f1a2b3c4d5e6f1a2b Needed for the launch in May
    ```
 
 3. Run the pipeline again. GitLab does not do it for a label.
 
 The rules are those of GitHub: a person and no bot, who may push (role *Developer* or higher), for exactly this commit. After another push it does not count. A comment that was changed afterwards does not count either, because a maintainer can change what somebody else wrote: write a new one. Your [policy](CONFIGURATION.md#who-may-accept) can ask for more. Two things differ:
 
-- **A comment on GitLab belongs to no commit, so it has to name it**, with at least 8 characters. Internal notes do not count, because the reason is published.
+- **A comment on GitLab belongs to no commit, so it has to name it**, with all its characters: another commit that begins the same is quickly made. The gate's comment has the line to copy. Internal notes do not count, because the reason is published.
 - **A team in the policy is a group directly below the project's top group.** For `acme/platform/live`, `finops` is `acme/finops`. Only its own members count, not those of `acme`.
 
 ## Jenkins
@@ -127,7 +127,7 @@ pipeline {
         sh '''
           set -eu
           tofu init -input=false
-          tofu plan -input=false -lock=false -out="$WORKSPACE_TMP/plan.bin"
+          tofu plan -input=false -lock=false -out="$WORKSPACE_TMP/plan.bin" > /dev/null # it can print secrets
           tofu show -json "$WORKSPACE_TMP/plan.bin" > "$WORKSPACE_TMP/plan.json"
         '''
         dir(env.WORKSPACE_TMP) { stash name: 'plan', includes: 'plan.json' }
@@ -161,10 +161,125 @@ Add `gitlab: 'https://gitlab.com/api/v4'` for GitLab, or `github: 'https://githu
 - **The `Jenkinsfile` comes from the pull request**, at least for people who may push. Ask for a review of it by its owners (`CODEOWNERS`), or keep it outside the repository, for example with the plugin [Remote Jenkinsfile Provider](https://plugins.jenkins.io/remote-file/).
 - **Whoever can change the `Jenkinsfile` can use the credential**, whatever this library does. So the token should be for one repository.
 - **On GitHub, require the status of the pull request's build**, `continuous-integration/jenkins/pr-merge`, and choose Jenkins' App as its source. The status of the branch's build ends in `/branch`: it skips these stages and is always green.
-- **On GitLab, this only informs.** Everybody who may push can set a status with the name that Jenkins uses. To stop a merge there, use the job for [GitLab](#gitlab).
+- **On GitLab, the step in Jenkins only informs.** Everybody who may push can set a status with the name that Jenkins uses. To stop a merge there, use the job for [GitLab](#gitlab).
 - **Do not build pull requests from forks** with this pipeline.
 
 To accept an increase, do what the comment says: on GitHub the label and a review, as [always](USING_THE_GATE.md#turning-a-red-check-green), on GitLab the label and [a comment](#4-accept-an-increase). Then build again by hand.
+
+## Azure DevOps
+
+For Azure Repos, in Azure DevOps Services. A server of your own has the same API, from version 7.1.
+
+### 1. The template
+
+Put [`gate.yml`](../examples/azure-devops/gate.yml) into a repository that authors of pull requests can read and not change. Then use it by commit:
+
+```yaml
+# azure-pipelines.yml in the repository with the infrastructure
+resources:
+  repositories:
+    - repository: carbon
+      type: git
+      name: platform/ci
+      ref: 0123456789abcdef0123456789abcdef01234567
+
+jobs:
+  - job: plan
+    pool: { vmImage: ubuntu-latest }
+    steps:
+      - checkout: self
+        persistCredentials: false
+      - bash: |
+          set -euo pipefail
+          tofu init -input=false # install it first: Microsoft's machines may not have it
+          tofu plan -input=false -lock=false -out="$AGENT_TEMPDIRECTORY/plan.bin" > /dev/null # it can print secrets
+          tofu show -json "$AGENT_TEMPDIRECTORY/plan.bin" > "$AGENT_TEMPDIRECTORY/plan.json"
+          mkdir "$AGENT_TEMPDIRECTORY/plans"
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$AGENT_TEMPDIRECTORY/plan.json:/plan.json:ro" \
+            ghcr.io/mohdjaved01/emissiongate@sha256:… plan-strip /plan.json > "$AGENT_TEMPDIRECTORY/plans/plan.json"
+      - publish: $(Agent.TempDirectory)/plans # without the plan's secrets: others can download it
+        artifact: plan
+
+  - template: gate.yml@carbon
+    parameters:
+      image: ghcr.io/mohdjaved01/emissiongate@sha256:…
+      organisation: https://dev.azure.com/acme
+      repository: live/estate
+```
+
+### 2. The settings
+
+| Setting | Value | Why |
+|---|---|---|
+| Branch policies → *Build validation* | this pipeline, required, expires *immediately when the branch is updated* | a failed job stops the completion; a new plan after each merge |
+| Branch policies → *Automatically included reviewers* | your platform team, required, for the paths `/azure-pipelines.yml` and `/.emissiongate/*` | the pipeline's file comes from the pull request, and could leave the job out. The other has the names of those who may accept, and the thresholds |
+| Branch policies → *Require a minimum number of reviewers* | reset all votes when there are new changes | see below |
+| Repository → Security → the project's build service | *Contribute to pull requests*: allow | the job writes the comment |
+| Branch security of the target branch | nobody pushes to it directly | the people who may accept are named in its files |
+
+The job uses its own token, `System.AccessToken`. It ends with the job. Do not map it into the plan job, and use agents that are new for each job, such as Microsoft's.
+
+**The pipeline runs before anybody reviews its file.** Whoever may push can change the file and use this token in a step of their own. With *Contribute to pull requests* they can then write comments as the build service, and perhaps also vote: Microsoft's pages do not say whether that vote counts. So require reviewers who are named people or groups, and check that the build service is in none of them.
+
+### 3. Who may accept
+
+Azure DevOps cannot tell the gate who may push. So your configuration names the people, by the ID of their account:
+
+```yaml
+# .emissiongate/config.yml on the target branch
+version: 1
+gate:
+  approval:
+    approvers:
+      users: [1b9f0d4e-0000-4000-8000-000000000000]
+```
+
+**Without such a list nobody can accept.** To find an ID, let the person try: the gate's comment then says which ID the policy does not name. Teams do not count here.
+
+They accept with one comment. It begins with the label's text, then has the whole commit, then the reason. The gate's comment has the line to copy:
+
+```text
+eg/carbon-accepted 1a2b3c4d5e6f1a2b3c4d5e6f1a2b3c4d5e6f1a2b Needed for the launch in May
+```
+
+Then run the check again. A comment that was changed afterwards does not count, and neither does one for an earlier push.
+
+## Bitbucket
+
+For Bitbucket Cloud. Data Center has another API and is not supported.
+
+1. Start from [our `bitbucket-pipelines.yml`](../examples/bitbucket/bitbucket-pipelines.yml). The first step plans, and leaves [a copy without the secrets](#a-plan-without-its-secrets) for the second.
+2. Make a **repository access token** that may write pull requests, with an early end date. Bitbucket has none that ends with the step, and no smaller right for comments. **It could also approve and merge.** The gate has no code for that, but whoever gets the token can.
+
+   **Everybody who may push to the repository can get it.** The pipeline's file comes from their branch and runs before anybody reviews it, so a step that they add can read the token. If you do not trust them with that, do not use the gate on Bitbucket. Make the token for this repository only, do not let its account push or merge to the target branch, and do not count its approval.
+3. Make a deployment environment `emissiongate`, and save the token there as the secured variable `BITBUCKET_TOKEN`, not as a variable of the repository. The first step runs the pull request's code and must not see it. Bitbucket's pages do not say this in so many words, so check it: print `${BITBUCKET_TOKEN:+visible}` in the first step.
+4. Name the people who may accept, [as for Azure DevOps](#3-who-may-accept). They accept with the same comment. Then run the pipeline again. Nobody may push to the target branch directly, because the names are in its files.
+5. Require a successful build before a merge. **Only the Premium plan stops people who ignore it.** On the others it is a warning.
+6. The pipeline's file comes from the pull request, and could leave the gate out. Ask for a review of `bitbucket-pipelines.yml` and of `.emissiongate/` by their owners.
+
+Three things to know:
+
+- Pull requests from forks do not start a pipeline.
+- Bitbucket runs one step at a time for an environment. If two pull requests are checked together, it halts the second one: resume it, or run it again.
+- Bitbucket's pages do not say how long a comment may be. If it refuses ours for a very large change, the job ends with exit code 2 and the comment is in the evidence.
+
+## A plan without its secrets
+
+A plan has passwords and keys in plain text. In Azure DevOps and Bitbucket, others can download what one job leaves for the next. So make a copy for the gate:
+
+```bash
+emissiongate plan-strip plan.json > safe.json
+```
+
+It keeps the names of all resources. Of those that the gate knows, such as instances and databases, it also keeps the attributes that it reads: types, sizes, regions, tags, IDs and ARNs. Every other text or number becomes a mark, such as `~5f2b…`. Equal values get equal marks, so the gate still sees what changed. With the plans that we test with, its result is the same as for the original. The marks are different each time.
+
+What others can still see:
+
+- **Names**: of resources and modules, the keys of `for_each` and of maps, and tags. Do not put secrets or personal data there.
+- **ARNs**, which have the number of your AWS account.
+- `true`, `false` and `null`, and which values are equal. An author of a pull request could put guesses into the code and compare their marks with that of a password.
+
+**The log of the plan job is as readable as the file.** `tofu plan` prints what no provider has marked as sensitive, so our examples throw that output away. The errors of a plan that fails are still shown, and can quote a value.
 
 ## What the job answers
 
@@ -185,8 +300,8 @@ There are [no suggestions](PLAN_JSON.md#which-plans-to-give-it), because the job
 The same command works in any pipeline that has a plan, and a checkout of the merged code with its whole history:
 
 ```bash
-export GITHUB_TOKEN=… EG_DATA_ORIGIN=customer   # or GITLAB_TOKEN, with --gitlab
+export GITHUB_TOKEN=… EG_DATA_ORIGIN=customer
 emissiongate gate-job --plan plan.json --repo acme/live --pr 7 --target main --keep evidence
 ```
 
-It works for code on GitHub or GitLab. Azure Repos and Bitbucket are not supported.
+It works for code on GitHub, GitLab (`--gitlab`), Azure Repos (`--azure`) and Bitbucket Cloud (`--bitbucket`).

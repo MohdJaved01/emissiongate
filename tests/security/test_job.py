@@ -107,7 +107,7 @@ def test_an_increase_fails_the_job_and_the_comment_says_how_to_accept_it(job: Pi
     code, out = job.run()
     said = body(route)
     assert code == 1 and "gate status: ack_required" in out
-    assert said.startswith(MARKER) and f"`{job.head[:8]} Needed for the launch in May`" in said
+    assert said.startswith(MARKER) and f"`{job.head} Needed for the launch in May`" in said
     assert "review" not in said.split("**What to do.**")[1].split("\n")[0]
     (run,) = job.keep.iterdir()
     result = json.loads((run / "gate_result.json").read_text(encoding="utf-8"))
@@ -131,7 +131,7 @@ def test_once_a_person_has_accepted_the_job_passes(job: Pipeline) -> None:
             }
         ]
     )
-    named = f"{job.head[:8]} Needed for the launch in May"
+    named = f"{job.head} Needed for the launch in May"
     respx.get(f"{MR}/notes").respond(
         json=[
             {
@@ -287,3 +287,77 @@ def test_a_comment_that_could_not_be_written_is_not_a_pass(job: Pipeline) -> Non
     job.write(before=6, after=5)
     job.gitlab().respond(403)
     assert job.run()[0] == 2
+
+
+ORG = "https://dev.azure.com/acme"
+GIT_API = f"{ORG}/live/_apis/git/repositories/estate"
+LEA = "a0000000-0000-4000-8000-000000000000"
+
+
+def _azure(job: Pipeline, *comments: str) -> respx.Route:
+    who, at = {"id": LEA}, "2026-12-29T10:00:00Z"
+    respx.get(f"{GIT_API}/pullRequests/7").respond(
+        json={
+            "pullRequestId": 7,
+            "status": "active",
+            "targetRefName": "refs/heads/main",
+            "lastMergeSourceCommit": {"commitId": job.head},
+            "createdBy": {"id": "b" + LEA[1:]},
+        }
+    )
+    tip = {"name": "refs/heads/main", "objectId": git(job.repo, "rev-parse", "main")}
+    respx.get(f"{GIT_API}/refs").respond(json={"value": [tip]})
+    times = {"publishedDate": at, "lastContentUpdatedDate": at}
+    threads = [
+        {
+            "id": n,
+            "comments": [{"id": 1, "author": who, "content": c, "commentType": "text"} | times],
+        }
+        for n, c in enumerate(comments)
+    ]
+    respx.get(f"{GIT_API}/pullRequests/7/threads").respond(json={"value": threads})
+    ours = {"id": 99, "comments": [{"id": 1, "author": {"id": "c" + LEA[1:]}}]}
+    return respx.post(f"{GIT_API}/pullRequests/7/threads").respond(json=ours)
+
+
+@respx.mock
+def test_on_azure_only_somebody_the_policy_names_can_accept(
+    job: Pipeline, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYSTEM_ACCESSTOKEN", "test-token-not-real")
+
+    def run() -> tuple[int, str, Path]:
+        shutil.rmtree(job.keep, ignore_errors=True)
+        args = ["--plan", str(job.plan), "--pr", "7", "--repo", "live/estate", "--azure", ORG]
+        args += ["--target", "main", "--checkout", str(job.repo), "--keep", str(job.keep)]
+        done = CliRunner().invoke(app, ["gate-job", *args])
+        (kept,) = job.keep.iterdir()
+        again = CliRunner().invoke(app, ["gate", "--replay", str(kept)])
+        assert again.exit_code == 0, again.output
+        return done.exit_code, (kept / "comment.md").read_text(encoding="utf-8"), kept
+
+    yes = f"{LABEL} {job.head} Needed for the launch in May"
+    _azure(job, yes)
+    code, said, kept = run()
+    assert code == 1 and "the policy names no `users`" in said.replace("\\", "")
+    assert f"the policy does not name the user `{LEA}`" in said.replace("\\", "")
+    assert f"`{yes}`" in said and "adds the label" not in said
+    copy = job.repo.parent / "copy"
+    monkeypatch.setenv("EG_PSEUDONYM_KEY", "k" * 32)
+    done = CliRunner().invoke(app, ["evidence", "pseudonymise", str(kept), "--out", str(copy)])
+    assert done.exit_code == 0, done.output  # the ID of whoever tried is a name, too
+    assert not [f for f in copy.rglob("*") if f.is_file() and LEA.encode() in f.read_bytes()]
+
+    start = job.head
+    git(job.repo, "checkout", "-q", "main")
+    policy = f"version: 1\ngate: {{approval: {{approvers: {{users: [{LEA}], teams: [leads]}}}}}}\n"
+    commit(job.repo, ".emissiongate/config.yml", policy)
+    git(job.repo, "checkout", "-q", "-B", "change", start)
+    git(job.repo, "merge", "-q", "--no-edit", "main")
+    _azure(job, yes)
+    code, said, _ = run()
+    assert code == 0 and f"**Accepted** by `{LEA}`" in said, said
+
+    # A team that may accept elsewhere is not asked about here.
+    ledger = b"".join(f.read_bytes() for f in job.keep.rglob("ledger.sqlite"))
+    assert b"azure.acceptance" in ledger and b"azure.member" not in ledger

@@ -40,7 +40,7 @@
       "properties": {
         "users": {
           "default": [],
-          "description": "User names on GitHub or GitLab.",
+          "description": "User names on GitHub or GitLab, account IDs on Azure DevOps or Bitbucket.",
           "items": {
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$",
             "type": "string"
@@ -75,7 +75,7 @@
         },
         "users": {
           "default": [],
-          "description": "User names on GitHub or GitLab.",
+          "description": "User names on GitHub or GitLab, account IDs on Azure DevOps or Bitbucket.",
           "items": {
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$",
             "type": "string"

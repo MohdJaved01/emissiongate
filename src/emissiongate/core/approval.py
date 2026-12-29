@@ -12,10 +12,12 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
-from emissiongate.contracts import GateResult, Projection, RuleExceeded
+from emissiongate.contracts import GateResult, Platform, Projection, RuleExceeded
 
 ACK = "ack_kg_co2e_yr"
 WARN = "warn_kg_co2e_yr"
+# These cannot be asked whether somebody else may push, so only named people count (ADR-0073).
+NAMED_ONLY: frozenset[Platform] = frozenset({"azure", "bitbucket"})
 Dirs = Mapping[str, str | None]  # by project: its directory; "" is the top, None is not known
 
 
@@ -44,9 +46,20 @@ class Needs:
     approvers: tuple[Group, ...] = ()  # someone in each of them: the same person
     min_reason_chars: int = 1
     tickets: tuple[str, ...] = ()
+    named: bool = False  # they must be named themselves, and somebody must be
+
+    @property
+    def users(self) -> tuple[str, ...]:
+        """Those who are named in each group."""
+        each = [{u.casefold() for u in g.users} for g in self.approvers]
+        first = dict.fromkeys(u.casefold() for u in self.approvers[0].users) if each else {}
+        return tuple(u for u in first if all(u in users for users in each))
 
     @property
     def teams(self) -> tuple[str, ...]:
+        """Those to ask the platform about."""
+        if self.named:
+            return ()
         return tuple(dict.fromkeys(t for g in self.approvers for t in g.teams))
 
 
@@ -82,6 +95,10 @@ class BreakGlass:
     @property
     def on(self) -> bool:
         return bool(self.label and (self.users or self.teams))
+
+    def usable(self, named: bool) -> bool:
+        """Whether there is somebody who can use it. `named`: teams do not count there."""
+        return self.on and bool(self.users or not named)
 
 
 def directories(result: GateResult) -> dict[str, str | None]:
@@ -158,7 +175,9 @@ def _once(groups: Sequence[Group]) -> tuple[Group, ...]:
     return tuple(out.values())
 
 
-def needs(projections: Sequence[Projection], gate_cfg: Mapping, dirs: Dirs) -> Needs:
+def needs(
+    projections: Sequence[Projection], gate_cfg: Mapping, dirs: Dirs, platform: Platform = "github"
+) -> Needs:
     """What the policy asks of whoever accepts: always, and for each rule with a resource that
     grows."""
     asked = [gate_cfg.get("approval") or {}]
@@ -179,6 +198,7 @@ def needs(projections: Sequence[Projection], gate_cfg: Mapping, dirs: Dirs) -> N
         approvers=_once(groups),
         min_reason_chars=max([1, *(int(a.get("min_reason_chars") or 1) for a in asked)]),
         tickets=tuple(dict.fromkeys(a["ticket"] for a in asked if a.get("ticket"))),
+        named=platform in NAMED_ONLY,
     )
 
 
@@ -188,6 +208,7 @@ def _has_ticket(reason: str, form: str) -> bool:
     return re.search(rf"(?<![A-Za-z0-9]){pattern}(?![A-Za-z0-9])", reason) is not None
 
 
+_NO_USERS = "the policy names no `users` as `approvers`"
 _OTHER = "someone other than the author must accept it"
 
 
@@ -207,8 +228,10 @@ def problems(need: Needs, claim: Claim) -> list[str]:
             out.append("the author is not known")
         elif claim.by.casefold() == claim.author.casefold():
             out.append(_OTHER)
+    if need.named and claim.by.casefold() not in need.users:
+        out.append(f"the policy does not name the user `{claim.by}` as somebody who may")
     for group in need.approvers:
-        if not group.has(claim.by, claim.teams):
+        if not need.named and not group.has(claim.by, claim.teams):
             out.append(f"only {group} can accept it")
     return out + reason_problems(need, claim.reason)
 
@@ -228,7 +251,13 @@ def reason_problems(need: Needs, reason: str) -> list[str]:
 def describe(need: Needs) -> list[str]:
     """What is asked beyond write access and a reason, in words."""
     out = [_OTHER] if need.separation_of_duties else []
-    out += [f"only {g} can accept it" for g in need.approvers]
+    if need.named and not need.users:
+        why = "no account is among the `users` of every rule that applies"
+        out.append(f"nobody can accept it, because {why if need.approvers else _NO_USERS}")
+    elif need.named:
+        out.append(f"only {Group(need.users)} can accept it")
+    else:
+        out += [f"only {g} can accept it" for g in need.approvers]
     if need.min_reason_chars > 1:
         out.append(_length(need.min_reason_chars))
     return out + [f"the reason must name a ticket like `{t}`" for t in need.tickets]

@@ -11,7 +11,8 @@ What EmissionGate runs with, and what to do when you change its version. For who
 | GitHub Enterprise Server | yes, with [some steps of your own](USING_THE_GATE.md#github-enterprise) | not tested |
 | GitLab, on gitlab.com or your own server | after 0.8.0: [one job](PIPELINES.md), with a plan that your pipeline makes | against made-up answers of its API, not on a server |
 | Jenkins, with code on GitHub or GitLab | after 0.8.0: [a shared library](PIPELINES.md#jenkins), with a plan that your pipeline makes | its script, not in Jenkins |
-| Azure DevOps, Bitbucket | no | |
+| Azure DevOps, Bitbucket Cloud | after 0.8.0: [one job](PIPELINES.md#azure-devops), with a plan that your pipeline makes. Only people whom your policy names can accept | against made-up answers of their APIs, not on a server |
+| Bitbucket Data Center | no | |
 | Runners: Linux x86-64 and ARM64, with Docker | yes | yes |
 | Runners: Windows, macOS | no, the Action needs Linux | |
 | Your own machine: Linux | yes | yes |

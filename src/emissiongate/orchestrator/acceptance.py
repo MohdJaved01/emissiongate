@@ -7,6 +7,7 @@ yes.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -24,10 +25,24 @@ class Acceptance:
 
 
 def _claim(
-    ledger: Ledger, scm: Discussion, pr: int, label: str, head_sha: str, need: Needs, state: str
+    ledger: Ledger,
+    scm: Discussion,
+    pr: int,
+    label: str,
+    head_sha: str,
+    need: Needs,
+    state: str,
+    enough: Callable[[Claim], bool],
 ) -> Claim | None:
     """Who accepted this commit with this label, their reason, and what the rules need to know."""
-    by, reason = scm.acceptance(pr, label, head_sha=head_sha)
+    author = _author(ledger, scm, pr, state) if need.named and need.separation_of_duties else ""
+
+    def fits(who: str, why: str) -> bool:
+        return enough(Claim(who, why, author, frozenset()))
+
+    # Where a comment is all there is, several people may have written one.
+    given = {"fits": fits} if need.named else {}
+    by, reason = scm.acceptance(pr, label, head_sha=head_sha, **given)
     ledger.append(
         state=state,
         kind="tool_call",
@@ -42,16 +57,8 @@ def _claim(
     )
     if not (by and reason):
         return None
-    author = ""
-    if need.separation_of_duties:
-        author = scm.pull(pr).author
-        ledger.append(
-            state=state,
-            kind="tool_call",
-            agent="reporter",
-            tool=f"{scm.kind}.pull",
-            detail={"pr": pr, "author_known": bool(author)},
-        )
+    if need.separation_of_duties and not need.named:
+        author = _author(ledger, scm, pr, state)
     teams = set()
     for team in need.teams:
         member = scm.member(team, by)
@@ -65,6 +72,18 @@ def _claim(
         if member:
             teams.add(team)
     return Claim(by, reason, author, frozenset(teams))
+
+
+def _author(ledger: Ledger, scm: Discussion, pr: int, state: str) -> str:
+    author = scm.pull(pr).author
+    ledger.append(
+        state=state,
+        kind="tool_call",
+        agent="reporter",
+        tool=f"{scm.kind}.pull",
+        detail={"pr": pr, "author_known": bool(author)},
+    )
+    return author
 
 
 def accept(
@@ -81,11 +100,15 @@ def accept(
     not_enough: list[str] = []
     glass = BreakGlass.of(gate_cfg)
     asked: list[tuple[str, Needs, bool]] = [(gate_cfg["ack_label"], need, False)]
-    if glass.on:
-        asked.append((glass.label, Needs(approvers=(glass.group,)), True))
+    if glass.usable(need.named):
+        asked.append((glass.label, Needs(approvers=(glass.group,), named=need.named), True))
     for label, wanted, is_glass in asked:
+
+        def enough(claim: Claim, is_glass: bool = is_glass) -> bool:
+            return not refusals(gate_cfg, need, claim, is_glass)
+
         try:
-            claim = _claim(ledger, scm, pr, label, head_sha, wanted, state)
+            claim = _claim(ledger, scm, pr, label, head_sha, wanted, state, enough)
         except ScmError as exc:
             ledger.append(
                 state=state,

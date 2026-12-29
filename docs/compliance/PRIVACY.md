@@ -10,7 +10,7 @@ You run it, so the data stays with you and with the providers you already use.
 | Address | When | What is sent |
 |---|---|---|
 | `api.github.com`, or your own GitHub Enterprise Server | the gate's publish job | the comment, the check, and questions about the pull request, its reviews, and the rights and teams of people who accept |
-| your GitLab, at the address that you give | the gate's job, if you [use GitLab](../PIPELINES.md) | the comment, and questions about the merge request, its labels and comments, and the rights and groups of people who accept |
+| your GitLab or Azure DevOps, at the address that you give, or `api.bitbucket.org` | the gate's job, if you [use one of them](../PIPELINES.md) | the comment, and questions about the pull request, its labels and comments, and on GitLab the rights and groups of people who accept |
 | `api.github.com`, or your GitHub Enterprise Server | `deliver` and `sync-feedback`, which you run with a token of yours | the fixes as branches and pull requests, with the names, figures and evidence in them, and questions about them, the gate's predictions and who approved |
 | the model's server, `localhost:11434` unless you set another | the sweep, if you switch a model on | names, types, regions and average load of resources, and what is to be decided ([what exactly](../adr/0051-what-the-sweeps-model-may-see.md)). Your policy has to allow any other machine |
 | your company's model endpoint, if you set one | the sweep, if your policy allows it | the same, and the key that you give ([ADR-0071](../adr/0071-a-companys-model-endpoint-and-the-bake-off.md)) |
@@ -34,6 +34,7 @@ runner builds the image itself, it also contacts Docker Hub and Debian. They see
 | Logins of people who accept an increase, or tried to | yes | comment, check, the job's log and summary, ledger, evidence |
 | The reason they wrote | it can be | the same places |
 | Logins in your policy; owners and reasons of your suppressions | yes | your repository; evidence |
+| IDs of accounts instead of logins, on Azure DevOps and Bitbucket | yes | the same places as logins |
 | Teams of people who accept, if your policy names teams | yes | ledger, evidence |
 | Number and commit of the pull request | it leads to the author | comment, ledger, evidence |
 | Login of who opened the pull request | yes | nowhere: it is only compared, and the ledger says "the same person" or not |
@@ -59,7 +60,7 @@ Do not put names into an archive that nobody can delete from: `emissiongate evid
 
 ## Who is responsible
 
-- **You are the controller** of the data in your repositories, as you are without EmissionGate. GitHub or GitLab is your processor, under your contract with them.
+- **You are the controller** of the data in your repositories, as you are without EmissionGate. The platform that has your code is your processor, under your contract with it.
 - **We are neither controller nor processor of it**: we never have it. So there is no data processing agreement to sign and there are no subprocessors. That is our reading; [a lawyer has to confirm it](LEGAL_QUESTIONS.md).
 - **The documentation site** is on GitHub Pages. It loads nothing from other hosts and has no analytics. GitHub sees the address of whoever opens it, under its own privacy statement.
 - **For this project's own repository it is different.** Whoever opens an issue or a pull request, or signs off a commit, publishes their name, login and address on GitHub, for good:

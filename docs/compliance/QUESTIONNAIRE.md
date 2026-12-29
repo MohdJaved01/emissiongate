@@ -23,7 +23,7 @@ that you run yourself, most of their questions are about *your* environment.
 | Which of our data do you hold? | none |
 | Does it send telemetry? | no ([PRIVACY.md](PRIVACY.md), with a known gap in versions up to 0.6.1) |
 | Where is our data processed? | in your CI, or on your machine |
-| Encryption in transit | HTTPS to the API of GitHub or GitLab, certificates checked. A model on the same machine is reached over plain HTTP |
+| Encryption in transit | HTTPS to the API of the platform that has your code, certificates checked. A model on the same machine is reached over plain HTTP |
 | Encryption at rest | your storage does that. EmissionGate writes ordinary files |
 | Deletion when we stop | delete the workflow, the artefacts and your archive |
 | Backups | nothing to back up but the evidence you want to keep |
@@ -32,10 +32,10 @@ that you run yourself, most of their questions are about *your* environment.
 
 | | |
 |---|---|
-| Accounts and passwords | none of its own. It uses the job's GitHub token, which ends with the job. GitLab has none that can write a comment, so there you make one for the project, with an end date ([how](../PIPELINES.md#3-the-token)). If your policy names teams, you give it a second, short-lived one that can read their members |
-| Single sign-on, multi-factor | yours, on GitHub or GitLab |
-| Least privilege | the job that reads code has no token; the other can write comments and checks, and not code. On GitLab and in Jenkins there is one job, with a token, and it runs no code |
-| Who can accept an increase? | people with write access; your policy can name people and teams, and ask for more than the author |
+| Accounts and passwords | none of its own. It uses the job's GitHub token, which ends with the job. GitLab and Bitbucket have none that can write a comment, so there you make one for the project, with an end date ([how](../PIPELINES.md#3-the-token)). If your policy names teams, you give it a second, short-lived one that can read their members |
+| Single sign-on, multi-factor | yours, on the platform that has your code |
+| Least privilege | the job that reads code has no token; the other can write comments and checks, and not code. [Elsewhere](../PIPELINES.md) there is one job, with a token, and it runs no code |
+| Who can accept an increase? | people with write access, or on Azure DevOps and Bitbucket the accounts that your policy names; your policy can name people and teams, and ask for more than the author |
 | Audit log | a chained, append-only ledger of each run ([EVIDENCE.md](../EVIDENCE.md)), and GitHub's own |
 | Log format | JSON, one object per line, for any log system ([how](../EVIDENCE.md#send-it-to-a-log-system)) |
 

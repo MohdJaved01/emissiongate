@@ -39,10 +39,10 @@ def _status(result: GateResult) -> tuple[str, str]:
     return GLASS if glass else STATUS[result.status]
 
 
-def _asked(result: GateResult, gate_cfg: dict) -> list[str]:
+def _asked(result: GateResult, gate_cfg: dict, platform: Platform) -> list[str]:
     """What the policy asks of whoever accepts this increase, in words of the engine."""
     dirs = approval.directories(result)
-    return approval.describe(approval.needs(result.projections, gate_cfg, dirs))
+    return approval.describe(approval.needs(result.projections, gate_cfg, dirs, platform))
 
 
 def _hours(text: str | None) -> str:
@@ -378,7 +378,7 @@ def gate_comment(
         single=_single(result),
         other_source=_other_source(result),
         one_grid=_one_grid(result),
-        asked=_asked(result, gate_cfg) if result.status == "ack_required" else [],
+        asked=_asked(result, gate_cfg, platform) if result.status == "ack_required" else [],
         glass=approval.BreakGlass.of(gate_cfg),
         over=net_over(result, gate_cfg),
         methodology=result.methodology_version or METHODOLOGY_VERSION,
@@ -394,6 +394,7 @@ def gate_comment(
         notes=notes or [],
         publish_run_id=publish_run_id,
         platform=platform,
+        named_only=platform in approval.NAMED_ONLY,
         unevaluated_conclusion=conclusion("not_evaluated", gate_cfg),
     )
 
@@ -450,7 +451,7 @@ def check_output(
         )
         lines.append(f"{how} {checked('login', result.accepted_by)} on this commit.")
     elif result.status == "ack_required":
-        if asked := _asked(result, gate_cfg):
+        if asked := _asked(result, gate_cfg, "github"):  # nothing else has checks
             lines.append(f"The policy asks: {'; '.join(text(x) for x in asked)}.")
         if result.not_accepted:
             why = "; ".join(text(x) for x in result.not_accepted)

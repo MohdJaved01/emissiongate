@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 import httpx
 
-from emissiongate.tools.scm import MARKER, PullRequest, ScmError
+from emissiongate.tools.scm import MARKER, Fits, PullRequest, ScmError
 from emissiongate.tools.scm.rest import (
     LIMIT_PAUSE_S,
     PAUSE_S,
@@ -28,9 +28,9 @@ from emissiongate.tools.scm.rest import (
 )
 
 DEVELOPER = 30  # may push, as "write" on GitHub
-SHORTEST = 8  # characters of a commit, as GitLab shows them
-# What accepts: the commit, then the reason.
-NAMED = re.compile(rf"\s*`?([0-9a-f]{{{SHORTEST},40}})`?(?=[\s:,])[\s:,-]*(\S.*)", re.S)
+# What accepts: the commit in full, then the reason. Another commit that begins with the same 8
+# characters is made within minutes, and would inherit the acceptance.
+NAMED = re.compile(r"\s*`?([0-9a-f]{40,64})`?(?=[\s:,])[\s:,-]*(\S.*)", re.S)
 # A line that begins so is a command, and runs with the rights of whoever wrote the comment.
 COMMAND = re.compile(r"(?m)^([^\S\n]*)/")
 
@@ -90,14 +90,16 @@ class GitLab(Rest):
     # ---- who accepted --------------------------------------------------------------------------
 
     @understood
-    def acceptance(self, pr: int, label: str, head_sha: str) -> tuple[str | None, str | None]:
+    def acceptance(
+        self, pr: int, label: str, head_sha: str, fits: Fits | None = None
+    ) -> tuple[str | None, str | None]:
         """(who accepted, their reason) for exactly `head_sha`, or (None, None).
 
         As on GitHub (THREAT_MODEL B4): the label must be on the merge request, whoever added it
         last must be a person who may push, and the same person must have given the reason for this
-        commit. A comment on GitLab belongs to no commit, so it has to name it: `1a2b3c4d Needed
-        for the launch`. After a push the name is wrong, whatever the dates say. One that was
-        changed later does not count: a maintainer may change what somebody else wrote.
+        commit. A comment on GitLab belongs to no commit, so it has to name it in
+        full, before the reason. After a push the name is wrong, whatever the dates say. One that
+        was changed later does not count: a maintainer may change what somebody else wrote.
         """
         item = self._merge_request(pr)
         if label not in item["labels"] or self._pull(item).head_sha != head_sha:
@@ -121,7 +123,7 @@ class GitLab(Rest):
             and said(n["updated_at"]) == said(n["created_at"])
             and not (n.get("internal") or n.get("confidential"))  # ours would make it public
             and (found := NAMED.fullmatch(n["body"]))
-            and head_sha.startswith(found[1])
+            and head_sha == found[1]
         ]
         if not reasons or not self._person(user) or not self._may_push(user):
             return None, None

@@ -76,3 +76,4 @@ Short, immutable records. To change a decision, add a new ADR that supersedes th
 | [0070](0070-resume-and-the-sweep-on-a-schedule.md) | A stopped sweep can go on, and a schedule can start one | accepted |
 | [0071](0071-a-companys-model-endpoint-and-the-bake-off.md) | A company's own model endpoint, and a bake-off to choose the model | accepted |
 | [0072](0072-the-gate-as-one-job-gitlab-and-jenkins.md) | The gate as one job, for GitLab and Jenkins | accepted |
+| [0073](0073-azure-devops-and-bitbucket-with-named-people.md) | Azure DevOps and Bitbucket, where only named people accept | accepted |

@@ -777,10 +777,15 @@ def _print_untrusted(body: str) -> None:
     """Print text that holds PR-controlled strings (THREAT_MODEL B5).
 
     In GitHub Actions, workflow commands inside it (`::error::`, `::add-mask::`, ...) are switched
-    off while it prints.
+    off while it prints. Azure Pipelines has no such switch and reads `##vso[...]` anywhere in a
+    line, so that is broken with a character that takes no space.
     """
+    import re
     import secrets
 
+    # First what the console would take out later, and so put the two halves together again.
+    body = "".join(c for c in body if c >= " " or c in "\n\t")
+    body = re.sub(r"(?i)#(?=#(?:vso)?\[)", "#\u200b", body)
     if os.environ.get("GITHUB_ACTIONS") != "true":
         console.print(body, markup=False, highlight=False)
         return
@@ -1087,8 +1092,8 @@ def plan_strip(
 ) -> None:
     """Print a plan without its secrets, for a pipeline whose artefacts others can read.
 
-    Keeps names, types, sizes, regions and tags. Every other value becomes a mark. The gate reads
-    it like the plan itself (docs/PIPELINES.md)."""
+    Keeps the names of resources, and types, sizes, regions and tags of what the gate knows. Every
+    other value becomes a mark (docs/PIPELINES.md)."""
     import json
     import secrets
 
@@ -1122,26 +1127,48 @@ def gate_job(
     gitlab: str = typer.Option(
         "", help="On GitLab: the address of its API, the one in CI_API_V4_URL."
     ),
+    azure: str = typer.Option(
+        "",
+        help="On Azure DevOps: https://dev.azure.com/ORGANISATION; --repo is project/repository.",
+    ),
+    bitbucket: bool = typer.Option(False, "--bitbucket", help="On Bitbucket Cloud."),
     checkout: Path = typer.Option(Path(), help="Checkout of the merged code, with its history."),
     keep: Path | None = typer.Option(None, help="Copy the evidence to this new directory."),
 ) -> None:
     """The whole gate as one job of your pipeline, from a plan it has made (docs/PIPELINES.md).
 
-    It runs no code of the pull request. Needs GITHUB_TOKEN, or GITLAB_TOKEN with --gitlab. Exit
-    code 1: a person has to accept the increase, or nothing could be evaluated (0 if the policy
-    says `neutral` for that)."""
+    It runs no code of the pull request. Needs GITHUB_TOKEN, or GITLAB_TOKEN, SYSTEM_ACCESSTOKEN
+    (Azure DevOps) or BITBUCKET_TOKEN. Exit code 1: a person has to accept the
+    increase, or nothing could be evaluated (0 if the policy says `neutral` for that)."""
     from emissiongate.config import UntrustedInput
     from emissiongate.core.policy import PolicyError
     from emissiongate.orchestrator import job
     from emissiongate.tools.gitrefs import GitError
-    from emissiongate.tools.scm import ScmError, connect, connect_gitlab
+    from emissiongate.tools.scm import (
+        Discussion,
+        ScmError,
+        connect,
+        connect_azure,
+        connect_bitbucket,
+        connect_gitlab,
+    )
 
     settings = load_settings(ci=True)
     try:
-        scm = connect_gitlab(repo, gitlab) if gitlab else connect(repo)
+        if (bool(gitlab), bool(azure), bitbucket).count(True) > 1:
+            raise ScmError("give one of --gitlab, --azure and --bitbucket")
+        scm: Discussion = (
+            connect_gitlab(repo, gitlab)
+            if gitlab
+            else connect_azure(repo, azure)
+            if azure
+            else connect_bitbucket(repo)
+            if bitbucket
+            else connect(repo)
+        )
         done = job.run(settings, scm, repo, pr, target, checkout, plan, keep)
     except (job.Stop, ScmError, UntrustedInput, PolicyError, GitError) as exc:
-        console.print(f"stopped: {exc}", markup=False)
+        _print_untrusted(f"stopped: {exc}")
         raise typer.Exit(2) from exc
     r = done.result
     if done.comment:

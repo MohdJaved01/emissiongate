@@ -35,7 +35,7 @@ It cannot apply, merge, approve or push anything. The part that plans a pull req
 
 - **AWS only**, and only what has servers or disks behind it. Lambda, S3 and other services that are paid by use have no figure. [The list](docs/COMPATIBILITY.md).
 - **Estimates, not meter readings.** Hardware production, network traffic and green electricity contracts are not in it. [What may be said with the figures](docs/compliance/CARBON_CLAIMS.md).
-- **GitHub first.** [GitLab and Jenkins](docs/PIPELINES.md) are new and nobody has tried them on a real server yet. Azure DevOps and Bitbucket are not supported.
+- **GitHub first.** [GitLab, Jenkins, Azure DevOps and Bitbucket](docs/PIPELINES.md) are new, and nobody has tried them on a real server yet.
 
 ## Documentation
 

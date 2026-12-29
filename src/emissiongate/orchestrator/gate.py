@@ -505,7 +505,7 @@ class Gate:
         self.config_from_base = config_from_base
         self.plans = plans
         self.local = local
-        self.platform: Platform = "gitlab" if scm and scm.kind == "gitlab" else "github"
+        self.platform: Platform = scm.kind if scm else "github"
 
     def _trusted_settings(
         self, tmp: Path, ledger: Ledger
@@ -1698,7 +1698,7 @@ class Gate:
         )
         result = evaluated
         if status == "ack_required" and self.scm is not None and self.pr:
-            need = approval.needs(projections, gate_cfg, judged.dirs)
+            need = approval.needs(projections, gate_cfg, judged.dirs, self.platform)
             given = accept(c.ledger, self.scm, self.pr, gate_cfg, need, head_sha, net, STATE)
             result = accepted(judged, given.by, given.reason, given.how, given.not_enough)
             status = result.status

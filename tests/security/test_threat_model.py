@@ -94,7 +94,7 @@ def test_the_tables_were_read() -> None:
         "B8.6",
         "B8.8",
         "B8.9",
-        *(f"B10.{n}" for n in (2, 3, 4, 5, 6, 7, 8, 10)),
+        *(f"B10.{n}" for n in (2, 3, 4, 5, 6, 7, 8, 10, 13, 14, 15, 18)),
     }
     assert set(BUILT) == built
 

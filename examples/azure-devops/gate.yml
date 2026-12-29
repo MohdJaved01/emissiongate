@@ -1,0 +1,61 @@
+# EmissionGate as a job of an Azure Pipelines build of a pull request (docs/PIPELINES.md). It needs a job that has
+# planned and published a copy of the plan without its secrets.
+# Keep this file in a repository that authors of pull requests cannot change, and name it by commit.
+parameters:
+  - name: image # by digest: ghcr.io/mohdjaved01/emissiongate@sha256:... The command gate-job is new after 0.8.0
+    type: string
+  - name: organisation # https://dev.azure.com/ORGANISATION. Written here, because the token goes to it
+    type: string
+  - name: repository # project/repository
+    type: string
+  - name: target # the branch that pull requests go to. The thresholds are in its configuration
+    type: string
+    default: main
+  - name: planJob
+    type: string
+    default: plan
+  - name: planArtifact # with plan.json, or one file for each project and nothing else
+    type: string
+    default: plan
+
+jobs:
+  - job: emissiongate
+    displayName: EmissionGate
+    dependsOn: ${{ parameters.planJob }}
+    # One that a person starts for a pull request's branch must not be green without the gate: it fails below.
+    condition: and(succeeded(), or(eq(variables['Build.Reason'], 'PullRequest'), startsWith(variables['Build.SourceBranch'], 'refs/pull/')))
+    timeoutInMinutes: 15
+    # A new machine for each job. On an agent of your own, code that the plan job left behind could read the token.
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+      - checkout: self
+        fetchDepth: 0
+        persistCredentials: false
+      - download: current
+        artifact: ${{ parameters.planArtifact }}
+      - bash: |
+          set -euo pipefail
+          [[ "$EG_IMAGE" =~ ^[A-Za-z0-9][A-Za-z0-9.:/_-]*@sha256:[0-9a-f]{64}$ ]] || { echo "give the image by its digest" >&2; exit 2; }
+          [[ "$EG_PR" =~ ^[0-9]+$ ]] || { echo "this build is not of a pull request" >&2; exit 2; }
+          mkdir -- "$EG_KEEP"
+          exec docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 --user "$(id -u):$(id -g)" --workdir /tmp \
+            -e EG_DATA_ORIGIN=customer -e SYSTEM_ACCESSTOKEN \
+            -v "$EG_CHECKOUT:/estate:ro" -v "$EG_PLANS:/plans:ro" -v "$EG_KEEP:/keep" "$EG_IMAGE" \
+            gate-job --checkout /estate --plan /plans --keep /keep/run --azure "$EG_ORGANISATION" \
+            --repo "$EG_REPOSITORY" --pr "$EG_PR" --target "$EG_TARGET"
+        displayName: Carbon of this change
+        env:
+          SYSTEM_ACCESSTOKEN: $(System.AccessToken) # ends with this job
+          EG_IMAGE: ${{ parameters.image }}
+          EG_ORGANISATION: ${{ parameters.organisation }}
+          EG_REPOSITORY: ${{ parameters.repository }}
+          EG_TARGET: ${{ parameters.target }}
+          EG_PR: $(System.PullRequest.PullRequestId)
+          EG_CHECKOUT: $(Build.SourcesDirectory)
+          EG_PLANS: $(Pipeline.Workspace)/${{ parameters.planArtifact }}
+          EG_KEEP: $(Agent.TempDirectory)/emissiongate-evidence
+      - publish: $(Agent.TempDirectory)/emissiongate-evidence
+        artifact: emissiongate-evidence-$(System.JobAttempt)
+        condition: always()

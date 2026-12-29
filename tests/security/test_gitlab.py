@@ -47,7 +47,7 @@ def event(id_: int = 1, user: int = ALICE, name: str | None = LABEL, action: str
     return {"id": id_, "action": action, "label": label, "user": {"id": user, "username": "alice"}}
 
 
-def note(body: str = f"{HEAD[:8]} {WHY}", user: int = ALICE, id_: int = 5, **more: object) -> dict:
+def note(body: str = f"{HEAD} {WHY}", user: int = ALICE, id_: int = 5, **more: object) -> dict:
     times = {"created_at": "2026-12-29T10:00:00.000Z", "updated_at": "2026-12-29T10:00:00.000Z"}
     return {"id": id_, "body": body, "system": False, "author": {"id": user}} | times | more
 
@@ -77,9 +77,7 @@ def test_a_developer_accepts_with_the_label_and_a_comment_that_names_the_commit(
     assert accepted() == ("alice", WHY)
 
 
-@pytest.mark.parametrize(
-    "body", [f"`{HEAD}`: {WHY}", f"  {HEAD[:12]} - {WHY}\n", f"{HEAD[:8]},\n{WHY}"]
-)
+@pytest.mark.parametrize("body", [f"`{HEAD}`: {WHY}", f"  {HEAD} - {WHY}\n", f"{HEAD},\n{WHY}"])
 @respx.mock
 def test_ways_to_write_the_comment(body: str) -> None:
     mock(notes=[note(body)])
@@ -90,12 +88,13 @@ def test_ways_to_write_the_comment(body: str) -> None:
     "body",
     [
         WHY,  # no commit
-        f"{OLD[:8]} {WHY}",  # the commit before
+        f"{OLD} {WHY}",  # the commit before
+        f"{HEAD[:12]} {WHY}",  # another commit can be made to begin so
         f"{HEAD[:7]} {WHY}",  # too short to be sure
-        f"{HEAD[:8]}f {WHY}",  # another commit
+        f"{HEAD}f {WHY}",  # another commit
         HEAD,  # no reason
-        f"{HEAD[:8]} \n ",
-        f"Not {HEAD[:8]} {WHY}",
+        f"{HEAD} \n ",
+        f"Not {HEAD} {WHY}",
     ],
 )
 @respx.mock
