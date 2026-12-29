@@ -1080,6 +1080,30 @@ def deliver(
     raise typer.Exit(done.exit_code)
 
 
+@app.command("plan-strip")
+@_or_exit_2
+def plan_strip(
+    plan: Path = typer.Argument(..., help="The output of `tofu show -json`."),
+) -> None:
+    """Print a plan without its secrets, for a pipeline whose artefacts others can read.
+
+    Keeps names, types, sizes, regions and tags. Every other value becomes a mark. The gate reads
+    it like the plan itself (docs/PIPELINES.md)."""
+    import json
+    import secrets
+
+    from emissiongate.core.planjson import MAX_BYTES, PlanError
+    from emissiongate.core.planstrip import strip
+
+    try:
+        with plan.open("rb") as f:
+            raw = f.read(MAX_BYTES + 1)
+        typer.echo(json.dumps(strip(raw, secrets.token_bytes(32))))
+    except (OSError, PlanError) as exc:
+        console.print(f"stopped: {exc}", markup=False)
+        raise typer.Exit(2) from exc
+
+
 @app.command("gate-job")
 @_or_exit_2
 def gate_job(
