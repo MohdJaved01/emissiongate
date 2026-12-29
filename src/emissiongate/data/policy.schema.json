@@ -247,9 +247,12 @@
           "default": [
             "ollama"
           ],
-          "description": "Empty: no model at all.",
+          "description": "Empty: no model at all. `openai_compat`: an endpoint of your company, whose host has to be in `hosts`.",
           "items": {
-            "const": "ollama",
+            "enum": [
+              "ollama",
+              "openai_compat"
+            ],
             "type": "string"
           },
           "title": "Providers",
