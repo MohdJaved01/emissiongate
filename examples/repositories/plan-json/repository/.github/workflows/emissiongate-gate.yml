@@ -57,7 +57,7 @@ jobs:
             git -C estate worktree add --quiet --detach "$RUNNER_TEMP/$name" "$commit"
             cd "$RUNNER_TEMP/$name"
             tofu init -input=false
-            tofu plan -input=false -lock=false -out="$RUNNER_TEMP/$name.bin"
+            tofu plan -input=false -lock=false -out="$RUNNER_TEMP/$name.bin" > /dev/null # it can print secrets into the log
             tofu show -json "$RUNNER_TEMP/$name.bin" > "$RUNNER_TEMP/$name.json"
             cd "$GITHUB_WORKSPACE"
             git -C estate worktree remove --force "$RUNNER_TEMP/$name"
