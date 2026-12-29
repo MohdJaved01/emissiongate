@@ -63,5 +63,6 @@ What else to do, by the version you come from. Do every row from yours down to t
 | 0.4 | 0.5 | give every suppression an `owner`, a `reason` and `until`. Take `gate.watch_paths` out of a copied `policy.yaml`. In production the author can no longer accept; if you work alone, [replace the rule](POLICY_COOKBOOK.md#i-work-alone) |
 | 0.5 | 0.6 | give `calibrate` and `reconcile` a new directory for `--out`. Ledgers of 0.5 and before cannot be verified |
 | 0.6 | 0.7 | expect exit code 2, no longer 0 or 1, when GitHub did not take a result. No change to files |
+| 0.7.0 | 0.7.1 | keep `fetch-depth: 0` in the checkout step. If you make your own plans, take the check of the merge commit from [our workflow](../examples/workflows/emissiongate-gate.plan-json.yml), and with Atlantis set `--checkout-strategy=merge` |
 
 Something went wrong? [Go back](RUNBOOKS.md#take-back-a-version).

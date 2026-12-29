@@ -11,7 +11,7 @@ a phase only when its **Done when** criteria are shown with a command or test ou
 
 ## Where we stand
 
-29 December 2026, version 0.7.0. **Not ready for 1.0**: five of the eleven [exit criteria](#definition-of-production-ready-10-exit-criteria) are met, and most of what is missing needs people outside the project.
+29 December 2026, version 0.7.1. **Not ready for 1.0**: five of the eleven [exit criteria](#definition-of-production-ready-10-exit-criteria) are met, and most of what is missing needs people outside the project.
 
 | | Criterion | Met | What shows it, or what is missing |
 |---|---|---|---|
@@ -149,7 +149,7 @@ Boxes are ticked only when an item is complete. Partial work is listed here.
 | E7 | everything that can be built (ADR-0055 to ADR-0057), 28 Dec, released as 0.6.1: scans of code, packages, secrets, licences and the image; fuzzing; rules for `main` and release tags as files; runbook; security reviewer | for the owner: the Best Practices badge, PyPI. The Scorecard is 6.9 of 10, and 8 needs a second maintainer who reviews |
 | E8 | everything that can be built (ADR-0058, ADR-0059), 28 Dec, released as 0.6.2: sign-off, notices of the Go code, `docs/compliance/`, tests that nothing phones home | for the owner: a lawyer's review and the trademark search |
 | E9 | everything (ADR-0060 to ADR-0063), 28 Dec, released as 0.7.0: budgets with load tests, GitHub's limits and failures, codes for reasons, logs, OpenTelemetry spans as a file, runbooks, files of the version before | runbooks not yet tried in a real incident; the pilot (E10) will show |
-| E10 | everything that can be built (ADR-0064, ADR-0065), 29 Dec: docs site, example repositories, pilot guide with `evidence summary`, go/no-go | the pilot itself, and what [is missing for 1.0](#where-we-stand) |
+| E10 | everything that can be built (ADR-0064 to ADR-0066), 29 Dec, released as 0.7.1: docs site, example repositories, pilot guide with `evidence summary`, go/no-go | the pilot itself, and what [is missing for 1.0](#where-we-stand) |
 
 Behaviour changes in E1: a PR whose plan has resource changes but none carbon-relevant now gets a comment
 stating coverage (before, no comment); an acknowledgement is the label plus a pull-request review on the
