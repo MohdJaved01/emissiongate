@@ -2,7 +2,7 @@
 # planned and published a copy of the plan without its secrets.
 # Keep this file in a repository that authors of pull requests cannot change, and name it by commit.
 parameters:
-  - name: image # by digest: ghcr.io/mohdjaved01/emissiongate@sha256:... The command gate-job is new after 0.8.0
+  - name: image # by digest: ghcr.io/mohdjaved01/emissiongate@sha256:... It has the command gate-job since 0.9.0
     type: string
   - name: organisation # https://dev.azure.com/ORGANISATION. Written here, because the token goes to it
     type: string

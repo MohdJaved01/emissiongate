@@ -3,7 +3,7 @@
 The gate as one job of a pipeline that has already planned the change. It reads the plan as JSON, writes a comment and passes or fails. It runs no OpenTofu and no code of the merge request.
 
 > [!WARNING]
-> **Not in 0.8.0**: the command `gate-job` comes with the next version. **Nobody has run this on a real server of any of the four yet.** It is tested against made-up answers of their APIs, and written from their documentation as of 29 December 2026. Try it on a test project first, and [tell us](https://github.com/MohdJaved01/emissiongate/issues) what differs.
+> The command `gate-job` is new in 0.9.0. **Nobody has run this on a real server of any of the four yet.** It is tested against made-up answers of their APIs, and written from their documentation as of 29 December 2026. Try it on a test project first, and [tell us](https://github.com/MohdJaved01/emissiongate/issues) what differs.
 
 On GitHub without Jenkins, use [the Action](USING_THE_GATE.md): there a second workflow, which a pull request cannot change, sets the check.
 

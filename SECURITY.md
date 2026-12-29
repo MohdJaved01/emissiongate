@@ -31,11 +31,10 @@ security advisory, with a CVE where one applies. Reporters are credited unless t
 | Version | Supported |
 |---|---|
 | `main` | yes — fixes land here first |
-| [0.8.x](https://github.com/MohdJaved01/emissiongate/releases), 0.7.x | yes |
+| [0.9.x](https://github.com/MohdJaved01/emissiongate/releases), 0.8.x | yes |
 | older | no |
 
-The latest minor release and the one before it receive security fixes: 0.8 and 0.7. If you stay on 0.7, use 0.7.1. In 0.7.0 the figure can be wrong for a branch that is behind its target ([changelog](CHANGELOG.md#071), under
-Security).
+The latest minor release and the one before it receive security fixes: 0.9 and 0.8.
 
 ## What we do ourselves
 

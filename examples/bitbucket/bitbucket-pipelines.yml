@@ -21,7 +21,7 @@ pipelines:
       - step:
           name: Carbon
           image:
-            name: ghcr.io/mohdjaved01/emissiongate@sha256:DIGEST # in the release's notes. gate-job is new after 0.8.0
+            name: ghcr.io/mohdjaved01/emissiongate@sha256:DIGEST # in the release's notes. It has gate-job since 0.9.0
           # Has the variable BITBUCKET_TOKEN. The step before runs the pull request's code and must not see it.
           # Bitbucket runs one at a time for an environment, and halts a second one: run that again.
           deployment: emissiongate

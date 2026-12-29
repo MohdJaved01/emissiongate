@@ -4,7 +4,7 @@
 spec:
   inputs:
     image:
-      description: The image of EmissionGate, by digest. The command gate-job is new after 0.8.0.
+      description: The image of EmissionGate, by digest. It has the command gate-job since 0.9.0.
       regex: ^[a-zA-Z0-9][a-zA-Z0-9.:/_-]*@sha256:[0-9a-f]{64}$
     target:
       description: >-
