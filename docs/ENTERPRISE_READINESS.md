@@ -574,7 +574,7 @@ behave as documented; the runbooks are reviewed.
 
 ## E11 — Sweep on real data (1.x)  `[ ]`
 
-- [x] **Connectors behind protocols.** *(ADR-0069: files, which the customer fetches. CloudWatch and Prometheus are built. Azure and Google Cloud wait for factors of these clouds. Billing is not read: the cost comes from a file with the customer's prices, ADR-0067.)*
+- [x] **Connectors behind protocols.** *(ADR-0069: files, which the customer fetches. CloudWatch and Prometheus are built. Azure and Google Cloud wait for factors of these clouds. A bill is read only for its prices, ADR-0067.)*
   - Billing: AWS Data Exports (CUR 2.0), and FOCUS exports where the provider offers them.
   - Utilisation: CloudWatch, Azure Monitor, Google Cloud Monitoring, and Prometheus (DCGM for GPUs).
   - The customer stages the data in storage they control, or it is read through the read-only path

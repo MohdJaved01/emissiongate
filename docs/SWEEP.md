@@ -153,7 +153,7 @@ When you close a pull request that you do not want, label it `eg/false-positive`
 
 A model is optional. It chooses between options that the rules allow, and writes the paragraph of explanation ([what it sees](compliance/AI_GOVERNANCE.md)). `--mode local` asks one, by default with Ollama on your machine.
 
-To use an endpoint of your company with the OpenAI-compatible API, allow it in the [policy file](POLICY_COOKBOOK.md):
+To use an endpoint of your company with the OpenAI-compatible API, allow it in the policy. Copy [ours](../src/emissiongate/data/policy.yaml), change this part, and name the copy in `EG_POLICY`:
 
 ```yaml
 llm:
