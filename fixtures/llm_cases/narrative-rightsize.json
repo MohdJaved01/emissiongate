@@ -1,0 +1,26 @@
+{
+  "synthetic": true,
+  "call": "narrative",
+  "resource": {
+    "resource_id": "reporting-db",
+    "kind": "rds",
+    "region": "us-east-1",
+    "instance_type": "db.r5.4xlarge",
+    "count": 1,
+    "tags": {
+      "Environment": "prod",
+      "Owner": "data"
+    }
+  },
+  "load": {},
+  "intervention": "rightsize",
+  "options": [
+    {
+      "name": "target_instance_type",
+      "allowed": [
+        "db.r5.xlarge",
+        "db.r5.2xlarge"
+      ]
+    }
+  ]
+}

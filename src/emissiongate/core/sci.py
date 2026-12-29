@@ -21,8 +21,12 @@ def sci(
     proposed_kg_yr: float,
     merged_kg_yr: float | None,
     accepted_recommendations: int,
+    inference_elsewhere: bool = False,
 ) -> SciResult:
-    """M is `None` (not declared) unless the user configured the device's embodied carbon."""
+    """M is `None` (not declared) unless the user configured the device's embodied carbon.
+
+    If a model ran on another machine, its energy is not in E. A payback without it would look
+    better than it is, so there is none."""
     embodied = None
     if device_embodied_kg is not None:
         embodied = device_embodied_kg * run_seconds / (device_lifespan_years * SECONDS_PER_YEAR)
@@ -38,6 +42,11 @@ def sci(
         kg_co2e_per_accepted_recommendation=(
             per_run / accepted_recommendations if accepted_recommendations else None
         ),
-        payback_ratio_merged=(merged_kg_yr / per_run if merged_kg_yr and per_run else None),
-        payback_ratio_proposed=(proposed_kg_yr / per_run if per_run else None),
+        payback_ratio_merged=(
+            merged_kg_yr / per_run if merged_kg_yr and per_run and not inference_elsewhere else None
+        ),
+        payback_ratio_proposed=(
+            proposed_kg_yr / per_run if per_run and not inference_elsewhere else None
+        ),
+        inference_elsewhere=inference_elsewhere,
     )

@@ -305,8 +305,8 @@ with proposed PRs, labelled as such); **marginal LLM energy** = E(local mode) âˆ
 same seed; tokens by model, cache hits, LLM calls, tool calls, repair attempts, first-attempt plan
 success rate.
 
-If the hosted fallback LLM is used, E no longer includes inference; the report must say "inference
-energy not measured" and SCI is incomplete.
+If the model runs on another machine, at a hosted endpoint or on a remote Ollama server, E does not include inference.
+The report then says "inference energy not measured", SCI is incomplete, and no payback ratio is given (ADR-0071).
 
 ## 6. Golden values (tests must match to 3 decimal places)
 

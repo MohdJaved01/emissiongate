@@ -571,6 +571,7 @@ class Machine:
                 proposed_kg_yr=proposed_kg,
                 merged_kg_yr=None,
                 accepted_recommendations=0,
+                inference_elsewhere=getattr(self.llm, "elsewhere", False),
             )
         return RunManifest(
             run_id=ctx.run_id,
@@ -619,10 +620,11 @@ class Machine:
         if self.llm is None:
             return {}
         s = self.settings
-        return {
+        named = {
             "small": f"{s.model_small}@{s.think_small}",
             "large": f"{s.model_large}@{s.think_large}",
         }
+        return named | ({"provider": s.llm_provider} if s.llm_provider != "ollama" else {})
 
     def _tofu_version(self, ctx: RunContext) -> str | None:
         version = tf.version(ctx.tofu)

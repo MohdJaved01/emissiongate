@@ -30,7 +30,7 @@ class OllamaTransport:
             "messages": messages,
             "stream": False,
             "format": schema,
-            "think": think,
+            "think": False if think == "off" else think,
             "options": {"temperature": temperature, "num_ctx": self.num_ctx},
         }
         resp = self._client.post(f"{self.url}/api/chat", json=body)

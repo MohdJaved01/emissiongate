@@ -151,6 +151,8 @@ The gate has no model. The sweep's model chooses among allowed values and writes
 | B6.2 | The model does what someone else wants | T, E | Only an allowed value of the candidate counts; anything else gives the rule-based choice | built | `test_prompt_injection.py::test_a_model_that_obeys_someone_else_changes_nothing` |
 | B6.3 | The model's prose carries markup, links or mentions, or passes for a person's | S, T | Escaped, and labelled as written by a language model | built | `test_prompt_injection.py::test_what_a_model_writes_is_inert_and_labelled` |
 | B6.4 | Prompts with resource names go to another machine | I | The policy names providers and hosts; proxies of the environment are ignored; `EG_LLM_PROVIDER=none` | built | `test_prompt_injection.py::test_no_prompt_goes_where_the_policy_does_not_say`<br>`test_prompt_injection.py::test_a_proxy_of_the_environment_never_gets_a_prompt` |
+| B6.5 | The key of a company's model endpoint leaks, or goes to another server | I | Only from the environment, never a file; only by https or to this machine, to a host that the policy names; no redirect; in no error, report or ledger (ADR-0071) | built | `test_model_endpoint.py::test_the_key_is_in_no_error_and_goes_to_no_other_address`<br>`test_model_endpoint.py::test_a_key_in_a_file_is_refused`<br>`test_model_endpoint.py::test_an_address_that_is_not_safe_is_refused`<br>`test_model_endpoint.py::test_it_is_off_until_the_policy_allows_it` |
+| B6.6 | An endpoint does not say how much it used, so the budget has no effect | D, R | Such an answer is not used, and the rules decide | built | `test_model_endpoint.py::test_an_answer_without_token_counts_is_not_used` |
 
 ### B7 — a run → its evidence
 

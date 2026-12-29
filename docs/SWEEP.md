@@ -149,6 +149,30 @@ emissiongate sync-feedback --repo OWNER/NAME
 
 When you close a pull request that you do not want, label it `eg/false-positive`, `eg/needs-context` or `eg/wrong-fix`. Then `sync-feedback --propose --checkout ~/code/infra` opens one pull request that adds a [suppression](CONFIGURATION.md) for each, for 180 days.
 
+## With a model
+
+A model is optional. It chooses between options that the rules allow, and writes the paragraph of explanation ([what it sees](compliance/AI_GOVERNANCE.md)). `--mode local` asks one, by default with Ollama on your machine.
+
+To use an endpoint of your company with the OpenAI-compatible API, allow it in the [policy file](POLICY_COOKBOOK.md):
+
+```yaml
+llm:
+  providers: [openai_compat]
+  hosts: [models.example.com]
+```
+
+```bash
+export EG_LLM_PROVIDER=openai_compat
+export EG_OPENAI_COMPAT_URL=https://models.example.com/v1
+export EG_OPENAI_COMPAT_KEY=...            # never in .env
+export EG_MODEL_SMALL=...                  # the model's name there, for texts
+export EG_MODEL_LARGE=...                  # for choices
+```
+
+It has to support JSON schemas and say how many tokens it used. The names, types and regions of your resources go there. Its energy is not measured, and the report says so.
+
+**To compare models**, run `emissiongate bakeoff --models gpt-oss:20b,qwen3.5:9b@off` in a clone of this repository. It asks each the same twelve questions and applies [our rule](adr/0013-gpt-oss-runtime-model.md). `@off` switches a model's reasoning off.
+
 ## Every week, in GitHub Actions
 
 [`emissiongate-sweep.yml`](../examples/workflows/emissiongate-sweep.yml) does all of this on a schedule, in two jobs. It needs EmissionGate 0.8.0 or later.
@@ -262,7 +286,7 @@ The design covers more than the code does. This table says which is which. What 
 | PR gate in GitHub Actions with comment, check and acknowledgement label | M6.5 | built |
 | PR gate on plans made elsewhere, OpenTofu or Terraform (plan-JSON mode) | E2 | built |
 | Local LLM for parameter choice and PR narrative, offline fallback | M7 (part) | built (scan planning and classification not built) |
-| Model bake-off (gpt-oss vs Qwen, measured) | M1.5 | designed, not built |
+| Model bake-off (gpt-oss vs Qwen, measured) | M1.5, E11 | built, `emissiongate bakeoff`; nobody has run it yet |
 | Opening pull requests, and learning from rejection labels | M8, E11 | built, `emissiongate deliver` and `sync-feedback`; not yet tried on a customer's repository |
 | Live UK grid API (a committed snapshot is used instead) | M9 | snapshot fetcher built and one real snapshot committed; live tier at run time not built |
 | Calibration of gate predictions against observed load | M10 (part) | built, `emissiongate calibrate`; not yet tried on a real deployment |

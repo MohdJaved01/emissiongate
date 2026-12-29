@@ -15,9 +15,12 @@ in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 - **`emissiongate metrics`** writes the queries for CloudWatch and makes these files from its answers, or from Prometheus. It uses no network and no credentials ([METRICS.md](docs/METRICS.md)).
 - **The sweep on a schedule.** The Action has the commands `queries`, `sweep` and `deliver`. There is an [example workflow](examples/workflows/emissiongate-sweep.yml), and an [example role](examples/aws/sweep-role.tf) that can only read ([SWEEP.md](docs/SWEEP.md#every-week-in-github-actions)).
 - **`emissiongate run --resume`** goes on after a run that was stopped or killed.
+- **The sweep can ask a model at your company's own endpoint**, with the OpenAI-compatible API, if your policy allows it ([SWEEP.md](docs/SWEEP.md#with-a-model)).
+- **`emissiongate bakeoff`** compares models on twelve questions with known answers.
 
 ### Changed
 
+- If the model runs on another machine, the sweep's report says that its energy is not measured, and gives no payback ratio.
 - `run --mode live`, which was never built, is gone.
 - The sweep's cost can be "unknown". In its files, `usd_synthetic_saved_yr` is now `usd_saved_yr`.
 - The demo has no billing file any more. Run `emissiongate estate` again before the next `run`.

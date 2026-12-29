@@ -303,7 +303,11 @@ class Ceilings(Strict):
 class Llm(Strict):
     """What the sweep may ask a model with. The gate never does."""
 
-    providers: list[Literal["ollama"]] = Field(["ollama"], description="Empty: no model at all.")
+    providers: list[Literal["ollama", "openai_compat"]] = Field(
+        ["ollama"],
+        description="Empty: no model at all. `openai_compat`: an endpoint of your company, whose "
+        "host has to be in `hosts`.",
+    )
     hosts: list[Annotated[str, Field(pattern=r"^[A-Za-z0-9.:_-]{1,253}$")]] = Field(
         ["localhost", "127.0.0.1", "::1"],
         description="Where prompts may go. Another machine sees resource names and tags.",

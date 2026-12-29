@@ -1,0 +1,45 @@
+{
+  "synthetic": true,
+  "call": "narrative",
+  "resource": {
+    "resource_id": "gpu-inference",
+    "kind": "ec2_asg",
+    "region": "us-east-1",
+    "instance_type": "g5.2xlarge",
+    "count": 4,
+    "tags": {
+      "Environment": "staging",
+      "Owner": "ml-platform"
+    }
+  },
+  "load": {},
+  "intervention": "schedule",
+  "options": [
+    {
+      "name": "on_cron",
+      "allowed": [
+        "0 8 * * MON-FRI",
+        "30 7 * * MON-FRI"
+      ]
+    },
+    {
+      "name": "off_cron",
+      "allowed": [
+        "0 20 * * MON-FRI",
+        "30 20 * * MON-FRI"
+      ]
+    },
+    {
+      "name": "time_zone",
+      "allowed": [
+        "America/New_York"
+      ]
+    },
+    {
+      "name": "min_on",
+      "allowed": [
+        "4"
+      ]
+    }
+  ]
+}

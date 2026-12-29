@@ -1,0 +1,36 @@
+{
+  "synthetic": true,
+  "call": "decide_patch",
+  "resource": {
+    "resource_id": "billing-db",
+    "kind": "rds",
+    "region": "eu-west-1",
+    "instance_type": "db.m5.2xlarge",
+    "count": 1,
+    "tags": {
+      "Environment": "prod",
+      "Owner": "data"
+    }
+  },
+  "load": {
+    "cpu_avg": 0.04,
+    "cpu_p95": 0.09,
+    "active_hour_share": 0.1,
+    "weekly_regularity": 0.9
+  },
+  "intervention": "rightsize",
+  "options": [
+    {
+      "name": "target_instance_type",
+      "allowed": [
+        "db.m5.large",
+        "db.m5.xlarge"
+      ]
+    }
+  ],
+  "accepted": {
+    "target_instance_type": [
+      "db.m5.large"
+    ]
+  }
+}

@@ -1,0 +1,68 @@
+{
+  "synthetic": true,
+  "call": "repair_params",
+  "resource": {
+    "resource_id": "dev-api",
+    "kind": "ec2_asg",
+    "region": "eu-west-2",
+    "instance_type": "m5.large",
+    "count": 12,
+    "tags": {
+      "Environment": "dev",
+      "Owner": "web"
+    }
+  },
+  "load": {},
+  "intervention": "schedule",
+  "options": [
+    {
+      "name": "on_cron",
+      "allowed": [
+        "0 9 * * MON-FRI",
+        "30 8 * * MON-FRI"
+      ]
+    },
+    {
+      "name": "off_cron",
+      "allowed": [
+        "0 19 * * MON-FRI",
+        "30 19 * * MON-FRI"
+      ]
+    },
+    {
+      "name": "time_zone",
+      "allowed": [
+        "Europe/London"
+      ]
+    },
+    {
+      "name": "min_on",
+      "allowed": [
+        "12"
+      ]
+    }
+  ],
+  "tried": {
+    "on_cron": "0 9 * * MON-FRI",
+    "off_cron": "0 19 * * MON-FRI",
+    "time_zone": "Europe/London",
+    "min_on": "12"
+  },
+  "plan_error": "Error: Error parsing time",
+  "accepted": {
+    "on_cron": [
+      "0 9 * * MON-FRI",
+      "30 8 * * MON-FRI"
+    ],
+    "off_cron": [
+      "0 19 * * MON-FRI",
+      "30 19 * * MON-FRI"
+    ],
+    "time_zone": [
+      "Europe/London"
+    ],
+    "min_on": [
+      "12"
+    ]
+  }
+}

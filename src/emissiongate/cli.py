@@ -652,7 +652,11 @@ def run(
         console.print(
             f"Agent footprint: {m.sci.energy_kwh:.6f} kWh ({m.sci.energy_label}), "
             f"{m.sci.kg_co2e_per_run * 1000:.3f} gCO2e this run; "
-            f"payback (proposed) {m.sci.payback_ratio_proposed or 0:,.0f}x"
+            + (
+                "inference energy not measured"
+                if m.sci.inference_elsewhere
+                else f"payback (proposed) {m.sci.payback_ratio_proposed or 0:,.0f}x"
+            )
         )
     console.print(f"Report: {result.run_dir / 'report.html'}")
     if m.final_state == "BUDGET_STOPPED":
@@ -1345,5 +1349,30 @@ def report() -> None:
 
 
 @app.command()
-def bakeoff() -> None:
-    """Model bake-off (designed, not built)."""
+def bakeoff(
+    models: str = typer.Option(
+        "",
+        help="Comma-separated, each with @<think level> if it needs its own. "
+        "Default: EG_BAKEOFF_MODELS.",
+    ),
+    cases: Path = typer.Option(Path("fixtures/llm_cases"), help="Questions with known answers."),
+    out: Path = typer.Option(Path("runs/bakeoff"), help="Where the table and the ledger go."),
+) -> None:
+    """Compare models on questions with known answers, and apply the rule of ADR-0013."""
+    from emissiongate.core.policy import Policy
+    from emissiongate.orchestrator import bakeoff as baking
+
+    settings = load_settings()
+    names = [n.strip() for n in (models or os.environ.get("EG_BAKEOFF_MODELS", "")).split(",")]
+    policy = Policy.from_docs(settings.policy(), settings.suppressions())
+    try:
+        done = baking.run(settings, policy, [n for n in names if n], cases, out, print_=_said)
+    except baking.BakeoffError as exc:
+        console.print(f"No bake-off: {exc}", markup=False)
+        raise typer.Exit(1) from exc
+    console.print(done.read_text(encoding="utf-8"), markup=False)
+    console.print(f"Written: {done}", markup=False)
+
+
+def _said(text: str) -> None:
+    console.print(text, markup=False)

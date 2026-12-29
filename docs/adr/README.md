@@ -74,3 +74,4 @@ Short, immutable records. To change a decision, add a new ADR that supersedes th
 | [0068](0068-the-sweep-delivers-in-a-step-of-its-own.md) | The sweep's pull requests are opened by a step of its own | proposed |
 | [0069](0069-loads-by-address-from-files.md) | Loads are found by address, and come from files the customer fetched | proposed |
 | [0070](0070-resume-and-the-sweep-on-a-schedule.md) | A stopped sweep can go on, and a schedule can start one | proposed |
+| [0071](0071-a-companys-model-endpoint-and-the-bake-off.md) | A company's own model endpoint, and a bake-off to choose the model | proposed |

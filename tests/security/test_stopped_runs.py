@@ -1,4 +1,4 @@
-"""`run --resume` takes what a stopped run had finished, if nothing else would be done now (B9.13)."""
+"""`run --resume` takes what a stopped run had finished, if nothing has changed (B9.13)."""
 
 from __future__ import annotations
 
@@ -17,9 +17,13 @@ from emissiongate.cli import app
 from emissiongate.config import load_settings
 from emissiongate.contracts import PlanResult
 from emissiongate.core.ledger import Ledger
+from emissiongate.llm.client import Tier
+from emissiongate.llm.factory import LLM
 from emissiongate.orchestrator import evidence, resume
+from emissiongate.orchestrator import machine as machines
 from emissiongate.orchestrator.budget import BudgetExceeded
 from emissiongate.orchestrator.machine import Machine, SweepResult
+from emissiongate.orchestrator.measure import Measurement
 
 NAMES = ("api", "web")
 START = datetime(2026, 10, 5, tzinfo=UTC)
@@ -81,11 +85,11 @@ class Case:
             cand, decision, [ok], files, base, [cand.resource_id], "-a\n+b\n", ok=True
         )
 
-    def run(self, earlier: resume.Earlier | None = None) -> SweepResult:
+    def run(self, earlier: resume.Earlier | None = None, llm: LLM | None = None) -> SweepResult:
         self.now += timedelta(minutes=1)
         clock = lambda: self.now  # noqa: E731
         machine = Machine(
-            self.settings, "offline", 42, "p", clock=clock, plan=self.plan, earlier=earlier
+            self.settings, "offline", 42, "p", clock=clock, plan=self.plan, earlier=earlier, llm=llm
         )
         return machine.run()
 
@@ -172,3 +176,34 @@ def test_a_run_that_is_not_as_it_was_or_finished_is_refused(case: Case) -> None:
         case.read(first)
     ran = CliRunner().invoke(app, ["run", "--resume", "no-such-run", "--approve"])
     assert ran.exit_code == 1
+
+
+@pytest.mark.parametrize("elsewhere", [True, False])
+def test_the_report_says_if_the_model_ran_elsewhere(
+    case: Case, monkeypatch: pytest.MonkeyPatch, elsewhere: bool
+) -> None:
+    """Its energy is then in no figure, and a payback would look better than it is."""
+
+    class Meter:
+        error = None
+
+        def __init__(self, *_: object) -> None: ...
+
+        def start(self) -> None: ...
+
+        def stop(self) -> Measurement:
+            return Measurement(0.001, 0.001, 0, 0, 0.0007, 1.0, "x", "estimated", "t", 700.0, "g")
+
+    class Down:
+        def chat(self, *_: object) -> dict:
+            raise ConnectionError("down")
+
+    monkeypatch.setattr(machines, "Tracker", Meter)
+    case.stop_after = 9
+    tier = Tier("m", "low")
+    provider = "openai_compat" if elsewhere else "ollama"
+    run = case.run(llm=LLM(Down(), tier, tier, provider, elsewhere))
+    report = (run.run_dir / "report.html").read_text(encoding="utf-8")
+    assert run.manifest.sci is not None and len(run.drafts) == 2
+    assert ("Inference energy not measured" in report) is elsewhere
+    assert (run.manifest.sci.payback_ratio_proposed is None) is elsewhere

@@ -25,6 +25,8 @@ from emissiongate.core.projects import Project
 # writes here.
 PACKAGE_DATA = Path(str(files("emissiongate"))) / "data"
 
+MODEL_KEY = "EG_OPENAI_COMPAT_KEY"  # the name of a variable. Its value is in no setting
+
 
 def _first_existing(*candidates: Path) -> Path:
     for c in candidates:
@@ -43,6 +45,8 @@ def _load(env_file: Path) -> None:
     the file may come with a checkout, and `GITHUB_API_URL`, a proxy or a certificate path in it
     could send the token somewhere else (THREAT_MODEL B5.15)."""
     for name, value in dotenv_values(env_file).items():
+        if name == MODEL_KEY and value:  # invariant 13: coding agents read this file
+            raise ValueError(f"{env_file}: set {MODEL_KEY} in the environment, never in a file")
         if name.startswith("EG_") and value is not None:
             os.environ.setdefault(name, value)
 
@@ -74,6 +78,7 @@ class Settings:
     tofu_plugin_dir: Path
     llm_provider: str
     ollama_url: str
+    openai_compat_url: str
     model_small: str
     model_large: str
     think_small: str
@@ -156,6 +161,7 @@ def load_settings(
         tofu_plugin_dir=(cwd / _env("EG_TOFU_PLUGIN_DIR", ".tofu-providers")).resolve(),
         llm_provider=_env("EG_LLM_PROVIDER", "ollama"),
         ollama_url=_env("EG_OLLAMA_URL", "http://localhost:11434"),
+        openai_compat_url=_env("EG_OPENAI_COMPAT_URL"),
         model_small=_env("EG_MODEL_SMALL"),
         model_large=_env("EG_MODEL_LARGE"),
         think_small=_env("EG_THINK_SMALL", "low"),
