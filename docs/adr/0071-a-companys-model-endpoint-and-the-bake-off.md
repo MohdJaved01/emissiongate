@@ -1,6 +1,6 @@
 # ADR-0071: A company's own model endpoint, and a bake-off to choose the model
 
-- Status: proposed
+- Status: accepted (2026-12-29, by the maintainer)
 - Date: 2026-12-29
 - Builds on ADR-0013 (the runtime model and the rule to choose it) and ADR-0051 (what the model may see, and who allows it)
 - Changes no invariant

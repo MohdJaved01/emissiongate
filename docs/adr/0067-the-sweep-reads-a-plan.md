@@ -1,6 +1,6 @@
 # ADR-0067: The sweep reads a plan, the metrics and the prices, and no bill for each resource
 
-- Status: proposed
+- Status: accepted (2026-12-29, by the maintainer)
 - Date: 2026-12-29
 - Builds on ADR-0019 (files only, no cloud credentials), ADR-0031 (reading a customer's plan), ADR-0043 (prices) and ADR-0044 (data origin)
 - Changes no invariant. It ends the sweep's limit to synthetic data

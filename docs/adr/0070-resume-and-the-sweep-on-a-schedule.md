@@ -1,6 +1,6 @@
 # ADR-0070: A stopped sweep can go on, and a schedule can start one
 
-- Status: proposed
+- Status: accepted (2026-12-29, by the maintainer)
 - Date: 2026-12-29
 - Builds on ADR-0030 (the Action), ADR-0067 (the sweep's inventory), ADR-0068 (delivery) and ADR-0069 (loads from files)
 - Changes no invariant

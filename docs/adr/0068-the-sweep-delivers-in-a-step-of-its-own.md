@@ -1,6 +1,6 @@
 # ADR-0068: The sweep's pull requests are opened by a step of its own
 
-- Status: proposed
+- Status: accepted (2026-12-29, by the maintainer)
 - Date: 2026-12-29
 - Builds on ADR-0003 (a fix is a pull request), ADR-0032 (the code host), ADR-0050 (suppressions), ADR-0051 (what was left for live pull requests) and ADR-0067
 - Changes no invariant

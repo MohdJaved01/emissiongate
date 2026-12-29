@@ -70,8 +70,8 @@ Short, immutable records. To change a decision, add a new ADR that supersedes th
 | [0064](0064-a-documentation-site-and-examples.md) | A documentation site that loads nothing from elsewhere, and examples made from this repository | accepted |
 | [0065](0065-the-numbers-of-a-pilot.md) | The numbers of a pilot come from the evidence, without names | accepted |
 | [0066](0066-compare-with-what-merging-gives.md) | The target branch is compared with what merging gives | accepted |
-| [0067](0067-the-sweep-reads-a-plan.md) | The sweep reads a plan, the metrics and the prices | proposed |
-| [0068](0068-the-sweep-delivers-in-a-step-of-its-own.md) | The sweep's pull requests are opened by a step of its own | proposed |
-| [0069](0069-loads-by-address-from-files.md) | Loads are found by address, and come from files the customer fetched | proposed |
-| [0070](0070-resume-and-the-sweep-on-a-schedule.md) | A stopped sweep can go on, and a schedule can start one | proposed |
-| [0071](0071-a-companys-model-endpoint-and-the-bake-off.md) | A company's own model endpoint, and a bake-off to choose the model | proposed |
+| [0067](0067-the-sweep-reads-a-plan.md) | The sweep reads a plan, the metrics and the prices | accepted |
+| [0068](0068-the-sweep-delivers-in-a-step-of-its-own.md) | The sweep's pull requests are opened by a step of its own | accepted |
+| [0069](0069-loads-by-address-from-files.md) | Loads are found by address, and come from files the customer fetched | accepted |
+| [0070](0070-resume-and-the-sweep-on-a-schedule.md) | A stopped sweep can go on, and a schedule can start one | accepted |
+| [0071](0071-a-companys-model-endpoint-and-the-bake-off.md) | A company's own model endpoint, and a bake-off to choose the model | accepted |

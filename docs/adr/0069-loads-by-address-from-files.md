@@ -1,6 +1,6 @@
 # ADR-0069: The load of a resource is found by its address, and comes from files that the customer fetched
 
-- Status: proposed
+- Status: accepted (2026-12-29, by the maintainer)
 - Date: 2026-12-29
 - Builds on ADR-0019 (files only, no cloud credentials), ADR-0031 (reading a customer's plan) and ADR-0067 (the sweep's inventory)
 - Changes no invariant
