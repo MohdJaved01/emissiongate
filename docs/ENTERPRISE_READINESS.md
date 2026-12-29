@@ -11,7 +11,7 @@ a phase only when its **Done when** criteria are shown with a command or test ou
 
 ## Where we stand
 
-29 December 2026, version 0.8.0. **Not ready for 1.0**: five of the eleven [exit criteria](#definition-of-production-ready-10-exit-criteria) are met, and most of what is missing needs people outside the project.
+29 December 2026, version 0.9.0. **Not ready for 1.0**: five of the eleven [exit criteria](#definition-of-production-ready-10-exit-criteria) are met, and most of what is missing needs people outside the project.
 
 | | Criterion | Met | What shows it, or what is missing |
 |---|---|---|---|
@@ -151,7 +151,7 @@ Boxes are ticked only when an item is complete. Partial work is listed here.
 | E9 | everything (ADR-0060 to ADR-0063), 28 Dec, released as 0.7.0: budgets with load tests, GitHub's limits and failures, codes for reasons, logs, OpenTelemetry spans as a file, runbooks, files of the version before | runbooks not yet tried in a real incident; the pilot (E10) will show |
 | E10 | everything that can be built (ADR-0064 to ADR-0066), 29 Dec, released as 0.7.1: docs site, example repositories, pilot guide with `evidence summary`, go/no-go | the pilot itself, and what [is missing for 1.0](#where-we-stand) |
 | E11 | everything that can be built (ADR-0067 to ADR-0071), 29 Dec, released as 0.8.0: the sweep on a customer's plan, metrics and prices; loads from CloudWatch and Prometheus, also for the gate; pull requests after an approval, `sync-feedback`; `--resume`; a schedule in GitHub Actions; a company's model endpoint; the bake-off | for the owner: a run on real data with a labelled sample, the example role in IAM Access Analyzer, the scheduled workflow and `deliver` on a real repository, and the bake-off with Ollama |
-| E12 | the gate for other platforms (ADR-0072, ADR-0073), 29 Dec, not released yet: one job for GitLab, Jenkins, Azure DevOps and Bitbucket Cloud; `plan-strip` | a trial on a real server of each. The GitHub App, the run task and a hosted service are not built unless a pilot needs them |
+| E12 | the gate for other platforms (ADR-0072, ADR-0073), 29 Dec, released as 0.9.0: one job for GitLab, Jenkins, Azure DevOps and Bitbucket Cloud; `plan-strip` | a trial on a real server of each. The GitHub App, the run task and a hosted service are not built unless a pilot needs them |
 
 Behaviour changes in E1: a PR whose plan has resource changes but none carbon-relevant now gets a comment
 stating coverage (before, no comment); an acknowledgement is the label plus a pull-request review on the
