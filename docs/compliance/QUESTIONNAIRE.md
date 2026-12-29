@@ -1,6 +1,6 @@
 # Answers for security questionnaires
 
-Short answers by topic, for you to copy into your own form. As of version 0.7.1 and 29 December 2026.
+Short answers by topic, for you to copy into your own form. As of version 0.8.0 and 29 December 2026.
 
 Questionnaires such as the SIG (Shared Assessments) and the CAIQ (Cloud Security Alliance) belong to their publishers, so their questions are not repeated here. Both are made for service providers. For software
 that you run yourself, most of their questions are about *your* environment.
