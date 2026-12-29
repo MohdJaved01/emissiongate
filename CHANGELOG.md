@@ -10,8 +10,15 @@ in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
 - **A pull request from a branch that is behind its target got a wrong figure, and could pass although it should have asked.** The gate compared the target branch with the last commit of the pull request. What others had
   merged since the branch began counted as undone, so an increase that somebody else had merged hid one in the pull request. It worked the other way too: a decrease that others had merged showed up as an increase. Now the
-  gate compares with the result of merging. All versions up to 0.7.0 are affected, if the gate makes the plans. With `gate --local` the figure was right. If you give the gate your own plans, it is right if they are of the merged code, as in our workflow for one plan, and not of the pull request's last commit ([PLAN_JSON.md](docs/PLAN_JSON.md)). **Until you update**, bring a
+  gate compares the target branch, as it is in the checkout, with the result of merging. All versions up to 0.7.0 are affected, if the gate makes the plans. With `gate --local` the figure was right. If you give the gate your own plans, it is right if they are of the merged code, as in our workflow for one plan, and not of the pull request's last commit ([PLAN_JSON.md](docs/PLAN_JSON.md)). **Until you update**, bring a
   branch up to date before you trust its figure, or turn on *Require branches to be up to date before merging*.
+
+### Changed
+
+- **The Action takes the target branch from the checkout**, and no longer the base commit in GitHub's event, which can be an old one. The checkout needs `fetch-depth: 0`, as our workflows have it. The input `base-sha` still works.
+- **If you give the gate your own plans**, take the check from [our workflow](examples/workflows/emissiongate-gate.plan-json.yml) that the plan is of the merge of the right commit. A pull request with conflicts is "not evaluated" now.
+  With Atlantis, run the server with `--checkout-strategy=merge` ([PLAN_JSON.md](docs/PLAN_JSON.md#atlantis)).
+- Without the container, the gate needs git 2.41 or later.
 
 ### Added
 

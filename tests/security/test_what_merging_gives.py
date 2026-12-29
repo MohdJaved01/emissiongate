@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 
 from emissiongate.config import load_settings
+from emissiongate.core.consumer import ConfigError
+from emissiongate.core.ledger import Ledger
 from emissiongate.orchestrator.gate import Gate, GateRun, PlanFiles
 from emissiongate.tools import gitrefs, tf
 from emissiongate.tools.gitrefs import GitError
@@ -59,6 +61,14 @@ def _export(repo: Repo, tmp_path: Path) -> dict[str, str]:
     merged = gitrefs.merge(repo.path, "main", "pr", tmp_path / "objects")
     tree = gitrefs.export_tree(repo.path, merged, tmp_path / "out")
     return {f: (tmp_path / "out" / f).read_text(encoding="utf-8") for f in tree.files}
+
+
+def _behind(repo: Repo) -> None:
+    repo.commit("a.tf")
+    repo("checkout", "-q", "-b", "pr")
+    repo.commit("b.tf")
+    repo("checkout", "-q", "main")
+    repo.commit("c.tf")
 
 
 def _conflict(repo: Repo) -> None:
@@ -167,11 +177,7 @@ def test_what_cannot_be_merged_has_no_figure(repo: Repo, tmp_path: Path, history
 
 
 def test_a_part_of_the_history_is_not_enough(repo: Repo, tmp_path: Path) -> None:
-    repo.commit("a.tf")
-    repo("checkout", "-q", "-b", "pr")
-    repo.commit("b.tf")
-    repo("checkout", "-q", "main")
-    repo.commit("c.tf")
+    _behind(repo)
     part = tmp_path / "part"
     url = repo.path.as_uri()
     subprocess.run(
@@ -207,3 +213,35 @@ def test_given_plans_do_not_help_a_branch_that_cannot_be_merged(repo: Repo, tmp_
     _conflict(repo)
     result = _run(repo, tmp_path, _plan(tmp_path)).result
     assert (result.status, result.reason_code) == ("not_evaluated", "not_mergeable")
+
+
+def test_a_single_plan_does_not_help_it_either(repo: Repo, tmp_path: Path) -> None:
+    """No list of projects, so nothing but the merge can tell. The ledger says what was tried."""
+    _conflict(repo)
+    run = _run(repo, tmp_path, PlanFiles(plan=_plan(tmp_path).plan / "a.json"))
+    assert (run.result.status, run.result.reason_code) == ("not_evaluated", "not_mergeable")
+    events = Ledger(run.run_dir / "ledger.sqlite", run.run_dir.name, lambda: None).events()
+    (tried,) = [e for e in events if e.tool == "git.merge_tree"]
+    assert tried.kind == "error" and "conflicts" in tried.detail["reason"]
+    assert tried.detail["head"] == repo("rev-parse", "pr")
+
+
+def test_a_plan_with_a_part_of_the_history_says_so(repo: Repo, tmp_path: Path) -> None:
+    _behind(repo)
+    part = tmp_path / "part"
+    cmd = ["git", "clone", "-q", "--depth=1", "--no-single-branch", repo.path.as_uri(), str(part)]
+    subprocess.run(cmd, check=True)
+    settings = dataclasses.replace(load_settings(tmp_path, ci=True), runs_dir=tmp_path / "runs")
+    plans = PlanFiles(plan=_plan(tmp_path).plan / "a.json")
+    gate = Gate(settings, part, "origin/main", "origin/pr", config_from_base=True, plans=plans)
+    run = gate.run()
+    assert run.result.reason_code is None
+    assert any("a part of the history" in n for n in run.notes)
+
+
+def test_a_base_that_is_not_there_gives_no_figure(repo: Repo, tmp_path: Path) -> None:
+    """As with a checkout of one branch only."""
+    _behind(repo)
+    settings = dataclasses.replace(load_settings(tmp_path, ci=True), runs_dir=tmp_path / "runs")
+    with pytest.raises(ConfigError, match="no commit refs/remotes/origin/main"):
+        Gate(settings, repo.path, "refs/remotes/origin/main", "pr", config_from_base=True).run()

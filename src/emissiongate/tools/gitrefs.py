@@ -20,6 +20,10 @@ class GitError(RuntimeError):
     code: int | None = None  # git's own exit code
 
 
+class PartOfHistory(GitError):
+    """The checkout is shallow, so git cannot tell."""
+
+
 @dataclass(frozen=True)
 class Merged:
     """What merging gives: a tree, and where its new objects are. The repository is only read."""
@@ -88,7 +92,11 @@ def _git(repo: Path, *args: str, stdin: bytes | None = None, merged: Merged | No
 
 
 def rev_parse(repo: Path, ref: str) -> str:
-    return _git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}").decode().strip()
+    try:
+        return _git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}").decode().strip()
+    except GitError as exc:
+        why = f"the checkout has no commit {ref} (does it have fetch-depth: 0?): {exc}"
+        raise GitError(why) from None
 
 
 def toplevel(path: Path) -> Path:
@@ -142,7 +150,7 @@ def merge(repo: Path, base: str, head: str, objects: Path) -> Merged:
     if _git(repo, "rev-list", "--max-count=1", one, f"^{two}") == b"":
         return Merged(two)  # the branch has everything the base has
     if _git(repo, "rev-parse", "--is-shallow-repository").strip() != b"false":
-        raise GitError("the checkout has only a part of the history (it needs fetch-depth: 0)")
+        raise PartOfHistory("the checkout has only a part of the history (it needs fetch-depth: 0)")
     theirs = _git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects")
     objects.mkdir(parents=True)
     into = Merged("", objects, Path(theirs.decode("utf-8").rstrip("\n")))

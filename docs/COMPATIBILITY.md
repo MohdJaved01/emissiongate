@@ -15,6 +15,7 @@ What EmissionGate runs with, and what to do when you change its version. For who
 | Your own machine: Linux | yes | yes |
 | Your own machine: macOS, Windows | with Docker, or with Python and OpenTofu | not tested in CI; developed on Windows |
 | Python, without the container | 3.12 and 3.13 | yes |
+| git, without the container | 2.41 or later | the image's, and 2.54 |
 
 Self-hosted runners need version 2.327.1 or later.
 

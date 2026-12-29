@@ -41,9 +41,12 @@ jobs:
         with:
           tofu_wrapper: false # the wrapper adds text to what `show -json` prints
       # Terraform works the same way: `terraform` for `tofu`, and hashicorp/setup-terraform.
-      - name: Plan
+      - name: Plan the merged code, which is what the checkout has
         working-directory: estate
+        env:
+          HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
+          [ "$(git rev-parse HEAD^2)" = "$HEAD" ] || { echo "GitHub has not merged this commit; run it again"; exit 1; }
           tofu init -input=false
           tofu plan -input=false -lock=false -out="$RUNNER_TEMP/plan.bin"
           tofu show -json "$RUNNER_TEMP/plan.bin" > "$RUNNER_TEMP/plan.json"

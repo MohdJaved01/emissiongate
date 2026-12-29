@@ -650,6 +650,8 @@ class Score(Frozen):
 
 ## Validation rules outside the type system
 
+- 29 Dec 2026 (E10, ADR-0066): the reason `not_mergeable`. `base_sha` and `head_sha` are still the tip of the target branch and the last commit of the pull request. What was planned as the head is the result of merging the two: its tree is in the ledger event
+  `git.merge_tree`, with both commits.
 - 29 Dec 2026 (E10, ADR-0065): `PilotSummary` and `Totals`, what `evidence summary --json` prints. Computed in `core/pilot.py`: `proposed…` are sums over the last result of each pull request, `merged…` over the result of its merged commit, `suggestions…` over all its
   runs. Each has its range, sorted: `low` is never above `high`.
   `runs_sha256` is made from the hashes of the runs' `evidence.json`, so the same runs can be shown to give the same summary. No name of a person, repository or resource is in it. `merged…` is `None` if no

@@ -38,12 +38,15 @@ jobs:
       # GitHub makes for a pull request, and its first parent. With real state, one plan of the merged
       # code is enough: `plan-json` instead of the two inputs below.
       - name: Plan before and after
+        id: plans
         env:
           MERGED: ${{ github.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          [ "$(git -C estate rev-parse "$MERGED^2")" = "$HEAD" ] || { echo "a newer commit has its own run"; exit 1; }
-          for side in "base $(git -C estate rev-parse "$MERGED^1")" "head $MERGED"; do
+          [ "$(git -C estate rev-parse "$MERGED^2")" = "$HEAD" ] || { echo "GitHub has not merged this commit; run it again"; exit 1; }
+          before="$(git -C estate rev-parse "$MERGED^1")"
+          echo "base=$before" >> "$GITHUB_OUTPUT"
+          for side in "base $before" "head $MERGED"; do
             read -r name commit <<< "$side"
             git -C estate worktree add --quiet --detach "$RUNNER_TEMP/$name" "$commit"
             cd "$RUNNER_TEMP/$name"
@@ -60,4 +63,5 @@ jobs:
           path: estate
           base-plan: ${{ runner.temp }}/base.json
           head-plan: ${{ runner.temp }}/head.json
+          base-sha: ${{ steps.plans.outputs.base }}
           data-origin: synthetic # `customer` in your repository

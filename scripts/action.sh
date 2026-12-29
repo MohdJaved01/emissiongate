@@ -113,7 +113,13 @@ org_config() {  # the organisation's defaults, from the workflow and never from 
 
 evaluate() {
   [ -z "${GITHUB_TOKEN:-}${EG_MEMBERS_TOKEN:-}" ] || fail "evaluate plans untrusted code and must not be given a token"
-  need BASE_SHA '[0-9a-f]{40}' "base-sha must be a full commit SHA"
+  local base="${BASE_SHA:-}"
+  if [ -n "$base" ]; then
+    need BASE_SHA '[0-9a-f]{40}' "base-sha must be a full commit SHA"
+  else  # not the event's base.sha, which can be behind the branch: an old base hides an increase (ADR-0066)
+    need INTO '[^[:space:][:cntrl:]]+' "the target branch is not known: run evaluate on pull_request, or give base-sha"
+    base="refs/remotes/origin/$INTO"
+  fi
   need HEAD_SHA '[0-9a-f]{40}' "head-sha must be a full commit SHA"
   need PR_NUMBER '[1-9][0-9]*' "pr-number is missing: run evaluate on pull_request"
   need EG_DATA_ORIGIN 'synthetic|customer' "data-origin must be synthetic or customer"
@@ -138,7 +144,7 @@ evaluate() {
   said docker run "${locked[@]}" --network none -v "$estate:/estate:ro" -v "$work/out:/work" \
     ${telemetry[@]+"${telemetry[@]}"} ${org[@]+"${org[@]}"} ${plans[@]+"${plans[@]}"} \
     -e EG_DATA_ORIGIN -e EG_COUNTRY_ISO -e EG_LOG -e "EG_IMAGE=$img" "$img" \
-    gate --ci --config-from-base --estate-dir /estate --base "$BASE_SHA" --head "$HEAD_SHA" \
+    gate --ci --config-from-base --estate-dir /estate --base "$base" --head "$HEAD_SHA" \
     --pr "$PR_NUMBER" --repo "${GITHUB_REPOSITORY:?}" ${options[@]+"${options[@]}"} || code=$?
   report "$img" refused  # the ledger is kept also when the run failed
   return "$code"

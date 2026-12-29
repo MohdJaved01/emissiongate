@@ -297,7 +297,7 @@ sequenceDiagram
   participant D as Ledger
   E->>G: opens PR changing *.tf
   G->>A: pull_request event
-  A->>T: init -plugin-dir, plan base and head, show -json
+  A->>T: init -plugin-dir, plan base and merged result, show -json
   T-->>A: two planned configurations
   A->>C: diff by address, project utilisation (observed or assumed band)
   C-->>A: per-resource and net kWh, kgCO2e, cost (synthetic), provenance

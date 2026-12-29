@@ -103,7 +103,8 @@ jobs:
 
       - name: Evaluate in the sandbox (plans base and head; no network, no token, never posts)
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # the target branch as it is in the checkout: the event's base commit can be an old one
+          BASE: refs/remotes/origin/${{ github.event.pull_request.base.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: >-
@@ -111,7 +112,7 @@ jobs:
           --read estate --read engine --read "$EG_DATA_DIR" --write "$EG_RUNS_DIR" --
           emissiongate gate --ci --config-from-base
           --estate-dir estate
-          --base "$BASE_SHA" --head "$HEAD_SHA"
+          --base "$BASE" --head "$HEAD_SHA"
           --pr "$PR_NUMBER" --repo "$GITHUB_REPOSITORY"
 
       - name: Collect the outputs (plain files only; the sandbox user wrote them)

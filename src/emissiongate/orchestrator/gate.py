@@ -1,11 +1,12 @@
 """PR gate (GATE.md, ADR-0015): carbon delta of one pull request, before merge. No LLM in CI.
 
-The gate informs; humans decide (AGENTS.md invariant 14). It plans base and head offline, or reads
-plans the customer's own plan job made (`PlanFiles`, ADR-0031), projects energy per changed
-resource, posts one sticky comment with validated suggestions, and fails the job only at
-`policy.yaml -> gate.ack_kg_co2e_yr` unless a human added the acknowledgement label with a reason
-for the current head commit. It never pushes, approves or merges. A GitHub error never changes the
-job result; it is ledgered and the comment stays in the job log.
+The gate informs; humans decide (AGENTS.md invariant 14). It plans the target branch and what
+merging gives (ADR-0066) offline, or reads plans the customer's own plan job made (`PlanFiles`,
+ADR-0031), projects energy per changed resource, posts one sticky comment with validated
+suggestions, and fails the job only at `policy.yaml -> gate.ack_kg_co2e_yr` unless a
+human added the acknowledgement label with a reason for the current head commit. It never pushes,
+approves or merges. A GitHub error never changes the job result; it is ledgered and the comment
+stays in the job log.
 """
 
 from __future__ import annotations
@@ -933,16 +934,18 @@ class Gate:
         itself lacks what others merged since it began. That would count as undone, and could hide
         an increase (THREAT_MODEL B1.10)."""
         assert self.estate_dir is not None
-        merged = gitrefs.merge(self.estate_dir, self.base_ref, self.head_ref, objects)
-        head = gitrefs.rev_parse(self.estate_dir, self.head_ref)
-        c.moved = set(gitrefs.changed(self.estate_dir, head, merged))
-        c.ledger.append(
-            state=STATE,
-            kind="tool_call",
-            agent="diff_collector",
-            tool="git.merge_tree",
-            detail={"tree": merged.tree, "behind": merged.objects is not None},
-        )
+        call: dict[str, Any] = {"agent": "diff_collector", "tool": "git.merge_tree"}
+        of = {side: ref for side, ref in self._refs()}
+        try:
+            of = {side: gitrefs.rev_parse(self.estate_dir, ref) for side, ref in of.items()}
+            merged = gitrefs.merge(self.estate_dir, of["base"], of["head"], objects)
+            c.moved = set(gitrefs.changed(self.estate_dir, of["head"], merged))
+        except gitrefs.GitError as exc:
+            detail = {**of, "reason": str(exc)[:200]}
+            c.ledger.append(state=STATE, kind="error", detail=detail, **call)
+            raise
+        detail = {**of, "tree": merged.tree, "behind": merged.objects is not None}
+        c.ledger.append(state=STATE, kind="tool_call", detail=detail, **call)
         return merged
 
     def _commit(self, c: _Ctx, side: str, ref: str) -> str:
@@ -1015,9 +1018,13 @@ class Gate:
             try:
                 after = self._after(c, Path(tmp) / "objects")
             except gitrefs.GitError as exc:
-                if s.projects:
+                if s.projects or not isinstance(exc, gitrefs.PartOfHistory):
                     return finish([], reason=NOT_MERGED.format(exc), code="not_mergeable")
-                after = self.head_ref  # the plans say what they say; the code only tells where
+                after = self.head_ref
+                c.notes.append(
+                    "the checkout has only a part of the history, so the code was read from the "
+                    "last commit, which can differ from what merging gives"
+                )
             c.head_files = self._read_code(c, "head", after)
             if plans.base is not None or s.projects:
                 c.base_files = self._read_code(c, "base", self.base_ref)
@@ -1452,6 +1459,12 @@ class Gate:
                         )
                     if (one := self._check(c, ws, o, texts)) is not None:
                         out.append(one)
+                        if o.file in c.moved:
+                            c.note(
+                                o.project,
+                                f"others have changed {o.file} since the branch began; bring the "
+                                "branch up to date before using a suggestion for it",
+                            )
                 except BudgetExceeded as exc:
                     c.notes.append(f"suggestions stopped at ceiling {exc.ceiling}")
                     break

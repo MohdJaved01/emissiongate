@@ -178,7 +178,7 @@ comment, the check or both.
 
 - **Two steps, so no token ever shares a process with planning (E1).**
   - *Evaluate* (`emissiongate-gate.yml`, on `pull_request` and `pull_request_review`): `contents: read`
-    only and no `GITHUB_TOKEN`. `emissiongate gate --ci --config-from-base` plans base and head and
+    only and no `GITHUB_TOKEN`. `emissiongate gate --ci --config-from-base` plans the target branch and what merging gives, and
     writes `evaluation.json` (`GateEvaluation`, DATA_CONTRACTS), uploaded as `emissiongate-gate-<PR>`.
   - *Publish* (`emissiongate-publish.yml`, on `workflow_run`): the definition always comes from the
     default branch, and it never checks out or runs PR code. `emissiongate gate-publish` reads the
