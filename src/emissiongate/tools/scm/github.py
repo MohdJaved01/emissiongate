@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from urllib.parse import quote
 
 import httpx
 
@@ -160,6 +161,11 @@ class GitHub(GitHubRest):
                 return "none"
             raise
         return str(data.get("role_name") or data.get("permission") or "none")
+
+    @understood
+    def tip(self, branch: str) -> str:
+        path = f"/repos/{self.repo}/branches/{quote(branch, safe='')}"
+        return said(self._request("GET", path).json()["commit"]["sha"])
 
     @understood
     def member(self, team: str, login: str) -> bool:

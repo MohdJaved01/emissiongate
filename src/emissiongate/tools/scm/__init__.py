@@ -67,6 +67,10 @@ class Discussion(Protocol):
 
     def pull(self, pr: int) -> PullRequest: ...
 
+    def tip(self, branch: str) -> str:
+        """The commit that a branch of the repository is at."""
+        ...
+
     def acceptance(self, pr: int, label: str, head_sha: str) -> tuple[str | None, str | None]:
         """(who accepted exactly `head_sha`, their reason), or (None, None). THREAT_MODEL B4."""
         ...

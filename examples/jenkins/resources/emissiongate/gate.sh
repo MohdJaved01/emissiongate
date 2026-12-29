@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # What vars/emissiongate.groovy runs on the agent. Everything comes from the environment.
 set -euo pipefail
+rm -rf -- "${EG_KEEP:?}" # one of an earlier build, or that the pull request brought: it would be archived as ours
+mkdir -- "$EG_KEEP"
 fail() { echo "EmissionGate: $*" >&2; exit 2; }
 [[ "$EG_IMAGE" =~ ^[A-Za-z0-9][A-Za-z0-9.:/_-]*@sha256:[0-9a-f]{64}$ ]] || fail "give the image by its digest"
 [[ "$EG_PR" =~ ^[0-9]+$ ]] || fail "CHANGE_ID is not a number"
@@ -9,8 +11,6 @@ fail() { echo "EmissionGate: $*" >&2; exit 2; }
 
 workspace="$(realpath "$WORKSPACE")"
 plan="$(realpath "$EG_PLAN")"
-rm -rf -- "${EG_KEEP:?}" # of the build before
-mkdir -- "$EG_KEEP"
 
 mounts=(-v "$workspace:/estate:ro" -v "$EG_KEEP:/keep")
 case "$plan" in
@@ -32,4 +32,5 @@ fi
 exec docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 \
   --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 --user "$(id -u):$(id -g)" --workdir /tmp \
   -e EG_DATA_ORIGIN=customer "${where[@]}" "${mounts[@]}" "$EG_IMAGE" \
-  gate-job --checkout /estate --plan "$inside" --keep /keep/run --repo "$EG_REPO" --pr "$EG_PR" "${platform[@]}"
+  gate-job --checkout /estate --plan "$inside" --keep /keep/run --repo "$EG_REPO" --pr "$EG_PR" --target "$EG_TARGET" \
+  "${platform[@]}"

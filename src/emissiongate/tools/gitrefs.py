@@ -72,6 +72,7 @@ HARDENED = (
 
 def _git(repo: Path, *args: str, stdin: bytes | None = None, merged: Merged | None = None) -> bytes:
     env = {"GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"  # `refs/replace` would show another commit than was asked
     if merged and merged.objects and merged.theirs:
         there = merged.theirs.as_posix().replace("\\", "\\\\").replace('"', '\\"')
         env["GIT_OBJECT_DIRECTORY"] = str(merged.objects)
@@ -144,7 +145,9 @@ def merge(repo: Path, base: str, head: str, objects: Path) -> Merged:
     the repository, and no commit is made. `GitError` if it cannot be told.
 
     `.gitattributes` is not read. In a checkout it is the pull request's, and could settle a
-    conflict in a way that the platform does not.
+    conflict in a way that the platform does not. Nor are the repository's settings: they can name a
+    program that merges, and code that ran there before may have written them. So git merges in an
+    empty repository that only has this one's objects.
     """
     one, two = rev_parse(repo, base), rev_parse(repo, head)
     if _git(repo, "rev-list", "--max-count=1", one, f"^{two}") == b"":
@@ -154,10 +157,21 @@ def merge(repo: Path, base: str, head: str, objects: Path) -> Merged:
     theirs = _git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects")
     objects.mkdir(parents=True)
     into = Merged("", objects, Path(theirs.decode("utf-8").rstrip("\n")))
+    empty = objects.with_name(f"{objects.name}.git")
+    form = _git(repo, "rev-parse", "--show-object-format").decode().strip()
+    _git(repo, "init", "--quiet", "--bare", "--template=", f"--object-format={form}", str(empty))
     nothing = _git(repo, "hash-object", "-t", "tree", "--stdin", stdin=b"").decode().strip()
-    cmd = (f"--attr-source={nothing}", "merge-tree", "--write-tree", "--no-messages", one, two)
+    cmd = (
+        "--git-dir=.",
+        f"--attr-source={nothing}",
+        "merge-tree",
+        "--write-tree",
+        "--no-messages",
+        one,
+        two,
+    )
     try:
-        out = _git(repo, *cmd, merged=into)
+        out = _git(empty, *cmd, merged=into)
     except subprocess.TimeoutExpired:
         raise GitError("merging it takes too long") from None
     except GitError as exc:
@@ -176,8 +190,18 @@ def contains(repo: Path, commit: str, ref: str) -> bool:
 
 
 def tracked(repo: Path, path: Path) -> list[str]:
-    """What the checked-out commit has at `path`, or below it."""
-    return _names(_git(repo, "--literal-pathspecs", "ls-files", "-z", "--", str(path)))
+    """What the checked-out commit has at `path`, or below it. The index is not asked: code that
+    ran in the checkout may have changed it. On some disks `Plan.json` is `plan.json`."""
+    here = path.relative_to(repo).as_posix().casefold()
+    names = _names(_git(repo, "ls-tree", "-r", "-z", "--full-tree", "--name-only", "HEAD"))
+    return [n for n in names if f"{n.casefold()}/".startswith(f"{here}/")]
+
+
+def is_merge(repo: Path, base: str, head: str, objects: Path) -> bool:
+    """Whether what is checked out is exactly what merging `head` into `base` gives."""
+    merged = merge(repo, base, head, objects)
+    tree = _git(repo, "rev-parse", "--verify", f"{merged.tree}^{{tree}}", merged=merged)
+    return tree == _git(repo, "rev-parse", "--verify", "HEAD^{tree}")
 
 
 def uncommitted(repo: Path) -> list[str]:

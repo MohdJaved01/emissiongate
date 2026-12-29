@@ -48,7 +48,7 @@ beside it says what exactly. The sentence may change with any version; a code ch
 | Command | 1 means |
 |---|---|
 | `gate` | with `--post`: the check fails |
-| `gate-job` | a person has to accept the increase, or nothing could be evaluated ([GitLab and Jenkins](PIPELINES.md)) |
+| `gate-job` | a person has to accept the increase, or nothing could be evaluated and the policy does not say `neutral` ([GitLab and Jenkins](PIPELINES.md)) |
 | `gate --local` | with `--strict`: the check would fail |
 | `gate --replay`, `evidence verify`, `ledger verify` | it is not as it was written |
 | `gate-publish` | the check fails, or the evaluation was refused and the check says so |

@@ -6,6 +6,12 @@ spec:
     image:
       description: The image of EmissionGate, by digest. The command gate-job is new after 0.8.0.
       regex: ^[a-zA-Z0-9][a-zA-Z0-9.:/_-]*@sha256:[0-9a-f]{64}$
+    target:
+      description: >-
+        The branch that merge requests go to. The thresholds are in its configuration, so it has to be one that
+        only reviewed changes reach. The job stops for any other.
+      default: main
+      regex: ^[a-zA-Z0-9][a-zA-Z0-9._/-]*$
     api-url:
       description: Your GitLab's API. Written here and not taken from a variable, because the token goes to it.
       default: https://gitlab.com/api/v4
@@ -47,11 +53,12 @@ emissiongate:
     - git config --global --add safe.directory "$CI_PROJECT_DIR" # the runner cloned it as another user
     - >-
       emissiongate gate-job --plan "$[[ inputs.plan ]]" --gitlab "$[[ inputs.api-url ]]"
-      --repo "$CI_MERGE_REQUEST_PROJECT_PATH" --pr "$CI_MERGE_REQUEST_IID" --keep emissiongate-evidence
+      --repo "$CI_MERGE_REQUEST_PROJECT_PATH" --pr "$CI_MERGE_REQUEST_IID" --target "$[[ inputs.target ]]"
+      --keep "emissiongate-evidence-$CI_JOB_ID"
   allow_failure: false
   timeout: 15 minutes
   artifacts:
     when: always
     access: developer
     expire_in: 90 days
-    paths: [emissiongate-evidence/]
+    paths: ["emissiongate-evidence-$CI_JOB_ID/"] # with a number, so that a merge request cannot bring one

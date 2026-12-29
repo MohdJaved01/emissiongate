@@ -77,6 +77,11 @@ class GitLab(Rest):
     def pull(self, pr: int) -> PullRequest:
         return self._pull(self._merge_request(pr))
 
+    @understood
+    def tip(self, branch: str) -> str:
+        path = f"{self._project}/repository/branches/{quote(branch, safe='')}"
+        return said(self._request("GET", path).json()["commit"]["id"])
+
     def _comments(self, pr: int) -> list[dict]:
         """The people's, without GitLab's own notes of what happened."""
         notes = self._paged(f"{self._project}/merge_requests/{pr}/notes")
@@ -91,7 +96,8 @@ class GitLab(Rest):
         As on GitHub (THREAT_MODEL B4): the label must be on the merge request, whoever added it
         last must be a person who may push, and the same person must have given the reason for this
         commit. A comment on GitLab belongs to no commit, so it has to name it: `1a2b3c4d Needed
-        for the launch`. After a push the name is wrong, whatever the dates say.
+        for the launch`. After a push the name is wrong, whatever the dates say. One that was
+        changed later does not count: a maintainer may change what somebody else wrote.
         """
         item = self._merge_request(pr)
         if label not in item["labels"] or self._pull(item).head_sha != head_sha:
@@ -112,6 +118,7 @@ class GitLab(Rest):
             (int(n["id"]), found[2].strip())
             for n in self._comments(pr)
             if (n.get("author") or {}).get("id") == user
+            and said(n["updated_at"]) == said(n["created_at"])
             and not (n.get("internal") or n.get("confidential"))  # ours would make it public
             and (found := NAMED.fullmatch(n["body"]))
             and head_sha.startswith(found[1])
@@ -143,8 +150,9 @@ class GitLab(Rest):
 
     @understood
     def member(self, team: str, login: str) -> bool:
-        """`team` is a group directly below the project's top one. GitLab answers 404 for somebody
-        who is not in it, and also for a group that the token may not see."""
+        """`team` is a group directly below the project's top one, and its own members count, not
+        those of the groups above it. GitLab answers 404 for somebody who is not in it, and also
+        for a group that the token may not see."""
         same = [
             u
             for u in self._request("GET", "/users", params={"username": login}).json()
@@ -153,7 +161,7 @@ class GitLab(Rest):
         if len(same) != 1:
             return False
         group = quote(f"{self.repo.split('/')[0]}/{team}", safe="")
-        found = self._found(f"/groups/{group}/members/all/{int(same[0]['id'])}")
+        found = self._found(f"/groups/{group}/members/{int(same[0]['id'])}")
         return bool(found and found["state"] == "active")
 
     # ---- the only write ------------------------------------------------------------------------

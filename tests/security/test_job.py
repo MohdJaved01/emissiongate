@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import shutil
+import sqlite3
 import subprocess
+from contextlib import closing
 from pathlib import Path
 
 import plandocs as d
@@ -47,12 +49,8 @@ class Pipeline:
         self.base = commit(self.repo, "main.tf", "# before\n")
         git(self.repo, "checkout", "-q", "-b", "change")
         self.head = commit(self.repo, "main.tf", "# after\n")
-        self.target()
         self.plan = self.repo / "plan.json"
         self.keep = tmp_path / "kept"
-
-    def target(self) -> None:
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "main")
 
     def write(self, before: int = 6, after: int = 60) -> None:
         changes = [
@@ -73,11 +71,14 @@ class Pipeline:
         }
         respx.get(MR).respond(json=item | changed)
         respx.get(f"{MR}/notes").respond(json=[])
+        tip = {"commit": {"id": git(self.repo, "rev-parse", "main")}}
+        respx.get(f"{SITE}/projects/acme%2Flive/repository/branches/main").respond(json=tip)
         respx.get(f"{SITE}/user").respond(json={"id": BOT})
         return respx.post(f"{MR}/notes").respond(json={"id": 6})
 
     def run(self, *more: str) -> tuple[int, str]:
         args = ["--plan", str(self.plan), "--pr", "7", "--repo", "acme/live", "--gitlab", SITE]
+        args += ["--target", "main"]
         where = ["--checkout", str(self.repo), "--keep", str(self.keep)]
         done = CliRunner().invoke(app, ["gate-job", *args, *where, *more])
         return done.exit_code, done.output
@@ -85,14 +86,14 @@ class Pipeline:
 
 @pytest.fixture
 def job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pipeline:
-    for name in ("EG_RUNS_DIR", "EG_DATA_DIR"):
+    for name in ("EG_RUNS_DIR", "EG_DATA_DIR", "EG_TOFU_PLUGIN_DIR"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("EG_DATA_DIR", str(tmp_path / "telemetry"))
     monkeypatch.setenv("EG_DATA_ORIGIN", "customer")
     monkeypatch.setenv("GITLAB_TOKEN", "test-token-not-real")
     monkeypatch.setenv("COLUMNS", "200")
     found = Pipeline(tmp_path)
     found.write()
+    monkeypatch.chdir(found.repo)  # as a job of a pipeline begins
     return found
 
 
@@ -132,7 +133,16 @@ def test_once_a_person_has_accepted_the_job_passes(job: Pipeline) -> None:
     )
     named = f"{job.head[:8]} Needed for the launch in May"
     respx.get(f"{MR}/notes").respond(
-        json=[{"id": 5, "body": named, "system": False, "author": {"id": ALICE}}]
+        json=[
+            {
+                "id": 5,
+                "body": named,
+                "system": False,
+                "author": {"id": ALICE},
+                "created_at": "1",
+                "updated_at": "1",
+            }
+        ]
     )
     respx.get(f"{SITE}/users/{ALICE}").respond(json={"bot": False})
     respx.get(f"{SITE}/projects/acme%2Flive/members/all/{ALICE}").respond(
@@ -153,19 +163,22 @@ def test_a_small_change_passes(job: Pipeline) -> None:
 @respx.mock
 def test_the_thresholds_are_those_of_the_target_branch(job: Pipeline) -> None:
     loose = "version: 1\ngate:\n  warn_kg_co2e_yr: 90000\n  ack_kg_co2e_yr: 90000\n"
+    start = job.head
     job.head = commit(job.repo, ".emissiongate/config.yml", loose)
     job.gitlab()
     assert job.run()[0] == 1  # not the merge request's own
     git(job.repo, "checkout", "-q", "main")
     commit(job.repo, ".emissiongate/config.yml", loose)
-    git(job.repo, "checkout", "-q", "change")
-    git(job.repo, "merge", "-q", "--no-edit", "-X", "ours", "main")
-    job.target()
+    git(job.repo, "checkout", "-q", "-B", "change", start)
+    job.head = start
+    git(job.repo, "merge", "-q", "--no-edit", "main")
+    job.gitlab()
     shutil.rmtree(job.keep)
     assert job.run()[0] == 0
 
 
 def _refused(job: Pipeline, why: str) -> None:
+    shutil.rmtree(job.keep, ignore_errors=True)
     code, out = job.run()
     assert code == 2 and why in " ".join(out.split()), out
 
@@ -182,11 +195,54 @@ def test_a_plan_without_the_targets_commits_is_not_read(job: Pipeline) -> None:
     git(job.repo, "checkout", "-q", "main")
     commit(job.repo, "other.tf", "# merged since\n")
     git(job.repo, "checkout", "-q", "change")
-    job.target()
     job.gitlab()
-    _refused(job, "lacks commits of the target branch")
-    git(job.repo, "update-ref", "-d", "refs/remotes/origin/main")
-    _refused(job, "fetch the target branch")
+    _refused(job, "lacks commits of 'main'")
+    # What the checkout calls the target is not asked: code that planned here could have set it.
+    git(job.repo, "update-ref", "refs/remotes/origin/main", job.head)
+    _refused(job, "lacks commits of 'main'")
+
+
+@respx.mock
+def test_a_branch_of_ones_own_does_not_bring_its_own_thresholds(job: Pipeline) -> None:
+    job.gitlab(target_branch="lax")
+    _refused(job, "goes to 'lax', which is not a branch this job is for")
+
+
+@respx.mock
+def test_the_plan_is_of_exactly_this_merge(job: Pipeline) -> None:
+    """Somebody pushes more, and takes it back while its job runs, so that an acceptance of the
+    first commit would count for the second."""
+    job.gitlab()
+    commit(job.repo, "main.tf", "# much more\n")
+    _refused(job, "it has other changes too")
+
+
+@respx.mock
+def test_a_merge_does_not_run_what_the_checkouts_settings_name(job: Pipeline) -> None:
+    for branch, name in (("main", "a"), ("change", "b")):
+        git(job.repo, "checkout", "-q", branch)
+        commit(job.repo, "both.tf", "".join(f"# {i}{name if i == 5 else ''}\n" for i in range(9)))
+    ran = job.repo.parent / "ran"
+    git(job.repo, "config", "merge.x.driver", f"touch '{ran.as_posix()}'")
+    (job.repo / ".git" / "info").mkdir(exist_ok=True)
+    (job.repo / ".git" / "info" / "attributes").write_text("* merge=x\n", encoding="utf-8")
+    job.head = git(job.repo, "rev-parse", "HEAD")
+    git(job.repo, "merge", "-q", "--no-edit", "-s", "ours", "main")
+    ran.unlink(missing_ok=True)
+    job.gitlab()
+    _refused(job, "it cannot be told what merging gives")
+    assert not ran.exists()
+
+
+@respx.mock
+def test_a_refusal_is_in_the_ledger(job: Pipeline) -> None:
+    job.gitlab(state="merged")
+    _refused(job, "is not open")
+    (run,) = job.keep.iterdir()
+    about = json.loads((run / "evidence.json").read_text(encoding="utf-8"))
+    assert "refused" in json.dumps(about) and "head_moved" in json.dumps(about)
+    with closing(sqlite3.connect(run / "ledger.sqlite")) as db:
+        assert "gitlab.pull" in "\n".join(db.iterdump())
 
 
 @respx.mock
@@ -199,6 +255,22 @@ def test_a_plan_that_the_merge_request_brought_is_not_read(job: Pipeline) -> Non
     job.gitlab()
     job.plan = plans
     _refused(job, "the pull request could have written it")
+
+
+@respx.mock
+def test_a_plan_that_is_a_link_or_has_one_is_not_read(job: Pipeline, tmp_path: Path) -> None:
+    job.gitlab()
+    real, job.plan = job.plan, tmp_path / "link.json"
+    try:
+        job.plan.symlink_to(real)
+    except OSError:
+        pytest.skip("this account may not make links")
+    _refused(job, "symbolic link")
+    plans = tmp_path / "plans"
+    plans.mkdir()
+    (plans / "web.json").symlink_to(real)
+    job.plan = plans
+    _refused(job, "something else than files")
 
 
 @respx.mock

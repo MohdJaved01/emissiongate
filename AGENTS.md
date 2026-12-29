@@ -51,7 +51,9 @@ Violating any of these is a bug even if tests pass. Check every change against t
 12. **Customer data stays in the customer's boundary; nothing phones home.** Demo and test data are
     synthetic and carry `synthetic: true`. Every published figure records its data origin (`synthetic` |
     `customer`). No real account IDs, customer names, client branding or resource identifiers in this repo.
-13. **Short-lived credentials only** — the Actions token, OIDC federation, GitHub App installation tokens.
+13. **Short-lived credentials only** — the Actions token, OIDC federation, GitHub App installation tokens; on
+    GitLab, which has none that can comment, a project's access token with an end date that only the gate's job
+    can read (ADR-0072).
     Secrets never enter files an agent can read or write: no tokens in code, fixtures, logs, reports,
     ledger payloads or `.env`. `GITHUB_TOKEN` is exported by a human in their own terminal for live mode.
 14. **The gate informs; humans decide.** It never pushes to a PR branch, never merges, and fails a check only

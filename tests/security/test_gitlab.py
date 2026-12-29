@@ -48,7 +48,8 @@ def event(id_: int = 1, user: int = ALICE, name: str | None = LABEL, action: str
 
 
 def note(body: str = f"{HEAD[:8]} {WHY}", user: int = ALICE, id_: int = 5, **more: object) -> dict:
-    return {"id": id_, "body": body, "system": False, "author": {"id": user}} | more
+    times = {"created_at": "2026-12-29T10:00:00.000Z", "updated_at": "2026-12-29T10:00:00.000Z"}
+    return {"id": id_, "body": body, "system": False, "author": {"id": user}} | times | more
 
 
 def mock(
@@ -120,6 +121,7 @@ def test_an_acceptance_does_not_carry_over_to_a_later_push() -> None:
         {"events": [event() | {"user": None}]},
         {"notes": [note(user=MALLORY)]},  # the label and the reason of two people
         {"notes": [note(system=True)]},
+        {"notes": [note(updated_at="2026-12-29T11:00:00.000Z")]},  # by someone else, perhaps
         {"notes": [note(internal=True)]},  # it would become public
         {"level": 25},  # may not push
         {"state": "awaiting"},
@@ -161,10 +163,13 @@ def test_a_team_is_a_group_below_the_projects_top_group() -> None:
     respx.get(f"{SITE}/users", params={"username": "alice"}).respond(
         json=[{"id": ALICE, "username": "Alice"}]
     )
-    group = respx.get(f"{SITE}/groups/acme%2Fplatform/members/all/{ALICE}")
+    group = respx.get(f"{SITE}/groups/acme%2Fplatform/members/{ALICE}")
     group.respond(json={"state": "active"})
     assert gl().member("platform", "alice") is True
     group.respond(404)
+    respx.get(f"{SITE}/groups/acme%2Fplatform/members/all/{ALICE}").respond(  # of `acme` only
+        json={"state": "active"}
+    )
     assert gl().member("platform", "alice") is False
 
 

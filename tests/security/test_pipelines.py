@@ -45,7 +45,9 @@ def _template(**inputs: str) -> dict:
 def test_the_gitlab_job_reads_a_plan_and_decides_by_itself() -> None:
     job = _template(image=IMAGE)
     script = "\n".join(job["script"])
-    assert set(re.findall(r"--[a-z]+(?= )", script.split("gate-job")[1])) <= OPTIONS
+    given = set(re.findall(r"--[a-z]+(?= )", script.split("gate-job")[1]))
+    assert given <= OPTIONS and "--target" in given
+    assert job["artifacts"]["paths"] == ["emissiongate-evidence-$CI_JOB_ID/"]
     assert not re.search(r"\btofu\b|\bterraform\b|git (fetch|merge)", script)
     assert job["allow_failure"] is False and job["needs"] == [{"job": "plan", "artifacts": True}]
     assert job["variables"]["GIT_DEPTH"] == "0"
@@ -97,6 +99,7 @@ class Agent:
             "EG_IMAGE": IMAGE,
             "EG_REPO": "acme/live",
             "EG_PR": "7",
+            "EG_TARGET": "main",
             "EG_PLAN": plan,
             "EG_GITHUB": "https://api.github.com",
             "EG_GITLAB": "",
@@ -136,6 +139,13 @@ def test_jenkins_runs_the_job_locked_down_and_the_token_is_not_an_argument(agent
     assert "EG_GITHUB_APP_ID=123456" in line
     ours = line.split(IMAGE)[1]
     assert set(re.findall(r"--[a-z]+", ours)) <= OPTIONS and "--gitlab" not in ours
+
+
+def test_jenkins_archives_no_evidence_that_the_pull_request_brought(agent: Agent) -> None:
+    forged = agent.workspace / "emissiongate-evidence" / "run"
+    forged.mkdir(parents=True)
+    code, args, _ = agent.run("ws/none.json")
+    assert code == 2 and not args and not forged.exists()
 
 
 def test_jenkins_leaves_a_plan_in_the_workspace_there_so_that_a_committed_one_is_noticed(

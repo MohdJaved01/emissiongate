@@ -1090,6 +1090,11 @@ def gate_job(
     ),
     pr: int = typer.Option(..., min=1, help="Number of the pull request, or IID of the merge one."),
     repo: str = typer.Option(..., help="Its repository: owner/name, or a GitLab project's path."),
+    target: list[str] = typer.Option(
+        ...,
+        help="The branch it must go to: its configuration has the thresholds. Repeat it if there "
+        "are several that only reviewed changes reach.",
+    ),
     gitlab: str = typer.Option(
         "", help="On GitLab: the address of its API, the one in CI_API_V4_URL."
     ),
@@ -1099,7 +1104,8 @@ def gate_job(
     """The whole gate as one job of your pipeline, from a plan it has made (docs/PIPELINES.md).
 
     It runs no code of the pull request. Needs GITHUB_TOKEN, or GITLAB_TOKEN with --gitlab. Exit
-    code 1: a person has to accept the increase, or nothing could be evaluated."""
+    code 1: a person has to accept the increase, or nothing could be evaluated (0 if the policy
+    says `neutral` for that)."""
     from emissiongate.config import UntrustedInput
     from emissiongate.core.policy import PolicyError
     from emissiongate.orchestrator import job
@@ -1109,7 +1115,7 @@ def gate_job(
     settings = load_settings(ci=True)
     try:
         scm = connect_gitlab(repo, gitlab) if gitlab else connect(repo)
-        done = job.run(settings, scm, repo, pr, checkout, plan, keep)
+        done = job.run(settings, scm, repo, pr, target, checkout, plan, keep)
     except (job.Stop, ScmError, UntrustedInput, PolicyError, GitError) as exc:
         console.print(f"stopped: {exc}", markup=False)
         raise typer.Exit(2) from exc

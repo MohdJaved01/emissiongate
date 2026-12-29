@@ -54,7 +54,9 @@ SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|APIKEY|(^|_)K
 SECRET = re.compile(
     r"gh[a-z]_[A-Za-z0-9]{16,}"
     r"|github_pat_[A-Za-z0-9_]{20,}"
-    r"|gl[a-z]{2,8}-[A-Za-z0-9_.-]{16,}"  # GitLab: glpat-, glcbt- and others
+    # GitLab
+    r"|\b(?:glpat|glcbt|gldt|glrt|glrtr|glptt|glft|glimt|glagent|gloas|glsoat|glffct|glwt)"
+    r"-[A-Za-z0-9_.-]{16,}"
     r"|(?:AKIA|ASIA)[A-Z0-9]{16}"
     r"|eyJ[A-Za-z0-9_-]{10,4000}\.[A-Za-z0-9_-]{1,9000}\.[A-Za-z0-9_-]*"  # a JSON web token
     r"|(?i:(?<=bearer )|(?<=basic )|(?<=token ))[A-Za-z0-9._~+/=-]{12,}"
