@@ -33,6 +33,8 @@ SECTIONS = (  # (definition, where it goes in the file)
     ("Rule", "gate.rules, each"),
     ("BreakGlass", "gate.break_glass"),
     ("Limits", "limits"),
+    ("Sweep", "sweep"),
+    ("QuietHours", "sweep.quiet_hours, each"),
     ("ProtectedTag", "protected_tags, each"),
     ("Suppression", "suppressions, each"),
     ("ProjectConfig", "projects, each"),
@@ -84,7 +86,8 @@ def _default(key: str, node: dict[str, Any], required: bool, inherited: dict[str
             return "see [the package](../src/emissiongate/data/policy.yaml)"
         return _value(found)
     default = node.get("default")
-    return _value(default) if default not in (None, [], {}) else "—"
+    shown = default is not None and not isinstance(default, dict) and default != []
+    return _value(default) if shown else "—"
 
 
 def _table(node: dict[str, Any], inherited: dict[str, Any]) -> str:

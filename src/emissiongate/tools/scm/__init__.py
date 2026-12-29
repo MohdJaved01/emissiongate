@@ -1,8 +1,11 @@
-"""What the gate needs from the platform that hosts the code (ADR-0032). GitHub is the first one.
+"""What EmissionGate needs from the platform that hosts the code (ADR-0032). GitHub is the first.
 
-Reads: the pull request, its files, labels, reviews and permissions. Writes: one sticky comment and
-one check per head commit, nothing else (AGENTS.md invariant 14). An adapter that cannot answer
-raises `ScmError`, and never returns a part of the answer: the callers fail closed on it.
+`Scm` is what the gate needs, and `Fixes` what the sweep's delivery does (ADR-0068). They are apart,
+so that the gate has no code to write to a repository's contents.
+
+The gate reads the pull request, its files, labels, reviews and permissions. It writes one sticky
+comment and one check per head commit, nothing else (AGENTS.md invariant 14). An adapter that cannot
+answer raises `ScmError`, and never returns a part of the answer: the callers fail closed on it.
 """
 
 from __future__ import annotations
@@ -10,7 +13,10 @@ from __future__ import annotations
 import os
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal, Protocol
+
+from emissiongate.core.delivery import Opened
 
 MARKER = "<!-- emissiongate-gate -->"  # what the gate's own comment starts with
 CHECK_CONCLUSIONS = frozenset({"success", "failure", "neutral"})
@@ -94,6 +100,95 @@ class Scm(Protocol):
         """A completed check on `head_sha`; its URL. With `run_id` it is set once, however often an
         answer gets lost."""
         ...
+
+
+@dataclass(frozen=True)
+class Approval:
+    """Somebody let a job of this run start."""
+
+    login: str
+    environments: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Kept:
+    """An artefact of a workflow run."""
+
+    id: int
+    expired: bool
+    run: int
+    head_sha: str  # the commit the run was for
+
+
+class Fixes(Protocol):
+    """What the sweep's delivery reads and writes: branches of its own, and pull requests."""
+
+    kind: str
+    usage: dict[str, float]
+
+    def default_branch(self) -> str: ...
+
+    def head(self, branch: str) -> str | None:
+        """The commit that a branch is at, or None if there is no such branch."""
+        ...
+
+    def pulls_of(self, branch: str) -> list[Opened]:
+        """Every pull request from this branch of the repository, open or not."""
+        ...
+
+    def ours(self, since: datetime) -> list[Opened]:
+        """Those of the sweep that are open, and those that were opened after `since`."""
+        ...
+
+    def difference(self, base: str, branch: str) -> dict[str, str | None]:
+        """Path -> git's name of its content, for what a branch has changed since it left `base`.
+        None: it was removed."""
+        ...
+
+    def approvals(self, run: str) -> list[Approval]:
+        """Who approved the environments of a workflow run."""
+        ...
+
+    def closed_by(self, pr: int) -> str: ...
+
+    def merged(self, since: datetime) -> list[PullRequest]:
+        """Every pull request that was merged after `since`."""
+        ...
+
+    def artefacts(self, name: str) -> list[Kept]:
+        """Those with exactly this name, the newest first."""
+        ...
+
+    def event_of(self, run: int) -> str:
+        """What started a workflow run. With `workflow_run` it used the default branch's file."""
+        ...
+
+    def download(self, artefact: int) -> bytes:
+        """The archive, or `ScmError` if it is too large."""
+        ...
+
+    def create_branch(self, name: str, sha: str) -> None: ...
+
+    def commit(self, branch: str, path: str, content: bytes, replaces: str, message: str) -> str:
+        """One file in one commit, only if the branch still has `replaces` there; the commit.
+        `replaces` "": the file must not exist."""
+        ...
+
+    def open(self, branch: str, base: str, title: str, body: str) -> tuple[int, str]:
+        """(number, URL)."""
+        ...
+
+    def label(self, pr: int, labels: Sequence[str]) -> None: ...
+
+
+def connect_fixes(repo: str) -> Fixes:
+    """As `connect`, for a token that may write contents and pull requests."""
+    from emissiongate.tools.scm.fixes import GitHubFixes
+    from emissiongate.tools.scm.github import API
+
+    return GitHubFixes(
+        os.environ.get("GITHUB_TOKEN", ""), repo, os.environ.get("GITHUB_API_URL") or API
+    )
 
 
 def connect(repo: str) -> Scm:

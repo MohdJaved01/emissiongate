@@ -47,6 +47,7 @@ flowchart LR
   TXT -->|"B4 acknowledgement"| ENG
   T -.->|"B6 names, tags"| LLM["Local model<br/>sweep only"]
   ENG -->|"B5 comment, check"| SCM
+  ENG -->|"B9 fixes, approved"| SCM
   ENG -->|"B7 evidence"| STORE[("The customer's<br/>archive")]
 ```
 
@@ -187,8 +188,26 @@ Whoever gets code, a dependency or a tool into this repository reaches everyone 
 | B8.8 | An update that nobody read is merged by a machine, or something pinned is never updated | E, T | No workflow merges or approves. Dependabot proposes updates for everything it can read, and a weekly job names the tools it cannot | built | `test_repository_rules.py::test_no_workflow_merges_by_itself`<br>`test_repository_rules.py::test_updates_are_proposed_for_everything_pinned_by_a_bot`<br>`test_scans.py::test_the_versions_of_pinned_tools_are_found_and_compared` |
 | B8.9 | Somebody contributes code that is not theirs to give, or puts another person's address on it; or we pass on others' code without the notices that their licences ask for | R, S | Each commit, merges too, is signed off with its author's address, and GitHub must not know that address as another account's (ADR-0058). It is a promise and not a proof: an address of no account, or a false promise, is not noticed, and a pull request that changes the workflow can pass the check, which the reviewer sees (B2.4). The notices of the Go code are collected from modules with the hashes that the binaries name, and must fit the versions in the image (ADR-0059) | built | `test_sign_off.py::test_not_signed_off`<br>`test_sign_off.py::test_a_list_that_is_not_all_of_it_is_no_pass`<br>`test_notices.py::test_the_notices_are_of_the_archives_in_the_dockerfile`<br>`test_notices.py::test_a_licence_nobody_decided_on_stops_it` |
 
+### B9 — the sweep → a repository
+
+`emissiongate deliver` and `sync-feedback` are the only commands that can write to a repository's contents ([ADR-0068](adr/0068-the-sweep-delivers-in-a-step-of-its-own.md)).
+
+| ID | Threat | STRIDE | Control | Status | Tests |
+|---|---|---|---|---|---|
+| B9.1 | Someone changes a draft between the run and its delivery, or makes one that writes to another file | T, E | The run must be as its evidence says. Only an existing OpenTofu file in the planned directory is written, on a branch whose name follows from the fix | built | `test_delivery.py::test_a_draft_that_was_changed_after_the_run_is_not_opened`<br>`test_delivery.py::test_a_draft_that_the_sweep_would_not_write_is_refused`<br>`test_delivery.py::test_a_new_file_is_never_written` |
+| B9.2 | The default branch has moved on, and a fix takes back somebody's change | T | The run's commit must be on it, nothing that matters may have changed since, and GitHub refuses a write over a file that is not the one that was read | built | `test_delivery.py::test_what_changed_since_the_run_stops_it`<br>`test_deliver.py::test_a_commit_that_is_not_on_the_default_branch_is_refused`<br>`test_scm_fixes.py::test_a_file_is_written_only_over_the_one_that_was_read` |
+| B9.3 | The sweep opens pull requests where nobody wants them, or too many | D | A repository allows it in its own file; an organisation can stop it everywhere; limits and quiet hours | built | `test_delivery.py::test_nothing_is_opened_that_the_repository_did_not_allow`<br>`test_delivery.py::test_an_organisation_can_stop_it_and_not_start_it`<br>`test_deliver.py::test_the_limits_count_what_is_open_and_what_is_new` |
+| B9.4 | A workflow opens pull requests that no person approved | E, R | In GitHub Actions `--approve` does nothing. GitHub is asked who approved the run's environment, and the ledger has the name | built | `test_delivery.py::test_without_an_approval_nothing_is_opened`<br>`test_delivery.py::test_in_actions_only_the_reviewers_of_the_environment_approve`<br>`test_deliver_cli.py::test_in_actions_the_option_approves_nothing` |
+| B9.5 | The token that may write is used for another branch, to merge or to approve | E | The adapter takes only branches of ours, and has no request that merges, approves, deletes or forces. The gate's adapter cannot write contents | built | `test_delivery.py::test_the_gate_cannot_write_to_a_repository`<br>`test_delivery.py::test_nothing_that_the_delivery_can_call_merges_or_approves`<br>`test_delivery.py::test_a_branch_with_something_else_in_it_is_left_alone`<br>`test_scm_fixes.py::test_it_writes_to_no_branch_but_its_own` |
+| B9.6 | Someone opens a pull request from a fork, with the name of our branch, to stop a fix | D | Only branches of the repository itself count | built | `test_delivery.py::test_a_fork_with_a_branch_of_the_same_name_is_not_ours` |
+| B9.7 | Someone edits the text of a pull request, so that another resource gets a suppression | T | What the text says must follow from the name of the branch. A suppression is a pull request that people merge | built | `test_delivery.py::test_the_text_of_a_pull_request_names_no_other_fix` |
+| B9.8 | A pull request uploads an artefact with a made-up prediction, or an archive that writes outside its directory or fills the disk | T, D | Taken only from a run of the publish workflow, checked against its evidence; only names that this program writes; a limit on the size | built | `test_feedback_archives.py::test_an_artefact_of_another_workflow_is_not_believed`<br>`test_feedback_archives.py::test_an_archive_that_was_changed_is_refused`<br>`test_feedback_archives.py::test_no_name_in_an_archive_leaves_its_directory`<br>`test_feedback_archives.py::test_a_small_archive_with_a_large_file_is_not_unpacked` |
+| B9.9 | The token goes to the storage that GitHub sends us to for an archive | I | That request has no token, uses https and follows no other address | built | `test_feedback_archives.py::test_the_token_does_not_go_to_the_storage` |
+
 ## Residual risks and assumptions
 
+- **Whoever holds the delivery's token can write to the repository without us.** Our code opens only what was approved. A thief of the token is not bound by that. Keep it a GitHub App's installation token, for the repositories that take
+  part, in an environment with required reviewers; branch rules still protect the default branch.
 - **Publishing jobs can connect to anywhere (accepted, ADR-0057).** Malicious code in a pinned action, or in cosign, could send away the signing identity while the job runs. What
   stands against it is that everything in those jobs is pinned by commit or hash and that a person reads each update. The scanners and the downloaded source code are in other jobs.
 

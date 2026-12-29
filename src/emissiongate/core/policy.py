@@ -96,6 +96,14 @@ class Policy:
             if e.until >= today
         ]
 
+    def suppressed(self, names: Collection[str], intervention: str, today: date) -> str | None:
+        """The label of an entry that holds today for a fix of one of these names, or None."""
+        for e in self.suppressions:
+            wanted = e.intervention in ("*", intervention)
+            if wanted and e.resource_id in names and e.until >= today:
+                return e.label or "suppressed"
+        return None
+
     def expired(self, today: date, resource: Resource | None = None) -> list[Suppression]:
         """Entries that no longer apply: all of them, or those of one resource."""
         entries = self.suppressions if resource is None else self._named(resource)

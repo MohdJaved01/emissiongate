@@ -30,7 +30,7 @@ flowchart LR
   POL[("policy.yaml<br/>suppressions.yaml")] --> EG
   EG <-->|"structured JSON"| OL
   UK["UK Carbon Intensity API<br/>live, no key"] -.->|"eu-west-2 only"| EG
-  EG -->|"branch + PR (live mode)"| GH["GitHub<br/>emissiongate-demo-estate"]
+  EG -->|"branch + PR (deliver, approved)"| GH["GitHub<br/>emissiongate-demo-estate"]
   ENG(["Platform engineer"]) -->|"Gate 1: approve scope"| EG
   ENG -->|"Gate 2: merge or reject"| GH
   GH -.->|"labels on closed PRs"| EG
@@ -153,8 +153,8 @@ stateDiagram-v2
   CANDIDATE --> DECIDED: template + params chosen
   DECIDED --> RENDERED: core/patches renders HCL
   RENDERED --> VALIDATING
-  VALIDATING --> DRAFTED: plan ok (offline/local)
-  VALIDATING --> PR_OPEN: plan ok (live)
+  VALIDATING --> DRAFTED: plan ok
+  DRAFTED --> PR_OPEN: `deliver`, after a person approved
   VALIDATING --> REPAIRING: plan failed
   REPAIRING --> RENDERED: new params (attempt <= 3)
   REPAIRING --> ESCALATED: attempts spent
@@ -172,11 +172,11 @@ After the run, `emissiongate sync-feedback` observes PRs on GitHub:
 stateDiagram-v2
   PR_OPEN --> MERGED: human merges (Gate 2)
   PR_OPEN --> REJECTED: human closes with eg/* label
-  REJECTED --> SUPPRESSION_RULE: written to suppressions.yaml
+  REJECTED --> SUPPRESSION_RULE: proposed as a pull request
   MERGED --> VERIFIED: post-merge check (simulated T+7d in demo)
 ```
 
-## 5. One candidate, end to end (local/live mode)
+## 5. One candidate, end to end (local mode)
 
 ```mermaid
 sequenceDiagram
@@ -208,7 +208,7 @@ sequenceDiagram
   T-->>V: exit 0
   V->>L: narrative(evidence)  (prose only)
   V->>C: build PR body (numbers from core, prose from LLM)
-  V->>G: branch + commit + PR + labels (live only)
+  V->>G: branch + commit + PR + labels (by `deliver`, ADR-0068)
   V->>D: tool_call(github.pr_open), state PR_OPEN
 ```
 

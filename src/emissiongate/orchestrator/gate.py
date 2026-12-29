@@ -82,7 +82,7 @@ from emissiongate.orchestrator.evidence import About
 from emissiongate.orchestrator.local import Local
 from emissiongate.orchestrator.measure import Tracker
 from emissiongate.tools import gitrefs, metrics, tf
-from emissiongate.tools.scm import Scm, ScmError
+from emissiongate.tools.scm import Fixes, Scm, ScmError
 
 STATE = "EVALUATING"
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -401,7 +401,7 @@ def _solve_u(factors: Factors, state: pj.UnitState, kg_target: float, u_gpu: flo
     return max(0.0, min(1.0, (kg_target - e0) / (e1 - e0)))
 
 
-def record_usage(ledger: Ledger, scm: Scm, state: str) -> None:
+def record_usage(ledger: Ledger, scm: Scm | Fixes, state: str) -> None:
     """How often the platform was asked, and how long its limits made the run wait (ADR-0060)."""
     detail = {k: round(v, 1) for k, v in scm.usage.items()}
     ledger.append(

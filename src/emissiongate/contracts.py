@@ -173,6 +173,80 @@ class PullRequestDraft(Frozen):
     labels: list[str]
     status: Literal["drafted", "opened", "escalated", "skipped_duplicate"]
     url: str | None = None
+    base: dict[str, str] = Field(default_factory=dict)  # path -> git's name of what it replaces
+    addresses: list[str] = Field(default_factory=list)  # what a suppression of it may name
+    kg_co2e_saved_yr: float | None = None  # as published in the body
+    ledger_event_id: int | None = None  # of that figure
+
+
+class Delivered(Frozen):
+    """What became of one draft."""
+
+    candidate_id: str
+    branch: str
+    outcome: Literal["opened", "skipped", "failed"]
+    reason: str = ""
+    number: int | None = None
+    url: str = ""
+    kg_co2e_saved_yr: float | None = None  # proposed, never "saved": nobody merged it yet
+
+
+class Delivery(Frozen):
+    """runs/<run_id>/delivery.json: what became of the drafts of one sweep (ADR-0068)."""
+
+    schema_version: Literal[1] = 1
+    run_id: str
+    created_at: datetime
+    sweep_run_id: str
+    sweep_evidence_sha256: str
+    data_origin: DataOrigin | None  # None: the run could not be read
+    repo: str
+    base_sha: str = ""  # the commit of the default branch that they are on
+    approved_by: str = ""
+    stopped: str = ""  # why nothing was opened
+    drafts: list[Delivered] = Field(default_factory=list)
+
+
+class FeedbackRow(Frozen):
+    """One pull request of the sweep, as the code host has it now."""
+
+    number: int
+    url: str
+    branch: str
+    outcome: Literal["open", "merged", "closed"]
+    label: Literal["eg/false-positive", "eg/needs-context", "eg/wrong-fix"] | None = None
+    directory: str = ""
+    address: str = ""  # "": its text was changed, so it is not certain what it is about
+    intervention: Intervention | None = None
+    created_at: datetime
+    closed_at: datetime | None = None
+    kg_co2e_saved_yr: float | None = None  # from the record of `deliver`; None: that is not here
+
+
+class PredictionRow(Frozen):
+    """Whether the gate's prediction for a merged pull request could be fetched."""
+
+    pr_number: int
+    head_sha: str
+    status: Literal["fetched", "here_already", "no_prediction", "prediction_expired", "unusable"]
+    reason: str = ""
+
+
+class Feedback(Frozen):
+    """runs/<run_id>/feedback.json: what became of what was proposed (ADR-0068). Proposed and
+    merged are apart, and neither is a measured saving."""
+
+    schema_version: Literal[1] = 1
+    run_id: str
+    created_at: datetime
+    repo: str
+    rows: list[FeedbackRow]
+    proposed_kg_co2e_yr: float  # of the rows that have a figure
+    merged_kg_co2e_yr: float
+    without_figure: int
+    predictions: list[PredictionRow] = Field(default_factory=list)
+    suppressions_pr: str = ""  # its address, if one was opened
+    notes: list[str] = Field(default_factory=list)
 
 
 # ---------- ledger ----------
@@ -229,6 +303,7 @@ class RunManifest(Frozen):
     price_source: PriceSource | None = None  # None: there was no file with prices
     price_as_of: str = ""
     code: CodeRef | None = None  # None: the demo's, which is in no repository
+    policy_sha256: str = ""  # of the guardrails and thresholds in force
     notes: list[str] = Field(default_factory=list)
     seed: int  # of the demo's estate
     started_at: datetime
@@ -537,7 +612,7 @@ class Evidence(Frozen):
     signs this one file has signed the ledger, the result and everything beside them."""
 
     schema_version: Literal[1] = 1
-    kind: Literal["evaluate", "publish", "sweep", "calibrate", "reconcile"]
+    kind: Literal["evaluate", "publish", "sweep", "delivery", "feedback", "calibrate", "reconcile"]
     run_id: str
     created_at: datetime
     status: str

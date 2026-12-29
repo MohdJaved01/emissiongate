@@ -24,6 +24,7 @@ from emissiongate.config import Settings
 from emissiongate.contracts import Candidate, CodeRef, PullRequestDraft, RunManifest
 from emissiongate.core import grid, planjson, safety
 from emissiongate.core.consumer import ConfigError
+from emissiongate.core.delivery import policy_key
 from emissiongate.core.factors import FACTORS_FILE, Factors
 from emissiongate.core.interventions import Valuation
 from emissiongate.core.ledger import Ledger, LedgerWriteError
@@ -492,7 +493,9 @@ class Machine:
             )
         else:
             body = _escalation_body(title, v, ctx.origin, valued_event)
-        draft = validator.draft(cand, v, title, body, ctx.origin)
+        directory = self._code.directory if self._code else ""
+        figure = (valuation.kg_co2e_saved_yr, valued_event)
+        draft = validator.draft(cand, v, title, body, ctx.origin, directory, figure)
         name = f"{rid}.md" if v.ok else f"{rid}.escalated.md"
         (ctx.run_dir / "prs" / name).write_text(body, encoding="utf-8", newline="\n")
         row = {
@@ -556,6 +559,7 @@ class Machine:
             price_source=ctx.prices.source if ctx.prices else None,
             price_as_of=ctx.prices.as_of if ctx.prices else "",
             code=self._code,
+            policy_sha256=policy_key(ctx.policy.raw),
             notes=ctx.notes,
             seed=self.seed,
             started_at=started,

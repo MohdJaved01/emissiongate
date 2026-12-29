@@ -22,6 +22,8 @@ from emissiongate.report.render import published_delta
 if TYPE_CHECKING:
     from emissiongate.core.consumer import ConsumerConfig
     from emissiongate.core.policy import Policy
+    from emissiongate.core.policyfile import Suppression
+    from emissiongate.tools.scm import Fixes
 
 for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
@@ -503,7 +505,7 @@ def _progress(kind: str, data: dict) -> None:
 
 @app.command()
 def run(
-    mode: str = typer.Option("offline", help="offline | local | live"),
+    mode: str = typer.Option("offline", help="offline | local"),
     seed: int = typer.Option(42),
     approve: bool = typer.Option(False, "--approve", help="Gate 1: approve scope and budget."),
     inject: list[str] = typer.Option([], help="Failure injection: bad-param (repeatable)."),
@@ -518,8 +520,8 @@ def run(
     from emissiongate.orchestrator.machine import Machine
 
     settings = load_settings()
-    if mode == "live":
-        console.print("[red]Live mode (real PRs) is designed, not built in this submission.[/red]")
+    if mode not in ("offline", "local"):
+        console.print("--mode is offline or local. `emissiongate deliver` opens the pull requests.")
         raise typer.Exit(2)
     if plan_json is not None and settings.data_origin is None:
         console.print("Say whose data this is: EG_DATA_ORIGIN=customer, or synthetic.")
@@ -888,6 +890,70 @@ def _gate_local(start: Path, base: str, head: str, strict: bool) -> None:
     raise typer.Exit(1 if strict and result.failing else 0)
 
 
+def _fixes_host(repo: str) -> Fixes:
+    import re
+
+    from emissiongate.tools.scm import connect_fixes
+
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+        console.print("Name the repository: --repo owner/name.")
+        raise typer.Exit(2)
+    return connect_fixes(repo)
+
+
+def _gate_1(host: Fixes, what: str, repo: str, approve: bool, environment: str) -> str:
+    """Who approves a write: in GitHub Actions the reviewers of the job's environment, and in a
+    terminal whoever sits there."""
+    from emissiongate.orchestrator.deliver import Stop, approved_in_actions
+
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return approved_in_actions(host, os.environ.get("GITHUB_RUN_ID", ""), environment)
+    if not approve and not typer.confirm(f"Gate 1: {what} on {repo}?", default=False):
+        raise Stop("not approved")
+    return _approver()
+
+
+@app.command()
+@_or_exit_2
+def deliver(
+    run_dir: Path = typer.Argument(..., help="runs/<run id> of `emissiongate run --plan-json`."),
+    repo: str = typer.Option("", envvar="GITHUB_REPOSITORY", help="owner/name."),
+    checkout: Path = typer.Option(
+        Path("."), help="The repository, with its default branch and history just fetched."
+    ),
+    approve: bool = typer.Option(
+        False, "--approve", help="Open them without a question. Not in GitHub Actions."
+    ),
+    environment: str = typer.Option(
+        "", help="GitHub Actions: this job's environment, whose reviewers approved the run."
+    ),
+) -> None:
+    """Open the drafts of a run as pull requests, if the repository allows it (docs/SWEEP.md).
+    Needs GITHUB_TOKEN with write access to contents and pull requests."""
+    from emissiongate.contracts import PullRequestDraft
+    from emissiongate.orchestrator.deliver import Deliverer
+
+    host = _fixes_host(repo)
+
+    def ask(drafts: list[PullRequestDraft]) -> str:
+        _print_untrusted("\n".join(f"- {d.title} ({', '.join(d.files)})" for d in drafts))
+        return _gate_1(host, f"open {len(drafts)} pull request(s)", repo, approve, environment)
+
+    done = Deliverer(
+        load_settings(ci=True),
+        run_dir.resolve(),
+        repo,
+        checkout.resolve(),
+        host,
+        ask,
+        progress=_print_untrusted,
+    ).run()
+    if done.delivery.stopped:
+        _print_untrusted(f"nothing more is opened: {done.delivery.stopped}")
+    console.print(f"Record: {done.run_dir / 'delivery.json'}", markup=False)
+    raise typer.Exit(done.exit_code)
+
+
 @app.command("gate-publish")
 @_or_exit_2
 def gate_publish(
@@ -1097,8 +1163,59 @@ def reconcile(
 
 
 @app.command("sync-feedback")
-def sync_feedback() -> None:
-    """Read closed PR labels and gate predictions (live mode; designed, not built)."""
+@_or_exit_2
+def sync_feedback(
+    repo: str = typer.Option("", envvar="GITHUB_REPOSITORY", help="owner/name."),
+    days: int = typer.Option(90, min=1, max=400, help="How far back to look."),
+    predictions: Path | None = typer.Option(
+        None, help="Fetch the gate's predictions for merged pull requests into this directory."
+    ),
+    propose: bool = typer.Option(
+        False, "--propose", help="Open a pull request with a suppression for each rejection."
+    ),
+    checkout: Path = typer.Option(
+        Path("."), help="With --propose: the repository, with its default branch just fetched."
+    ),
+    approve: bool = typer.Option(
+        False, "--approve", help="Propose without a question. Not in GitHub Actions."
+    ),
+    environment: str = typer.Option(
+        "", help="GitHub Actions: this job's environment, whose reviewers approved the run."
+    ),
+) -> None:
+    """What became of the sweep's pull requests: merged, closed or open (docs/SWEEP.md). Needs
+    GITHUB_TOKEN; without --propose it only reads."""
+    from emissiongate.orchestrator import feedback
+
+    host = _fixes_host(repo)
+
+    def ask(entries: list[Suppression]) -> str:
+        _print_untrusted("\n".join(f"- {e.resource_id}: {e.label}" for e in entries))
+        return _gate_1(host, f"suppress {len(entries)} suggestion(s)", repo, approve, environment)
+
+    done = feedback.run(
+        load_settings(ci=True),
+        repo,
+        host,
+        days,
+        checkout=checkout.resolve() if propose else None,
+        approve=ask if propose else None,
+        predictions=predictions.resolve() if predictions else None,
+    )
+    f = done.feedback
+    states = [r.outcome for r in f.rows]
+    console.print(
+        f"{len(f.rows)} pull requests: {states.count('merged')} merged, "
+        f"{states.count('closed')} closed, {states.count('open')} open. "
+        f"Proposed {f.proposed_kg_co2e_yr:,.1f} kgCO2e/yr, merged {f.merged_kg_co2e_yr:,.1f}; "
+        f"{f.without_figure} without a figure."
+    )
+    if f.predictions:
+        got = sum(1 for p in f.predictions if p.status in ("fetched", "here_already"))
+        console.print(f"Predictions: {got} of {len(f.predictions)} merged pull requests.")
+    _print_untrusted("\n".join([*f.notes, f.suppressions_pr]).strip())
+    console.print(f"Record: {done.run_dir / 'feedback.json'}", markup=False)
+    raise typer.Exit(done.exit_code)
 
 
 @app.command("versions-tf")

@@ -226,15 +226,19 @@ DATA_CONTRACTS) next to `ledger.sqlite`. The workflow uploads the run directory 
 `emissiongate-gate-<PR>`, kept for 90 days (`retention-days`). The record is keyed by PR number and **head SHA**: the
 gate runs on `pull_request` and never sees the merge commit, and squash or rebase merges create a new SHA.
 
-**How the sweep gets it back** (`emissiongate sync-feedback`, M8; read-only, needs the human-exported
-`GITHUB_TOKEN` with Actions read access — the gate itself needs no token for this):
+**How to get it back** (ADR-0068):
 
-1. `GET /repos/{o}/{r}/actions/artifacts?name=emissiongate-gate-<n>` for artefacts not yet synced
-   (list all, filter by the `emissiongate-gate-` prefix, skip `expired: true`).
-2. `GET /repos/{o}/{r}/pulls/{n}`: keep merged PRs only; note `head.sha` and `merged_at`.
-3. Download the artefact whose `workflow_run.head_sha` equals `head.sha`
-   (`GET /repos/{o}/{r}/actions/artifacts/{id}/zip`), verify `prediction.head_sha` inside it, and save it
-   to `data/predictions/<pr>-<sha7>.json` (gitignored). No match → `no_prediction`.
+```bash
+emissiongate sync-feedback --repo OWNER/NAME --predictions predictions/   # GITHUB_TOKEN with Actions: read
+```
+
+For each pull request that was merged in the last 90 days it takes the prediction for the commit that was merged:
+
+1. The artefact `emissiongate-gate-<PR>` of that commit says which run evaluated it. The pull request's own workflow made it, so nothing else in it is used.
+2. The prediction comes from `emissiongate-publish-<run>`, and only if GitHub says that a `workflow_run` event started the run that made it: such a run always uses the default branch's workflow.
+3. The record must be as its evidence says, and for this repository, pull request and commit. It is saved as `predictions/<PR>-<commit>/prediction.json`.
+
+The result is in `feedback.json`: `fetched`, `here_already`, `no_prediction`, `prediction_expired` or `unusable`.
 
 **Comparing** (built, ADR-0045). `emissiongate calibrate` reads files only. It needs no token and no network:
 

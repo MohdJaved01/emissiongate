@@ -10,6 +10,7 @@ You run it, so the data stays with you and with the providers you already use.
 | Address | When | What is sent |
 |---|---|---|
 | `api.github.com`, or your own GitHub Enterprise Server | the gate's publish job | the comment, the check, and questions about the pull request, its reviews, and the rights and teams of people who accept |
+| the same address | `deliver` and `sync-feedback`, which you run with a token of yours | the fixes as branches and pull requests, with the names, figures and evidence in them, and questions about them, the gate's predictions and who approved |
 | the model's server, `localhost:11434` unless you set another | the sweep, if you switch a model on | names, types, regions and average load of resources, and what is to be decided ([what exactly](../adr/0051-what-the-sweeps-model-may-see.md)). Your policy has to allow any other machine |
 | your S3 bucket, and Sigstore's public log if the repository is public | only if you add our [example workflow for evidence](../../examples/workflows/emissiongate-evidence.yml) | the evidence to your bucket; to Sigstore a signature with the repository's name and a hash |
 | `api.carbonintensity.org.uk` | only the command `grid-snapshot`, which people run by hand | nothing about you: a region of Great Britain and dates |

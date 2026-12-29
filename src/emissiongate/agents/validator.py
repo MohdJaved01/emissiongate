@@ -21,7 +21,7 @@ from emissiongate.contracts import (
     PullRequestDraft,
     Resource,
 )
-from emissiongate.core import locate, patches, planjson, projection
+from emissiongate.core import delivery, locate, patches, planjson, projection
 from emissiongate.core.interventions import ResourceFacts
 from emissiongate.core.patches._common import tf_name
 from emissiongate.tools.tf import Workspace
@@ -35,6 +35,8 @@ class Validation:
     decision: PatchDecision
     attempts: list[PlanResult] = field(default_factory=list)
     files: dict[str, str] = field(default_factory=dict)
+    base: dict[str, str] = field(default_factory=dict)  # git's name of what each one replaces
+    addresses: list[str] = field(default_factory=list)  # what a suppression of it may name
     diff: str = ""
     ok: bool = False
     error: str | None = None
@@ -108,6 +110,15 @@ def _is_another(r: Resource, found: collector.Found) -> str | None:
     return None
 
 
+def _edited(resource: Resource, template: str) -> list[Resource]:
+    """The resource, and the launch template that a fix of its type edits: a suppression may name
+    either."""
+    if resource.kind != "ec2_asg" or template not in ("rightsize", "graviton"):
+        return [resource]
+    address = f"{locate.TEMPLATE}.{tf_name(resource)}"
+    return [resource, resource.model_copy(update={"tf_address": address})]
+
+
 def _guarded(
     ctx: RunContext, resource: Resource, template: str, now: dict | None
 ) -> tuple[str | None, tuple[str, ...]]:
@@ -125,12 +136,7 @@ def _guarded(
         return wrong, ()
     if template == "storage_tier" and mine[0].lifecycle:
         return "the bucket has a lifecycle in the code", ()
-    names = [resource]
-    if resource.kind == "ec2_asg" and template in ("rightsize", "graviton"):
-        address = (
-            f"{locate.TEMPLATE}.{tf_name(resource)}"  # they edit it: a suppression may name it
-        )
-        names.append(resource.model_copy(update={"tf_address": address}))
+    names = _edited(resource, template)
     forbid: list[str] = []
     for known, unclear in mine[0].tags:
         tags = resource.tags | known
@@ -272,6 +278,8 @@ def validate(
             v.ok = True
             v.decision = decision
             v.files = files
+            v.base = {resource.tf_file: delivery.git_blob(original.encode("utf-8"))}
+            v.addresses = [r.tf_address or "" for r in _edited(resource, decision.template)]
             v.diff = unified_diff(resource.tf_file, original, files[resource.tf_file])
             break
         if ctx.budget is not None:
@@ -302,11 +310,18 @@ def validate(
 
 
 def draft(
-    candidate: Candidate, validation: Validation, title: str, body_md: str, origin: DataOrigin
+    candidate: Candidate,
+    validation: Validation,
+    title: str,
+    body_md: str,
+    origin: DataOrigin,
+    directory: str = "",
+    figure: tuple[float, int] | None = None,
 ) -> PullRequestDraft:
+    """`directory`: of the code in its repository. `figure`: (kg saved a year, its event)."""
     return PullRequestDraft(
         candidate_id=candidate.candidate_id,
-        branch=f"emissiongate/{candidate.resource_id}-{candidate.intervention}",
+        branch=delivery.branch(directory, candidate.resource_id, candidate.intervention),
         title=title,
         body_md=body_md,
         files=validation.files,
@@ -316,4 +331,8 @@ def draft(
             *(["synthetic"] if origin == "synthetic" else []),
         ],
         status="drafted" if validation.ok else "escalated",
+        base=validation.base,
+        addresses=validation.addresses,
+        kg_co2e_saved_yr=figure[0] if figure and validation.ok else None,
+        ledger_event_id=figure[1] if figure and validation.ok else None,
     )

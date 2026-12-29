@@ -10,8 +10,12 @@ in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
 - **The sweep reads your own infrastructure**, as a first version: `emissiongate run --plan-json` takes what runs from a plan of the default branch, the load from your metrics and the cost from your prices. It writes a report and drafts as files, and opens no pull requests ([SWEEP.md](docs/SWEEP.md#your-own-infrastructure)).
 
+- **The sweep opens pull requests**, if the repository allows it in its configuration and a person approves: `emissiongate deliver`. An organisation can limit it or switch it off ([SWEEP.md](docs/SWEEP.md#open-the-pull-requests)).
+- **`emissiongate sync-feedback`** says what became of them, proposes a suppression for each one that was rejected with a label, and fetches the gate's predictions for merged pull requests ([GATE.md](docs/GATE.md#7-calibration-loop--predict-on-the-pr-verify-after-deploy)).
+
 ### Changed
 
+- `run --mode live`, which was never built, is gone.
 - The sweep's cost can be "unknown". In its files, `usd_synthetic_saved_yr` is now `usd_saved_yr`.
 - The demo has no billing file any more. Run `emissiongate estate` again before the next `run`.
 

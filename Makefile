@@ -47,7 +47,8 @@ demo: estate
 demo-live:
 	@test -n "$$GITHUB_TOKEN" || (echo "Export GITHUB_TOKEN in this terminal (not in .env) first." && exit 1)
 	@test -n "$(EG_ESTATE_REPO)" || (echo "EG_ESTATE_REPO is not set in .env" && exit 1)
-	$(EG) run --mode live --seed $(SEED)
+	@test -n "$(RUN)" || (echo "RUN=runs/<id> of 'emissiongate run --plan-json'" && exit 1)
+	$(EG) deliver $(RUN) --repo $(EG_ESTATE_REPO) --checkout $(or $(CHECKOUT),.)
 
 BASE ?= main
 gate:

@@ -90,7 +90,9 @@ def _limit(resp: httpx.Response) -> float | None:
     return None
 
 
-class GitHub:
+class Rest:
+    """Requests to one repository's API, without any of its own: the adapters say what is asked."""
+
     kind = "github"
 
     def __init__(self, token: str, repo: str, api_url: str = API, members_token: str = "") -> None:
@@ -135,7 +137,8 @@ class GitHub:
 
     def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
         """One request, repeated where that is safe (ADR-0060). A read, and an update that says the
-        same again, are. For a POST without an answer `Unsure` is raised: the caller looks first."""
+        same again, are. For a POST or a PUT without an answer `Unsure` is raised: the caller looks
+        first."""
         what, hops, tried = f"{method} {path}", 0, 0
         headers = kwargs.pop("headers", None) or {}
         key = (path, str(kwargs.get("params")), "Authorization" in headers)
@@ -167,7 +170,7 @@ class GitHub:
                         kwargs.pop("params", None)
                     continue
                 pause = _limit(resp)
-                if pause is not None:  # it was refused, so a POST may be sent again as well
+                if pause is not None:  # it was refused, so a write may be sent again as well
                     self.usage["rate_limited"] += 1
                     problem = ScmError(f"{what}: GitHub's rate limit", status, "rate_limited")
                     if tried >= TRIES:
@@ -177,7 +180,7 @@ class GitHub:
                 if status < 500:
                     raise ScmError(f"{what}: HTTP {status} {resp.text[:200]}", status)
                 problem = ScmError(f"{what}: HTTP {status}", status, "unavailable")
-            if method == "POST" and sent:
+            if method in ("POST", "PUT") and sent:
                 raise Unsure(str(problem), problem.status, "unavailable")
             if tried >= TRIES:
                 raise problem
@@ -211,6 +214,10 @@ class GitHub:
             if len(items) < 100 and "next" not in resp.links:
                 return out
         raise ScmError(f"GET {path}: more than {MAX_PAGES} pages")
+
+
+class GitHub(Rest):
+    """What the gate asks and writes. It has no way to write to a repository's contents."""
 
     @staticmethod
     def _pull(item: dict) -> PullRequest:

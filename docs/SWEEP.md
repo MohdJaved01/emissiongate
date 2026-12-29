@@ -2,7 +2,7 @@
 
 The second mode of EmissionGate, for people who want to try or change it. The sweep looks at infrastructure that already runs, finds what wastes energy, and drafts the fix as a pull request.
 
-> **It opens no pull requests yet.** On the made-up estate it drafts them as files, and on [your own infrastructure](#your-own-infrastructure) too, as a first version that nobody has tried on real data. Opening them is [planned](ENTERPRISE_READINESS.md). To check pull requests, use the [gate](QUICKSTART.md).
+> **This is a first version.** It works on the made-up estate, and nobody has tried it on [their own infrastructure](#your-own-infrastructure) yet. It drafts pull requests as files, and [opens them](#open-the-pull-requests) only if you say so. To check pull requests, use the [gate](QUICKSTART.md).
 
 ![Two modes, one engine](img/architecture-overview.png)
 
@@ -102,6 +102,54 @@ Then open `runs/<run_id>/report.html`. It lists each resource without a figure, 
 A resource without the tags that the [policy](POLICY_COOKBOOK.md) requires is never changed. A schedule is only suggested for a group that has the same size in nearly all of its active hours, because it sets one size.
 A fix is only drafted if the code can be planned without your cloud, with the AWS provider alone, and if the gate's [safety check](GATE.md) allows its code. Otherwise the report has the figures and says so.
 
+## Open the pull requests
+
+`run` never needs a token. A second command opens the drafts of a finished run. It plans and computes nothing, so what you read in `runs/<run_id>/prs/` is what it opens.
+
+**1. Allow it in the repository**, in `.emissiongate/config.yml` on the default branch:
+
+```yaml
+version: 1
+sweep:
+  pull_requests: true
+  max_open: 3          # at one time
+  max_per_week: 5
+  quiet_hours:         # nothing is opened then
+    - {time_zone: Europe/Berlin, days: [fri], start: "12:00", end: "08:00"}
+```
+
+Without `pull_requests: true` in the repository's own file nothing is opened. An organisation can switch it off for all its repositories with `pull_requests: false`, and set limits that no repository can raise ([all keys](CONFIG_REFERENCE.md#sweep)).
+
+**2. Open them:**
+
+```bash
+git -C ~/code/infra fetch origin                      # it needs the default branch as it is now
+export GITHUB_TOKEN=...                               # contents and pull requests: write
+emissiongate deliver runs/<run_id> --repo OWNER/NAME --checkout ~/code/infra
+```
+
+It lists what it will open and asks you. In GitHub Actions a person approves the job instead: put it in an [environment](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/reviewing-deployments) with required reviewers, and name that with `--environment`. The token also needs *Actions: read* then, to ask who approved.
+Take the token of a GitHub App: GitHub starts no workflows, so also not the gate, on a pull request that `github.token` opened.
+
+It opens nothing, and says why, if
+
+- the run is older than seven days, or was changed;
+- the planned directory, a module or the policy has changed on the default branch since the run;
+- a suppression covers the fix now;
+- a pull request for the same fix is open, or somebody closed one without merging it. To get that one again, reopen it.
+
+Each fix is one branch, `emissiongate/…`, and one pull request. It never merges, approves or pushes to a branch of yours. The record is `runs/<id>/delivery.json`, with [evidence](EVIDENCE.md) as for every run.
+
+**3. See what became of them:**
+
+```bash
+emissiongate sync-feedback --repo OWNER/NAME
+```
+
+`feedback.json` has what was proposed and what was merged, apart. Neither is a measured saving: for that, [compare with the load afterwards](GATE.md#7-calibration-loop--predict-on-the-pr-verify-after-deploy).
+
+When you close a pull request that you do not want, label it `eg/false-positive`, `eg/needs-context` or `eg/wrong-fix`. Then `sync-feedback --propose --checkout ~/code/infra` opens one pull request that adds a [suppression](CONFIGURATION.md) for each, for 180 days.
+
 ## Sample data
 
 `make estate` (run by `make demo-offline`) generates everything from `--seed 42`; the same seed gives
@@ -196,6 +244,6 @@ The design covers more than the code does. This table says which is which. What 
 | PR gate on plans made elsewhere, OpenTofu or Terraform (plan-JSON mode) | E2 | built |
 | Local LLM for parameter choice and PR narrative, offline fallback | M7 (part) | built (scan planning and classification not built) |
 | Model bake-off (gpt-oss vs Qwen, measured) | M1.5 | designed, not built |
-| Opening real PRs and learning from rejection labels | M8 | designed, not built |
+| Opening pull requests, and learning from rejection labels | M8, E11 | built, `emissiongate deliver` and `sync-feedback`; not yet tried on a customer's repository |
 | Live UK grid API (a committed snapshot is used instead) | M9 | snapshot fetcher built and one real snapshot committed; live tier at run time not built |
 | Calibration of gate predictions against observed load | M10 (part) | built, `emissiongate calibrate`; not yet tried on a real deployment |

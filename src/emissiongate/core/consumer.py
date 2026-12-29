@@ -29,6 +29,7 @@ from emissiongate.core.policyfile import (
     Strict,
     Suppression,
     SuppressionsFile,
+    Sweep,
     Version,
     inside,
     told,
@@ -89,6 +90,7 @@ class ConsumerConfig(Strict):
 
     version: Version = Field(description="The version of this format. Always 1, and always there.")
     gate: Gate = Field(Gate(), description="How the check is decided.")
+    sweep: Sweep = Field(Sweep(), description="What the sweep may open as pull requests.")
     limits: Limits | None = Field(
         None,
         description="The highest thresholds a repository may set. Only in an organisation's file.",
@@ -144,7 +146,8 @@ def _decimal(loader: _Loader, node: yaml.ScalarNode) -> int | float:
     """YAML 1.1 reads 0250 as 168 and 4:10 as 250. Nobody writes a threshold that way on purpose."""
     if not _DECIMAL.fullmatch(node.value):
         raise ConfigError(
-            f"line {node.start_mark.line + 1}: {node.value[:40]!r} is not a plain number"
+            f"line {node.start_mark.line + 1}: {node.value[:40]!r} is not a plain number; "
+            "a time or a text needs quotes"
         )
     return int(node.value) if re.fullmatch(r"-?[0-9]{1,18}", node.value) else float(node.value)
 
@@ -297,6 +300,24 @@ def _apply(policy: dict, c: ConsumerConfig) -> None:
     policy["protected_tags"] = policy["protected_tags"] + [_said(t) for t in c.protected_tags]
 
 
+def _sweep(base: dict, org: ConsumerConfig | None, own: ConsumerConfig | None) -> dict:
+    """The stricter of two files counts, and a conflict is no error: the gate reads these files too,
+    and an organisation must be able to stop the sweep without failing its checks (ADR-0068)."""
+    out = Sweep.model_validate(base).model_dump(mode="json")
+    said = [c.sweep.model_dump(mode="json", exclude_unset=True) for c in (org, own) if c]
+    for key in ("max_open", "max_per_week"):
+        if given := [s[key] for s in said if key in s]:
+            out[key] = min(given)
+    out["quiet_hours"] += [q for s in said for q in s.get("quiet_hours", ())]
+    stopped = org is not None and _said_no(org.sweep)
+    out["pull_requests"] = own is not None and own.sweep.pull_requests and not stopped
+    return out
+
+
+def _said_no(sweep: Sweep) -> bool:
+    return "pull_requests" in sweep.model_fields_set and not sweep.pull_requests
+
+
 def merge(
     policy: dict,
     suppressions: dict,
@@ -334,6 +355,8 @@ def merge(
                         "`paths: ['.']`"
                     )
         _apply(policy, own)
+    if "sweep" in policy or any(c.sweep.model_fields_set for c in (org, own) if c):
+        policy["sweep"] = _sweep(policy.get("sweep") or {}, org, own)
     entries += [_said(s) for c in (org, own) if c is not None for s in c.suppressions]
     gate = policy["gate"]
     if gate["warn_kg_co2e_yr"] > gate["ack_kg_co2e_yr"]:

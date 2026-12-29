@@ -372,3 +372,45 @@ def test_an_old_name_hides_no_mistake(monkeypatch, body: str) -> None:
 
 def test_a_file_with_the_present_names_has_nothing_to_change() -> None:
     assert consumer.read(b"version: 1\ngate: {max_suggestions: 5}\n")[1] == ()
+
+
+def test_of_two_files_the_stricter_one_limits_the_sweep() -> None:
+    """The gate reads these files too, so a limit of the organisation is never an error in it."""
+    org = "sweep: {max_open: 2, quiet_hours: [{start: '18:00', end: '08:00'}]}"
+    own = "sweep: {pull_requests: true, max_open: 9, max_per_week: 1, quiet_hours: []}"
+    sweep = merged(org, own)[0]["sweep"]
+    assert (sweep["pull_requests"], sweep["max_open"], sweep["max_per_week"]) == (True, 2, 1)
+    assert [q["start"] for q in sweep["quiet_hours"]] == ["18:00"]
+    assert merged(own)[0]["sweep"]["max_open"] == 9  # nobody limits it
+
+
+@pytest.mark.parametrize(
+    ("org", "own", "allowed"),
+    [
+        ("sweep: {pull_requests: true}", "", False),  # a repository speaks for itself
+        ("sweep: {pull_requests: true}", "sweep: {max_open: 1}", False),
+        ("sweep: {pull_requests: false}", "sweep: {pull_requests: true}", False),
+        ("sweep: {max_open: 1}", "sweep: {pull_requests: true}", True),
+        ("", "sweep: {pull_requests: true}", True),
+    ],
+)
+def test_only_the_repository_allows_pull_requests(org: str, own: str, allowed: bool) -> None:
+    sweep = merged(org, own)[0].get("sweep", {"pull_requests": False})
+    assert sweep["pull_requests"] is allowed
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "{start: 18:00, end: '08:00'}",  # YAML reads it as the number 1080
+        "{start: '18:00', end: '24:00'}",
+        "{start: '18:00', end: '08:00', time_zone: Berlin}",
+        "{start: '18:00', end: '08:00', time_zone: ../../etc/passwd}",
+        "{start: '18:00', end: '08:00', days: []}",
+        "{start: '18:00', end: '08:00', days: [Friday]}",
+        "{start: '18:00'}",
+    ],
+)
+def test_quiet_hours_that_cannot_be_right_are_refused(rule: str) -> None:
+    with pytest.raises(ConfigError):
+        config(f"sweep: {{quiet_hours: [{rule}]}}")
