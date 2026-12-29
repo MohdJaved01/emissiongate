@@ -2,9 +2,10 @@
 
 A plan holds passwords and keys in plain text. Some pipelines can hand it to the next job only
 through a store that everybody who reads the repository can open. This keeps what the gate reads,
-which is a list of names of attributes, and puts a mark in place of every other value. The same
-value gets the same mark, so that what changed can still be seen. The marks are made with a key that
-is new each time and kept nowhere, so nobody can try out passwords against them.
+which is a list of attributes of some types of resources, and puts a mark in place of every other
+value: also of an `id`, which for a `random_string` is the password. The same value gets the same
+mark, so that what changed can still be seen. The marks are made with a key that is new each time
+and kept nowhere, so nobody can try out passwords against them outside of this plan.
 
 Names stay as they are: of resources, modules, attributes, and the keys of maps.
 """
@@ -18,8 +19,18 @@ from collections.abc import Callable
 from typing import Any
 
 from emissiongate.core.planjson import changes, is_region, load
+from emissiongate.core.runs import READERS
 
-# What the gate reads of a resource, on any level. Everything else is marked.
+# The types whose attributes are read: what runs, what those refer to, and disks.
+READ = frozenset(READERS) | {
+    "aws_autoscaling_schedule",
+    "aws_ebs_volume",
+    "aws_ecs_task_definition",
+    "aws_launch_configuration",
+    "aws_launch_template",
+    "aws_sagemaker_endpoint_configuration",
+}
+# What is read of them, and of the blocks in this list. Everything else is marked.
 KEPT = frozenset(  # one text, because a list of so many names would be a page long
     """
     arn autoscaling_group_name availability_zone broker_node_group_info capacity_provider
@@ -39,6 +50,7 @@ KEPT = frozenset(  # one text, because a list of so many names would be a page l
     warm_type weighted_capacity
     """.split()  # noqa: SIM905
 )
+PLACE = frozenset({"arn", "availability_zone", "region"})  # of any other resource of AWS
 TAGS = frozenset({"tag", "tags", "tags_all"})  # the policy asks for any of them
 ENTRY = ("address", "module_address", "mode", "type", "name", "index", "provider_name", "deposed")
 Mark = Callable[[Any], Any]
@@ -58,21 +70,36 @@ def _marker(key: bytes) -> Mark:
     return mark
 
 
-def _values(value: Any, secret: Any, mark: Mark, keep: bool = False, tags: bool = False) -> Any:
-    """`secret` is the plan's own note of what is sensitive: that is marked whatever its name."""
+def _kept(tf_type: object) -> frozenset[str]:
+    """The attributes of a resource of this type that stay readable."""
+    if tf_type in READ:
+        return KEPT
+    return PLACE if str(tf_type).startswith("aws_") else frozenset()
+
+
+def _values(value: Any, secret: Any, mark: Mark, kept: frozenset[str], tags: bool = False) -> Any:
+    """The attributes of a resource or a block. `secret` is the plan's own note of what is
+    sensitive: that gets one mark, whatever its name. Below a name that is not in `kept` nothing is
+    kept, because a map of the user's can have any keys."""
     if secret is True:
-        return mark(value)
+        return value if value is None else mark(json.dumps(value))
     if isinstance(value, dict):
         known = secret if isinstance(secret, dict) else {}
         return {
-            k: _values(v, known.get(k), mark, tags or k in KEPT, tags or k in TAGS)
+            k: _values(v, known.get(k), mark, kept, tags or k in TAGS)
+            if tags or k in kept
+            else _values(v, known.get(k), mark, frozenset())
             for k, v in value.items()
         }
     if isinstance(value, list):
         masks = [*secret] if isinstance(secret, list) else []
         masks += [None] * (len(value) - len(masks))
-        return [_values(v, m, mark, keep, tags) for v, m in zip(value, masks, strict=False)]
-    return value if keep else mark(value)
+        return [_values(v, m, mark, kept, tags) for v, m in zip(value, masks, strict=False)]
+    return value if kept else mark(value)
+
+
+def _attributes(value: Any, secret: Any, mark: Mark, kept: frozenset[str]) -> Any:
+    return _values(value, secret, mark, kept) if isinstance(value, dict) else mark(value)
 
 
 def _entry(entry: dict, mark: Mark) -> dict:
@@ -80,23 +107,31 @@ def _entry(entry: dict, mark: Mark) -> dict:
     out: dict[str, Any] = {"actions": change["actions"]}
     for side in ("before", "after"):
         secret = change.get(f"{side}_sensitive")
-        out[side] = _values(change.get(side), secret, mark)
+        out[side] = _attributes(change.get(side), secret, mark, _kept(entry.get("type")))
         out[f"{side}_sensitive"] = secret
     out["after_unknown"] = change.get("after_unknown")
     return {k: entry[k] for k in ENTRY if k in entry} | {"change": out}
 
 
-def _expression(value: Any, mark: Mark, keep: bool) -> Any:
+def _expression(value: Any, mark: Mark, kept: frozenset[str] = frozenset()) -> Any:
     """What is written for one argument: references are names, constants are values."""
-    if isinstance(value, list):
-        return [_expression(v, mark, keep) for v in value]
+    if isinstance(value, list):  # blocks
+        return [_block(v, mark, kept) for v in value]
     if not isinstance(value, dict):
         return mark(value)
-    if "constant_value" in value:
-        return {"constant_value": _values(value["constant_value"], None, mark, keep)}
-    if "references" in value:
-        return {"references": value["references"]}
-    return {k: _expression(v, mark, k in KEPT) for k, v in value.items()}
+    names = value.get("references")
+    if isinstance(names, list) and all(isinstance(n, str) for n in names):
+        return {"references": names}
+    if set(value) == {"constant_value"}:
+        return {"constant_value": _values(value["constant_value"], None, mark, kept)}
+    return _block(value, mark, kept)
+
+
+def _block(value: Any, mark: Mark, kept: frozenset[str] = frozenset()) -> Any:
+    """The arguments of a resource, a block or a call, by name."""
+    if not isinstance(value, dict):
+        return mark(value)
+    return {k: _expression(v, mark, kept if k in kept else frozenset()) for k, v in value.items()}
 
 
 def _module(module: Any, mark: Mark) -> Any:
@@ -105,22 +140,26 @@ def _module(module: Any, mark: Mark) -> Any:
     out: dict[str, Any] = {"resources": [], "module_calls": {}, "outputs": {}}
     for r in module.get("resources") or []:
         kept = {k: r[k] for k in (*ENTRY, "provider_config_key") if k in r}
-        for name in ("expressions", "for_each_expression", "count_expression"):
+        if "expressions" in r:
+            kept["expressions"] = _block(r["expressions"], mark, _kept(r.get("type")))
+        for name in ("for_each_expression", "count_expression"):
             if name in r:
-                kept[name] = _expression(r[name], mark, False)
+                kept[name] = _expression(r[name], mark)
         out["resources"].append(kept)
     for name, call in (module.get("module_calls") or {}).items():
         source = call.get("source")
         ours = isinstance(source, str) and source.startswith(("./", "../"))
         kept = {"source": source if ours else mark(source)}  # another can hold a password
-        for part in ("expressions", "for_each_expression", "count_expression"):
+        if "expressions" in call:
+            kept["expressions"] = _block(call["expressions"], mark)
+        for part in ("for_each_expression", "count_expression"):
             if part in call:
-                kept[part] = _expression(call[part], mark, False)
+                kept[part] = _expression(call[part], mark)
         kept["module"] = _module(call.get("module") or {}, mark)
         out["module_calls"][name] = kept
     for name, output in (module.get("outputs") or {}).items():
         if isinstance(output, dict) and "expression" in output:
-            out["outputs"][name] = {"expression": _expression(output["expression"], mark, False)}
+            out["outputs"][name] = {"expression": _expression(output["expression"], mark)}
     return out
 
 
@@ -134,7 +173,7 @@ def strip(raw: bytes, key: bytes) -> dict:
     for name, p in (config.get("provider_config") or {}).items():
         given = p.get("expressions") if isinstance(p, dict) else None
         providers[name] = {k: p[k] for k in ("name", "alias", "module_address") if k in p} | (
-            {"expressions": {k: _expression(v, mark, k in KEPT) for k, v in given.items()}}
+            {"expressions": _block(given, mark, frozenset({"region"}))}
             if isinstance(given, dict)
             else {}
         )

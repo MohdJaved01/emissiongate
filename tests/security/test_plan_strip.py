@@ -16,26 +16,13 @@ from typer.testing import CliRunner
 from emissiongate.agents import diff_collector
 from emissiongate.cli import app
 from emissiongate.core import planjson, runs
-from emissiongate.core.planstrip import KEPT, strip
+from emissiongate.core.planstrip import KEPT, READ, strip
 
 PLANS = Path(__file__).resolve().parents[1] / "corpus" / "plans"
 KEY = b"made up for a test"
 SECRET = "hunter2-secret"
-OURS = set(
-    [
-        "abcdefghijklmnopqrstuvwxyz",
-        "coordinator",
-        "coordinators",
-        "data",
-        "dedicated_master",
-        "fargate",
-        "instance",
-        "masters",
-        "nodes",
-        "units",
-        "warm",
-    ]
-)
+OURS = {"coordinator", "coordinators", "data", "dedicated_master", "fargate", "instance", "masters"}
+OURS |= {"abcdefghijklmnopqrstuvwxyz", "nodes", "units", "warm"}
 
 
 def seen(doc: dict) -> tuple[object, ...]:
@@ -93,6 +80,44 @@ def test_no_secret_is_left() -> None:
     assert "db.m5.xlarge" in out and "eu-west-1" in out  # what it is about is there
 
 
+@pytest.mark.parametrize(
+    ("address", "values"),
+    [
+        ("random_string.db", {"id": SECRET, "result": SECRET}),  # and the provider marks neither
+        ("random_id.gossip", {"id": SECRET, "b64_url": SECRET}),
+        ("aws_ssm_parameter.x", {"id": SECRET, "name": SECRET, "value": SECRET}),
+        ("aws_db_instance.a", {"parameters": {"name": SECRET, "id": SECRET, "tags": SECRET}}),
+        ("aws_instance.a", {"tags": {"k": SECRET}, "metadata": [{"type": SECRET}]}),
+    ],
+)
+def test_a_secret_under_a_common_name_is_marked(address: str, values: dict) -> None:
+    masks = {"after_sensitive": {"tags": True}} if "tags" in values else {}
+    written = {k: {"constant_value": v} for k, v in values.items() if k != "tags"}
+    doc = d.plan(
+        [d.change(address, "create", None, values, **masks)],
+        configs=[d.config(address, written | {"references": {"constant_value": SECRET}})],
+    )
+    doc["configuration"]["root_module"]["module_calls"] = {
+        "m": {
+            "source": "./m",
+            "expressions": {
+                "references": {"constant_value": SECRET},
+                "name": {"constant_value": SECRET},
+                "block": [{"references": {"constant_value": SECRET}}],
+            },
+            "module": {},
+        }
+    }
+    assert SECRET not in json.dumps(strip(d.raw(doc), KEY))
+
+
+def test_the_keys_of_what_the_plan_calls_sensitive_are_not_shown() -> None:
+    change = d.change(
+        "aws_instance.a", "create", None, {"m": {SECRET: "x"}}, after_sensitive={"m": True}
+    )
+    assert SECRET not in json.dumps(strip(d.raw(d.plan([change])), KEY))
+
+
 def test_what_changed_can_still_be_seen() -> None:
     doc = _plan()
     assert seen(strip(d.raw(doc), KEY)) == seen(doc)
@@ -124,5 +149,7 @@ def test_what_the_engine_reads_is_kept() -> None:
         and isinstance(n.value, str)
         and re.fullmatch(r"[a-z][a-z_]{2,}", n.value)
     }
-    ours = {w for w in words if w.startswith("aws_")} | OURS
+    types = {w for w in words if w.startswith("aws_")}
+    assert types - runs.USAGE_BASED <= READ
+    ours = types | OURS
     assert words - KEPT - ours == set()
