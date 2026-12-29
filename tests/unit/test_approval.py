@@ -197,3 +197,34 @@ def test_what_is_asked_is_said_in_words() -> None:
         "the reason must have at least 10 characters",
         "the reason must name a ticket like `OPS-#`",
     ]
+
+
+def test_where_nobody_can_be_asked_who_may_push_only_named_people_count() -> None:
+    policy = {"approval": {"approvers": {"users": ["Alice"], "teams": ["leads"]}}}
+    need = needs([_p(100)], policy, {"": ""}, "azure")
+    assert problems(need, _claim("alice")) == []
+    assert problems(need, _claim("bob", teams=frozenset({"leads"}))) == [
+        "the policy does not name the user `bob` as somebody who may"
+    ]
+    nobody = needs([_p(100)], {}, {"": ""}, "bitbucket")
+    assert (
+        problems(nobody, _claim("alice")) and "nobody can accept it" in approval.describe(nobody)[0]
+    )
+    assert problems(needs([_p(100)], {}, {"": ""}, "gitlab"), _claim("alice")) == []
+    assert approval.describe(need) == ["only the user `alice` can accept it"]  # and no team
+    assert need.teams == ()  # so nobody is asked about one
+
+
+def test_somebody_has_to_be_named_in_every_group() -> None:
+    rule = {"name": "all", "environments": ["dev"], "approval": {"approvers": {"users": ["bob"]}}}
+    policy = {"approval": {"approvers": {"users": ["alice", "bob"]}}, "rules": [rule]}
+    assert needs([_p(100)], policy, {"": ""}, "azure").users == ("bob",)
+    rule["approval"]["approvers"]["users"] = ["carol"]
+    both = needs([_p(100)], policy, {"": ""}, "azure")
+    assert "no account is among the `users` of every rule" in approval.describe(both)[0]
+    assert "the policy does not name the user" in problems(both, _claim("carol"))[0]
+
+
+def test_a_team_alone_cannot_use_break_glass_where_teams_do_not_count() -> None:
+    glass = approval.BreakGlass("eg/break-glass", (), ("leads",))
+    assert glass.usable(named=False) and not glass.usable(named=True)

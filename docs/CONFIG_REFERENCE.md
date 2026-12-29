@@ -54,7 +54,7 @@ One of these must be the person who accepts.
 
 | Key | Value | Default | Meaning |
 |---|---|---|---|
-| `users` | list of text | — | GitHub user names. |
+| `users` | list of text | — | User names on GitHub or GitLab, account IDs on Azure DevOps or Bitbucket. |
 | `teams` | list of text | — | Short names of teams in the repository's organisation. |
 
 ## gate.rules, each
@@ -77,7 +77,7 @@ Who may let an increase through in an incident. Off until someone is named.
 | Key | Value | Default | Meaning |
 |---|---|---|---|
 | `label` | text | `"eg/break-glass"` | The label that says it is an incident. |
-| `users` | list of text | — | GitHub user names. |
+| `users` | list of text | — | User names on GitHub or GitLab, account IDs on Azure DevOps or Bitbucket. |
 | `teams` | list of text | — | Short names of teams in the repository's organisation. |
 
 ## limits

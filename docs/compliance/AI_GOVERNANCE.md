@@ -33,7 +33,7 @@ We ship no model and train none. You download it with Ollama. Nothing you do tra
 
 1. A person starts a sweep and approves what it may look at.
 2. Everything it proposes is a draft of a pull request. A person reads it, and merges it or not.
-3. If the gate stops an increase, only a person with write access can accept it, with a reason. A bot cannot.
+3. If the gate stops an increase, only a person with write access can accept it, with a reason. A bot cannot. On Azure DevOps and Bitbucket it must be an account that your policy names, so name only people.
 4. Nothing is applied. There is no code for it.
 
 More: [AGENT_DESIGN.md](../AGENT_DESIGN.md#7-human-oversight).

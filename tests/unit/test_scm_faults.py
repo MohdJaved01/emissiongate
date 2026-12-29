@@ -10,8 +10,9 @@ import pytest
 import respx
 
 from emissiongate.tools.scm import MARKER, ScmError
-from emissiongate.tools.scm import github as module
-from emissiongate.tools.scm.github import MAX_WAIT_S, GitHub
+from emissiongate.tools.scm import rest as module
+from emissiongate.tools.scm.github import GitHub
+from emissiongate.tools.scm.rest import MAX_WAIT_S
 
 API = "https://api.github.com/repos/o/r"
 PULL = {"number": 7, "state": "open", "head": {"sha": "a" * 40}, "base": {"ref": "main"}}

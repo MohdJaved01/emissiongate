@@ -574,6 +574,9 @@ class SavingFact(Frozen):
     gpu: float | None
 
 
+Platform = Literal["github", "gitlab", "azure", "bitbucket"]
+
+
 class RunInputs(Frozen):
     """runs/<run_id>/inputs.json — what a result was made from, for `gate --replay` and the
     evidence. Never the plan, which holds secrets."""
@@ -591,6 +594,7 @@ class RunInputs(Frozen):
     facts: list[Fact] = Field(default_factory=list)
     savings: list[SavingFact] = Field(default_factory=list)
     reason: str | None = None  # why it was not evaluated, before the policy was asked
+    platform: Platform = "github"  # whose words the comment uses
 
 
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]

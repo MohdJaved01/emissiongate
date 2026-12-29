@@ -51,14 +51,17 @@ Violating any of these is a bug even if tests pass. Check every change against t
 12. **Customer data stays in the customer's boundary; nothing phones home.** Demo and test data are
     synthetic and carry `synthetic: true`. Every published figure records its data origin (`synthetic` |
     `customer`). No real account IDs, customer names, client branding or resource identifiers in this repo.
-13. **Short-lived credentials only** — the Actions token, OIDC federation, GitHub App installation tokens.
+13. **Short-lived credentials only** — the Actions token, OIDC federation, GitHub App installation tokens; on
+    GitLab and Bitbucket, which have none that can comment, a project's access token with an end date that only
+    the gate's job can read (ADR-0072; on Bitbucket the gate cannot enforce that, ADR-0073).
     Secrets never enter files an agent can read or write: no tokens in code, fixtures, logs, reports,
     ledger payloads or `.env`. `GITHUB_TOKEN` is exported by a human in their own terminal for live mode.
 14. **The gate informs; humans decide.** It never pushes to a PR branch, never merges, and fails a check only
     at a threshold in `policy.yaml → gate`. Passing an acknowledgement-required check needs a human label with
     a reason, recorded in the ledger; it is bound to the head commit and given by a user with write
-    permission, and approval rules beyond that come from policy (E5). A result the gate cannot trust or
-    read fails closed and is never a carbon verdict (ADR-0022). Assumed utilisation is always published
+    permission, and approval rules beyond that come from policy (E5). Azure DevOps and Bitbucket cannot say who
+    may write: there a person whom the policy names gives label, commit and reason in one comment (ADR-0073).
+    A result the gate cannot trust or read fails closed and is never a carbon verdict (ADR-0022). Assumed utilisation is always published
     as a range, labelled `assumed`.
 15. **Trusted inputs.** In CI, policy, suppressions, factors, prices, telemetry and tool paths come only
     from trusted sources (action inputs, the base commit, an organisation config repository or the engine
@@ -78,7 +81,7 @@ src/emissiongate/
   core/                DETERMINISTIC: energy, factors, grid tiers, projection, policy, ranking, patches/, ledger, sci, scoring
   llm/                 LLM client protocol, Ollama client (structured output), prompts/ (jinja)
   tools/               side effects: metrics, prices (duckdb), tf (tofu subprocess), grid_uk (httpx),
-                       scm/ (code host: GitHub over httpx, ADR-0032)
+                       scm/ (code hosts over httpx: GitHub, ADR-0032; GitLab, Azure DevOps, Bitbucket, ADR-0072, 0073)
   data/                shipped inputs (ADR-0026): factors/ (Cloud Carbon Footprint, never edit by hand),
                        default policy.yaml + suppressions.yaml, config.schema.json (generated from
                        core/consumer.py, ADR-0033; scripts/config_reference.py makes its page), tofu/versions.tf (provider constraint),
@@ -247,7 +250,7 @@ Single test: `.venv/bin/pytest tests/unit/test_energy.py -k gpu -q`
 | Intervention templates and their HCL | `docs/INTERVENTIONS.md` |
 | Synthetic estate, traps, ground truth | `docs/SYNTHETIC_ESTATE.md` |
 | PR gate behaviour, thresholds, security | `docs/GATE.md` |
-| Reading a customer's own plan, recipes | `docs/PLAN_JSON.md` |
+| Reading a customer's own plan, recipes · GitLab, Jenkins, Azure DevOps, Bitbucket | `docs/PLAN_JSON.md` · `docs/PIPELINES.md` |
 | A repository's or organisation's `config.yml` | `docs/CONFIGURATION.md` |
 | The gate before a push, pre-commit hooks | `docs/LOCAL.md` |
 | What a run leaves, checking and replaying it, names in it | `docs/EVIDENCE.md` |

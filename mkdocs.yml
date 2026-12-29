@@ -81,6 +81,7 @@ nav:
       - Policy cookbook: POLICY_COOKBOOK.md
       - Configuration reference: CONFIG_REFERENCE.md
       - Plans of your own pipeline: PLAN_JSON.md
+      - GitLab, Jenkins, Azure, Bitbucket: PIPELINES.md
       - Before you push: LOCAL.md
   - Run:
       - Troubleshooting: TROUBLESHOOTING.md

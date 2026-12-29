@@ -21,6 +21,7 @@ that your own pipeline made, and posts one comment and one check. It runs in you
 - [Measured loads](METRICS.md): from CloudWatch, Prometheus or your own files
 - [Configuration](CONFIGURATION.md), with the [reference of every key](CONFIG_REFERENCE.md) and a [policy cookbook](POLICY_COOKBOOK.md)
 - [Plans your own pipeline makes](PLAN_JSON.md), with recipes for Atlantis, Terramate, HCP Terraform and others
+- [GitLab, Jenkins, Azure DevOps and Bitbucket](PIPELINES.md): the gate as one job of a pipeline. Not tried on a real server yet
 - [Before you push](LOCAL.md): on your own machine, or with pre-commit
 
 **Run it**

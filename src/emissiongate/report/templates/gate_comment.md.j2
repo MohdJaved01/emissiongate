@@ -31,7 +31,7 @@
 {% endif %}
 
 {% if r.status == "not_evaluated" %}
-This pull request was **not evaluated**: {{ reason | text(400) }}{% if r.reason_code %} (`{{ r.reason_code }}`){% endif %}.{% if unevaluated_conclusion == "neutral" %} The check passes as neutral; other CI owns syntax errors.{% else %} The check fails until it can be evaluated (`gate.not_evaluated_conclusion`).{% endif %}{% if r.accepted_by %} The increase of the projects that were evaluated is {% if r.accepted_how == "break_glass" %}let through by break-glass, by{% else %}accepted by{% endif %} @{{ r.accepted_by | checked_login }}: “{{ r.accepted_reason | text(500) }}”.{% endif %}
+This pull request was **not evaluated**: {{ reason | text(400) }}{% if r.reason_code %} (`{{ r.reason_code }}`){% endif %}.{% if unevaluated_conclusion == "neutral" %} The check passes as neutral; other CI owns syntax errors.{% else %} The check fails until it can be evaluated (`gate.not_evaluated_conclusion`).{% endif %}{% if r.accepted_by %} The increase of the projects that were evaluated is {% if r.accepted_how == "break_glass" %}let through by break-glass, by{% else %}accepted by{% endif %} {% if named_only %}`{{ r.accepted_by | checked_login }}`{% else %}@{{ r.accepted_by | checked_login }}{% endif %}: “{{ r.accepted_reason | text(500) }}”.{% endif %}
 
 {% endif %}
 {% if r.status != "not_evaluated" or r.projects or quantified %}
@@ -85,17 +85,17 @@ No change that this check has a figure for.
 {% endif %}
 {% if r.status == "ack_required" %}
 
-**What to do.** {% if over == "ack" %}The net increase is at or above {{ gate.ack_kg_co2e_yr | kg }} kgCO2e/yr{% endif %}{% if r.exceeded %}{% if over == "ack" %}, and {% endif %}{{ rules(r.exceeded) }}{% endif %}, so this check fails until a human {% if suggestions %}either commits one of the suggestions below **or** {% endif %}adds the label `{{ gate.ack_label }}` and, as the same person, submits a pull-request review (Comment or Approve) on the latest commit giving the reason. Only someone with write access can accept, and a new push needs a new review.{% if asked %} The policy also asks: {% for a in asked %}{{ a | text }}{% if not loop.last %}; {% endif %}{% endfor %}.{% endif %} Merging is still your decision.
+**What to do.** {% if over == "ack" %}The net increase is at or above {{ gate.ack_kg_co2e_yr | kg }} kgCO2e/yr{% endif %}{% if r.exceeded %}{% if over == "ack" %}, and {% endif %}{{ rules(r.exceeded) }}{% endif %}, so this check fails until a human {% if suggestions %}either commits one of the suggestions below **or** {% endif %}{% if named_only %}accepts it. Somebody whom the policy names as an approver writes a comment that begins with the label, then has the latest commit in full, and gives the reason, like `{{ gate.ack_label }} {{ r.head_sha }} Needed for the launch in May`. Then run this pipeline again. A new push needs a new comment.{% else %}adds the label `{{ gate.ack_label }}` and, as the same person, {% if platform == "gitlab" %}writes a comment that begins with the latest commit in full and gives the reason, like `{{ r.head_sha }} Needed for the launch in May`. Then run this job again. Only someone who may push (Developer or more) can accept, and a new push needs a new comment.{% else %}submits a pull-request review (Comment or Approve) on the latest commit giving the reason. Only someone with write access can accept, and a new push needs a new review.{% endif %}{% endif %}{% if asked %} The policy also asks: {% for a in asked %}{{ a | text }}{% if not loop.last %}; {% endif %}{% endfor %}.{% endif %} Merging is still your decision.
 {% if r.not_accepted %}
 
 **The acceptance on this commit does not count:** {% for a in r.not_accepted %}{{ a | text }}{% if not loop.last %}; {% endif %}{% endfor %}.
 {% endif %}
-{% if glass.on %}
+{% if glass.usable(named_only) %}
 
-In an incident, the people the policy names for it can use the label `{{ glass.label }}` instead, with a review and a reason in the same way. It is recorded.
+In an incident, the people the policy names for it can use the label `{{ glass.label }}` instead, {% if named_only %}at the beginning of such a comment{% else %}with a {% if platform == "gitlab" %}comment{% else %}review{% endif %} and a reason in the same way{% endif %}. It is recorded.
 {% endif %}
 {% elif r.status == "accepted" %}
-**{% if r.accepted_how == "break_glass" %}Let through by break-glass{% else %}Accepted{% endif %}** by @{{ r.accepted_by | checked_login }} for {{ r.head_sha[:7] | code }}: “{{ r.accepted_reason | text(500) }}” — recorded in the ledger ({{ (publish_run_id or r.ledger_run_id) | code }}).
+**{% if r.accepted_how == "break_glass" %}Let through by break-glass{% else %}Accepted{% endif %}** by {% if named_only %}`{{ r.accepted_by | checked_login }}`{% else %}@{{ r.accepted_by | checked_login }}{% endif %} for {{ r.head_sha[:7] | code }}: “{{ r.accepted_reason | text(500) }}” — recorded in the ledger ({{ (publish_run_id or r.ledger_run_id) | code }}).
 {% elif r.status == "pass_with_warning" %}
 **Warning.** {% if over == "warn" %}The net increase is at or above {{ gate.warn_kg_co2e_yr | kg }} kgCO2e/yr{% endif %}{% if r.exceeded %}{% if over == "warn" %}, and {% endif %}{{ rules(r.exceeded) }}{% endif %}. No action is required{% if suggestions %}; please read the suggestions{% endif %}.
 {% endif %}

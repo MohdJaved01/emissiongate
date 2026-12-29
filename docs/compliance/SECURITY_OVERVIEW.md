@@ -37,7 +37,7 @@ approves. It can use a language model, on the same machine or at an endpoint tha
 |---|---|
 | The code of a pull request runs, or reads secrets | every file is read before planning and only known constructs pass; planning runs in a sandbox, without network, token or credentials |
 | It changes the rules it is judged by | in CI, policy, prices, factors and tools come only from the base commit, the job or your organisation's repository, never from the pull request |
-| Somebody passes the check without a right to | a person with write access must accept, with a reason, on that very commit; for production not the author |
+| Somebody passes the check without a right to | a person with write access must accept, with a reason, on that very commit. On Azure DevOps and Bitbucket it must be an account that your policy names; for production not the author |
 | Text in the code turns into links, mentions or markup in the comment | everything is escaped; the publish job builds the comment itself from checked values |
 | A result is trusted that should not be | anything it cannot read or verify is "not evaluated" and fails, unless your policy says otherwise |
 | Somebody changes the record later | a chained ledger, hashes of every file, and a way to make the result again ([EVIDENCE.md](../EVIDENCE.md)) |
@@ -60,6 +60,7 @@ published beside the image ([THIRD_PARTY.md](../../THIRD_PARTY.md)).
 ## Still open
 
 - One maintainer, so nobody else reviews changes.
+- Outside of GitHub Actions the check is only as strong as the rule about who may change the pipeline's file ([PIPELINES.md](../PIPELINES.md#can-people-get-around-it)). The tokens for GitLab and Bitbucket can do more than the gate does.
 - People with write access to your repository can create a check with the gate's name from a workflow of their own. Protect `.github/` with a ruleset, or let a GitHub App of your own report the check.
 - Evidence is only as safe as the place where you keep it.
 - The whole list: [residual risks](../THREAT_MODEL.md#residual-risks-and-assumptions).

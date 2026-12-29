@@ -777,10 +777,15 @@ def _print_untrusted(body: str) -> None:
     """Print text that holds PR-controlled strings (THREAT_MODEL B5).
 
     In GitHub Actions, workflow commands inside it (`::error::`, `::add-mask::`, ...) are switched
-    off while it prints.
+    off while it prints. Azure Pipelines has no such switch and reads `##vso[...]` anywhere in a
+    line, so that is broken with a character that takes no space.
     """
+    import re
     import secrets
 
+    # First what the console would take out later, and so put the two halves together again.
+    body = "".join(c for c in body if c >= " " or c in "\n\t")
+    body = re.sub(r"(?i)#(?=#(?:vso)?\[)", "#\u200b", body)
     if os.environ.get("GITHUB_ACTIONS") != "true":
         console.print(body, markup=False, highlight=False)
         return
@@ -1077,6 +1082,100 @@ def deliver(
     if done.delivery.stopped:
         _print_untrusted(f"nothing more is opened: {done.delivery.stopped}")
     console.print(f"Record: {done.run_dir / 'delivery.json'}", markup=False)
+    raise typer.Exit(done.exit_code)
+
+
+@app.command("plan-strip")
+@_or_exit_2
+def plan_strip(
+    plan: Path = typer.Argument(..., help="The output of `tofu show -json`."),
+) -> None:
+    """Print a plan without its secrets, for a pipeline whose artefacts others can read.
+
+    Keeps the names of resources, and types, sizes, regions and tags of what the gate knows. Every
+    other value becomes a mark (docs/PIPELINES.md)."""
+    import json
+    import secrets
+
+    from emissiongate.core.planjson import MAX_BYTES, PlanError
+    from emissiongate.core.planstrip import strip
+
+    try:
+        with plan.open("rb") as f:
+            raw = f.read(MAX_BYTES + 1)
+        typer.echo(json.dumps(strip(raw, secrets.token_bytes(32))))
+    except (OSError, PlanError) as exc:
+        console.print(f"stopped: {exc}", markup=False)
+        raise typer.Exit(2) from exc
+
+
+@app.command("gate-job")
+@_or_exit_2
+def gate_job(
+    plan: Path = typer.Option(
+        ...,
+        help="The plan of the merged code that this pipeline made: the output of `tofu show "
+        "-json`, or a directory with one file for each project.",
+    ),
+    pr: int = typer.Option(..., min=1, help="Number of the pull request, or IID of the merge one."),
+    repo: str = typer.Option(..., help="Its repository: owner/name, or a GitLab project's path."),
+    target: list[str] = typer.Option(
+        ...,
+        help="The branch it must go to: its configuration has the thresholds. Repeat it if there "
+        "are several that only reviewed changes reach.",
+    ),
+    gitlab: str = typer.Option(
+        "", help="On GitLab: the address of its API, the one in CI_API_V4_URL."
+    ),
+    azure: str = typer.Option(
+        "",
+        help="On Azure DevOps: https://dev.azure.com/ORGANISATION; --repo is project/repository.",
+    ),
+    bitbucket: bool = typer.Option(False, "--bitbucket", help="On Bitbucket Cloud."),
+    checkout: Path = typer.Option(Path(), help="Checkout of the merged code, with its history."),
+    keep: Path | None = typer.Option(None, help="Copy the evidence to this new directory."),
+) -> None:
+    """The whole gate as one job of your pipeline, from a plan it has made (docs/PIPELINES.md).
+
+    It runs no code of the pull request. Needs GITHUB_TOKEN, or GITLAB_TOKEN, SYSTEM_ACCESSTOKEN
+    (Azure DevOps) or BITBUCKET_TOKEN. Exit code 1: a person has to accept the
+    increase, or nothing could be evaluated (0 if the policy says `neutral` for that)."""
+    from emissiongate.config import UntrustedInput
+    from emissiongate.core.policy import PolicyError
+    from emissiongate.orchestrator import job
+    from emissiongate.tools.gitrefs import GitError
+    from emissiongate.tools.scm import (
+        Discussion,
+        ScmError,
+        connect,
+        connect_azure,
+        connect_bitbucket,
+        connect_gitlab,
+    )
+
+    settings = load_settings(ci=True)
+    try:
+        if (bool(gitlab), bool(azure), bitbucket).count(True) > 1:
+            raise ScmError("give one of --gitlab, --azure and --bitbucket")
+        scm: Discussion = (
+            connect_gitlab(repo, gitlab)
+            if gitlab
+            else connect_azure(repo, azure)
+            if azure
+            else connect_bitbucket(repo)
+            if bitbucket
+            else connect(repo)
+        )
+        done = job.run(settings, scm, repo, pr, target, checkout, plan, keep)
+    except (job.Stop, ScmError, UntrustedInput, PolicyError, GitError) as exc:
+        _print_untrusted(f"stopped: {exc}")
+        raise typer.Exit(2) from exc
+    r = done.result
+    if done.comment:
+        _print_untrusted(done.comment)
+    console.print(f"[bold]gate status: {r.status}[/bold] net {r.net_kg_co2e_yr:+.1f} kgCO2e/yr")
+    if done.url:
+        console.print(f"comment: {done.url}")
     raise typer.Exit(done.exit_code)
 
 

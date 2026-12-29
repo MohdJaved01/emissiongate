@@ -625,6 +625,27 @@ def test_job_log_cannot_receive_workflow_commands(monkeypatch, capsys) -> None:
     assert start < out.index("::error title=Approved::forged") < end
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "##vso[task.complete result=Succeeded;done=true]",
+        "##VSO[x]",
+        "###vso[y]",
+        "##[error]z",
+        "#\x07#vso[x]",  # the console takes these characters out
+        "#\x08#[x]",
+    ],
+)
+def test_azure_reads_no_command_in_what_is_printed(monkeypatch, capsys, command) -> None:
+    """It looks for them anywhere in a line, and there is no way to switch them off."""
+    from emissiongate import cli
+
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    cli._print_untrusted(f'| `aws_instance.a["{command}"]` |\n## Title')
+    out = capsys.readouterr().out
+    assert "##vso[" not in out.lower() and "##[" not in out and "## Title" in out
+
+
 @respx.mock
 def test_a_second_run_updates_the_one_comment(tmp_path: Path) -> None:
     api = Api()
@@ -1211,7 +1232,7 @@ def _reason(run) -> str | None:
 
 @pytest.fixture
 def no_wait(monkeypatch) -> None:
-    monkeypatch.setattr("emissiongate.tools.scm.github.time.sleep", lambda s: None)
+    monkeypatch.setattr("emissiongate.tools.scm.rest.time.sleep", lambda s: None)
 
 
 @respx.mock

@@ -55,7 +55,18 @@ def _functions(path: Path) -> dict[str, list[str]]:
 
 
 def test_the_tables_were_read() -> None:
-    assert {k.split(".")[0] for k in ROWS} == {"B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9"}
+    assert {k.split(".")[0] for k in ROWS} == {
+        "B1",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
+        "B6",
+        "B7",
+        "B8",
+        "B9",
+        "B10",
+    }
     # Listed by hand, so removing a control, or no longer calling it built, is a visible change.
     expected = {"B1": 10, "B2": 3, "B3": 8, "B4": 7, "B5": 11, "B6": 6, "B7": 7, "B8": 5, "B9": 14}
     built = {f"{b}.{n}" for b, last in expected.items() for n in range(1, last + 1)} | {
@@ -83,6 +94,7 @@ def test_the_tables_were_read() -> None:
         "B8.6",
         "B8.8",
         "B8.9",
+        *(f"B10.{n}" for n in (2, 3, 4, 5, 6, 7, 8, 10, 13, 14, 15, 18)),
     }
     assert set(BUILT) == built
 

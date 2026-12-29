@@ -19,14 +19,16 @@ _MD = re.compile(r"([\\`*_{}\[\]()#+!|~])")
 # Whatever stands before them: GitHub links `0https://x`, and `www.` after an underscore.
 _SCHEME = re.compile(r":(?=//)")
 _WWW = re.compile(r"(?i)www\.")
-# GitHub links `GH-1` like `#1`, also when the `-` is escaped.
-_ISSUE = re.compile(r"(?i)(?:#|GH-)(?=\d)")
+# GitHub links `GH-1` like `#1`, also when the `-` is escaped. GitLab has `GL-1`, and also links
+# `!1`, `&1`, `~name`, `%name` and `^alert#1` (ADR-0072).
+_ISSUE = re.compile(r"(?i)(?:#|G[HL]-|!|&(?:amp;)?)(?=\d)|[~%](?=[\w\"&])")
 _FORMATS = {
     "instance_type": re.compile(NODE_TYPE),
     "region": re.compile(r"[a-z]{2}(?:-[a-z]+)+-\d{1,2}"),
     "number": re.compile(r"\d{1,9}(?:\.\d{1,6})?"),
     "volume_type": re.compile(r"[a-z0-9]{2,12}"),
-    "login": re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}"),
+    # GitLab's can have dots and underscores, and are longer than GitHub's.
+    "login": re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|[._-](?=[A-Za-z0-9])){0,254}"),
 }
 INVALID = "(invalid value)"
 EMPTY = "(empty)"

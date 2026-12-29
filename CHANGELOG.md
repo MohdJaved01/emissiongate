@@ -4,6 +4,20 @@ What changes for people who use EmissionGate. Versions follow [semantic versioni
 before 1.0 a minor version may break things, and says so here. A release cannot be made without a section
 in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
+## [Unreleased]
+
+### Added
+
+- **GitLab and Jenkins**, as a first version: `emissiongate gate-job` is the whole gate in one job. It reads the plan that your pipeline has made, writes the comment and passes or fails. There is a [template for GitLab](examples/gitlab/templates/gate.yml) and a [shared library for Jenkins](examples/jenkins). Nobody has tried them on a real server yet ([PIPELINES.md](docs/PIPELINES.md)).
+- **Azure DevOps and Bitbucket Cloud**, in the same way, with a [template](examples/azure-devops/gate.yml) and an [example](examples/bitbucket/bitbucket-pipelines.yml). Only people whom your policy names can accept an increase there.
+- **`emissiongate plan-strip`** prints a plan without its secrets, for pipelines where others can download what a job leaves for the next. The gate reads it like the plan itself.
+- With `EG_GITHUB_APP_ID`, the gate updates its own comment when its token is from a GitHub App of yours. Until now it wrote a new one each time.
+
+### Changed
+
+- The examples no longer show the plan in the job's log, which can have secrets. **If you copied one, add `> /dev/null` to its `tofu plan`** ([PLAN_JSON.md](docs/PLAN_JSON.md)).
+- `users` in a policy may have a `.` in the name, as on GitLab.
+
 ## [0.8.0]
 
 ### Added

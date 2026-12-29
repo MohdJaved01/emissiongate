@@ -151,6 +151,7 @@ Boxes are ticked only when an item is complete. Partial work is listed here.
 | E9 | everything (ADR-0060 to ADR-0063), 28 Dec, released as 0.7.0: budgets with load tests, GitHub's limits and failures, codes for reasons, logs, OpenTelemetry spans as a file, runbooks, files of the version before | runbooks not yet tried in a real incident; the pilot (E10) will show |
 | E10 | everything that can be built (ADR-0064 to ADR-0066), 29 Dec, released as 0.7.1: docs site, example repositories, pilot guide with `evidence summary`, go/no-go | the pilot itself, and what [is missing for 1.0](#where-we-stand) |
 | E11 | everything that can be built (ADR-0067 to ADR-0071), 29 Dec, released as 0.8.0: the sweep on a customer's plan, metrics and prices; loads from CloudWatch and Prometheus, also for the gate; pull requests after an approval, `sync-feedback`; `--resume`; a schedule in GitHub Actions; a company's model endpoint; the bake-off | for the owner: a run on real data with a labelled sample, the example role in IAM Access Analyzer, the scheduled workflow and `deliver` on a real repository, and the bake-off with Ollama |
+| E12 | the gate for other platforms (ADR-0072, ADR-0073), 29 Dec, not released yet: one job for GitLab, Jenkins, Azure DevOps and Bitbucket Cloud; `plan-strip` | a trial on a real server of each. The GitHub App, the run task and a hosted service are not built unless a pilot needs them |
 
 Behaviour changes in E1: a PR whose plan has resource changes but none carbon-relevant now gets a comment
 stating coverage (before, no comment); an acknowledgement is the label plus a pull-request review on the
@@ -608,13 +609,17 @@ behave as documented; the runbooks are reviewed.
 **Done when:** a pilot runs the sweep on real data in a non-production account; precision is measured
 against a human-labelled sample; no PR touches a protected resource; no role has a mutating permission.
 
-## E12 — More platforms; optional GitHub App or hosted service (2.0)  `[ ]`
+## E12 — More platforms; optional GitHub App or hosted service (2.0)  `[~]`
 
-- [ ] **Other CI platforms.** A GitLab CI/CD component, an Azure DevOps extension, a Bitbucket Pipe and a
+- [x] **Other CI platforms.** A GitLab CI/CD component, an Azure DevOps extension, a Bitbucket Pipe and a
   Jenkins shared library. Each is a thin wrapper over the image plus an SCM adapter.
+  *(29 Dec, ADR-0072 and ADR-0073: [one job that reads a plan](PIPELINES.md), with a template or example for each. On Azure DevOps and
+  Bitbucket only named people can accept. Nobody has tried any of it on a real server.)*
 - [ ] **Self-hosted GitHub App.** Webhook signature verification, installation tokens, the private key in
   KMS or a secret manager, organisation-wide policy, check runs. It supersedes ADR-0009.
-- [ ] **Terraform Cloud and Enterprise run task.** It needs an HTTPS endpoint, so it comes with the App.
+  *(29 Dec, decided by the maintainer: not built. It needs a web server, which ADR-0009 rules out, and the Action works
+  across an organisation without one. A pilot that needs it can reopen this.)*
+- [ ] **Terraform Cloud and Enterprise run task.** It needs an HTTPS endpoint, so it comes with the App. *(29 Dec: not built, for the same reason.)*
 - [ ] **Vendor-hosted service.** Only on pilot evidence, and only with:
   - tenant isolation and data residency;
   - SOC 2 Type II or ISO 27001;

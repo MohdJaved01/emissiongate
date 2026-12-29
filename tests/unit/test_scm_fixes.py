@@ -22,7 +22,7 @@ SHA = "a" * 40
 
 @pytest.fixture
 def host(monkeypatch: pytest.MonkeyPatch) -> GitHubFixes:
-    monkeypatch.setattr("emissiongate.tools.scm.github.time.sleep", lambda s: None)
+    monkeypatch.setattr("emissiongate.tools.scm.rest.time.sleep", lambda s: None)
     return GitHubFixes("synthetic-token", REPO)
 
 

@@ -34,6 +34,7 @@ tofu plan -out=plan.bin && tofu show -json plan.bin > plan.json
 
 - **The file holds secrets in plain text**: passwords, keys and variables, also those marked sensitive.
   Read it in the job that made it. Do not upload it, commit it or print it.
+- **The job's log is as readable as the repository**, and `tofu plan` prints there what no provider has marked as sensitive. So our examples add `> /dev/null`. Errors are still shown, and they can quote a value.
 - Write it **outside any git checkout**, for example to a temporary directory. With `--ci` the gate
   refuses one inside a checkout, because a pull request could have committed it.
 - **If one project's plan fails, stop the job.** The gate sees only the files in the directory, and cannot know that one is missing.
@@ -82,7 +83,7 @@ For several projects, write one file for each and give the directory. `set -e` s
           set -e
           mkdir "$RUNNER_TEMP/plans"
           for dir in network app; do
-            (cd "$dir" && tofu init -input=false && tofu plan -input=false -lock=false -out="$RUNNER_TEMP/plan.bin")
+            (cd "$dir" && tofu init -input=false && tofu plan -input=false -lock=false -out="$RUNNER_TEMP/plan.bin" > /dev/null)
             (cd "$dir" && tofu show -json "$RUNNER_TEMP/plan.bin" > "$RUNNER_TEMP/plans/$dir.json")
           done
 ```
@@ -90,6 +91,10 @@ For several projects, write one file for each and give the directory. `set -e` s
 The publish workflow waits for a workflow named `emissiongate-gate` in the file `emissiongate-gate.yml`. For
 a job in another workflow, change both in `emissiongate-publish.yml`. A fork's pull request is
 skipped, so a required check stays pending there and a maintainer has to decide.
+
+## GitLab, Jenkins, Azure DevOps and Bitbucket
+
+They have [a page of their own](PIPELINES.md).
 
 ## Other platforms
 
@@ -157,7 +162,7 @@ GitHub Actions:
 
 ```bash
 mkdir "$RUNNER_TEMP/plans"
-terramate run --changed -- tofu plan -input=false -out=out.otplan
+terramate run --changed -- tofu plan -input=false -out=out.otplan > /dev/null
 terramate run --changed -- bash -c 'name="${PWD#"$GITHUB_WORKSPACE"/}"; tofu show -json out.otplan > "$RUNNER_TEMP/plans/${name//\//-}.json"'
 ```
 
