@@ -170,10 +170,14 @@ def _unclear_tags(values: dict, raw: dict, unknown: dict, defaults: bool) -> fro
     return frozenset("*" if k is None else str(k) for k, v in pairs if k is None or v is None)
 
 
+def tags_of(i: planjson.Instance, defaults: bool) -> TagSet:
+    return _tags(i.values), _unclear_tags(i.values, i.raw, i.unknown, defaults)
+
+
 def _template_tags(i: planjson.Instance, defaults: bool) -> list[TagSet]:
     """The tags of a launch template, and those it gives to what it starts."""
     key = "tag_specifications"
-    out = [(_tags(i.values), _unclear_tags(i.values, i.raw, i.unknown, defaults))]
+    out = [tags_of(i, defaults)]
     given, raw, later = i.values.get(key), i.raw.get(key), i.unknown.get(key)
     if given is None and raw is None and key in i.values:
         return out

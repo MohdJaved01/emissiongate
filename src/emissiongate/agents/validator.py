@@ -15,6 +15,7 @@ from emissiongate.agents import diff_collector
 from emissiongate.agents.context import RunContext
 from emissiongate.contracts import (
     Candidate,
+    DataOrigin,
     PatchDecision,
     PlanResult,
     PullRequestDraft,
@@ -274,7 +275,7 @@ def validate(
 
 
 def draft(
-    candidate: Candidate, validation: Validation, title: str, body_md: str
+    candidate: Candidate, validation: Validation, title: str, body_md: str, origin: DataOrigin
 ) -> PullRequestDraft:
     return PullRequestDraft(
         candidate_id=candidate.candidate_id,
@@ -282,6 +283,10 @@ def draft(
         title=title,
         body_md=body_md,
         files=validation.files,
-        labels=["emissiongate", f"eg/{candidate.intervention}", "synthetic"],
+        labels=[
+            "emissiongate",
+            f"eg/{candidate.intervention}",
+            *(["synthetic"] if origin == "synthetic" else []),
+        ],
         status="drafted" if validation.ok else "escalated",
     )

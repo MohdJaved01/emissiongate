@@ -47,6 +47,11 @@ class Prices(Frozen):
     def gb_month(self, region: str, volume_type: str) -> float | None:
         return self._find(self.storage_usd_per_gb_month, region, volume_type)
 
+    def may_offer(self, region: str, instance_type: str) -> bool:
+        """False if the list has every type of the region, and not this one: AWS does not offer it
+        there. A bill has only the types that are used, so it cannot tell."""
+        return self.source == "billing" or self.hour(region, instance_type) is not None
+
     def of(self, types: set[tuple[str, str]], volumes: set[tuple[str, str]]) -> Prices:
         """Only the prices of these (region, name) pairs, for the record of a run."""
         tables: list[dict[str, dict[str, float]]] = [{}, {}]

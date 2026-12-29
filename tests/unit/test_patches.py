@@ -139,7 +139,7 @@ def test_params_outside_allowed_values_are_rejected() -> None:
         default_params={"target_instance_type": "m7g.2xlarge"},
         kg_co2e_saved_yr=1.0,
         kwh_saved_yr=1.0,
-        usd_synthetic_saved_yr=1.0,
+        usd_saved_yr=1.0,
         rank_carbon=1,
         rank_cost=1,
         confidence="high",

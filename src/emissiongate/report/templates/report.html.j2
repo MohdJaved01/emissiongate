@@ -36,13 +36,13 @@
 <body>
 <main>
 <h1>EmissionGate run report</h1>
-<p class="sub">Run <code>{{ m.run_id }}</code> · mode <b>{{ m.mode }}</b> · seed {{ m.seed }} ·
+<p class="sub">Run <code>{{ m.run_id }}</code> · mode <b>{{ m.mode }}</b>{% if m.data_origin == "synthetic" %} · seed {{ m.seed }}{% endif %} ·
   approved by <b>{{ m.approved_by }}</b> (Gate 1) · final state <b>{{ m.final_state }}</b></p>
-<p class="banner"><b>All data is synthetic.</b> Figures are annual, location-based Scope 2 estimates
+<p class="banner"><b>{% if m.data_origin == "synthetic" %}All data is synthetic.{% else %}Customer data.{% endif %}</b> Figures are annual, location-based Scope 2 estimates
   computed by the deterministic core from Cloud Carbon Footprint coefficients
   (<code>{{ m.factors_version[:12] }}</code>), methodology {{ m.methodology_version }}; resource totals use grid tier <code>annual</code>,
   and any other tier is named on the row that uses it. Nothing was applied:
-  fixes are delivered as pull-request drafts for a human to review.{% if llm_note %} {{ llm_note }}{% endif %}</p>
+  fixes are delivered as pull-request drafts for a human to review.{% for n in m.notes %} {{ n }}.{% endfor %}{% if llm_note %} {{ llm_note }}{% endif %}</p>
 
 <div class="tiles">
   <div class="tile"><b>{{ totals.estate_kg | kg }}</b><span>kgCO2e/yr in scope ({{ records | length }} resources)</span></div>
@@ -66,12 +66,12 @@
 </table></div>
 
 <h2>Ranked by carbon, cost alongside</h2>
-<p class="muted">Every option the policy allowed and the core valued. Carbon rank decides the order; synthetic cost is shown, never used to rank (ADR-0010).</p>
+<p class="muted">Every option the policy allowed and the core valued. Carbon rank decides the order; cost is shown, never used to rank (ADR-0010).</p>
 <div class="scroll"><table>
-<tr><th class="n">Carbon rank</th><th class="n">Cost rank</th><th>Option</th><th>Grid tier</th><th class="n">Ledger</th><th class="n">kgCO2e/yr saved</th><th class="n">kWh/yr saved</th><th class="n">USD/yr saved (synthetic)</th><th>Outcome</th></tr>
+<tr><th class="n">Carbon rank</th><th class="n">Cost rank</th><th>Option</th><th>Grid tier</th><th class="n">Ledger</th><th class="n">kgCO2e/yr saved</th><th class="n">kWh/yr saved</th><th class="n">USD/yr saved{% if m.price_source %} ({{ m.price_source }}){% endif %}</th><th>Outcome</th></tr>
 {% for row in ranking %}
 <tr><td class="n">{{ row.rank_carbon }}</td><td class="n">{{ row.rank_cost }}</td><td><code>{{ row.cid }}</code></td><td>{{ row.tiers }}</td><td class="n">#{{ row.event }}</td>
-<td class="n">{{ (0 - published_delta(row.v.kg_co2e_before_yr, row.v.kg_co2e_after_yr)) | kg }}</td><td class="n">{{ row.v.kwh_saved_yr | kg }}</td><td class="n">{{ row.v.usd_synthetic_saved_yr | usd }}</td>
+<td class="n">{{ (0 - published_delta(row.v.kg_co2e_before_yr, row.v.kg_co2e_after_yr)) | kg }}</td><td class="n">{{ row.v.kwh_saved_yr | kg }}</td><td class="n">{% if row.v.usd_saved_yr is none %}unknown{% else %}{{ row.v.usd_saved_yr | usd }}{% endif %}</td>
 <td>{{ row.outcome }}</td></tr>
 {% endfor %}
 </table></div>
@@ -86,6 +86,16 @@
 <tr><td><code>{{ rid }}</code></td><td><span class="tag">no action</span></td><td>{{ reasons | join("; ") }}</td><td></td></tr>
 {% endfor %}
 </table></div>
+
+{% if skipped %}
+<h2>Without a figure</h2>
+<div class="scroll"><table>
+<tr><th>Resource</th><th>Why</th></tr>
+{% for rid, why in skipped %}
+<tr><td><code>{{ rid }}</code></td><td>{{ why }}</td></tr>
+{% endfor %}
+</table></div>
+{% endif %}
 
 <h2>Pull-request drafts</h2>
 <div class="scroll"><table>
@@ -115,6 +125,7 @@
 <p class="muted">LLM: {{ m.llm.calls }} calls, {{ m.llm.prompt_tokens }} prompt + {{ m.llm.completion_tokens }} completion tokens, {{ m.llm.fallbacks }} fallbacks{% if m.models %} · models {% for k, val in m.models | dictsort %}{{ k }}=<code>{{ val }}</code> {% endfor %}{% endif %}.
   Tool calls: {{ ledger.tool_calls }} · ledger events: {{ ledger.events }} · repair attempts: {{ m.repair_attempts }} · first-attempt plan success: {{ m.first_attempt_plan_success | pct }}{% if m.tofu_version %} · {{ m.tofu_version }}{% endif %}.</p>
 
+{% if m.data_origin == "synthetic" %}
 <h2>Reconciliation</h2>
 <p class="muted">Bottom-up annual figures ÷ 12 compared with CCFT-shaped monthly totals. <b>In this synthetic project the CCFT totals are generated with a seeded bias</b> to exercise the code path; they are not an independent check (METHODOLOGY §4). With real data, CCFT Data Exports give the independent, audited total.</p>
 <div class="scroll"><table>
@@ -123,6 +134,7 @@
 <tr><td>{{ row.region }}</td><td class="n">{{ row.bottom_up | kg }}</td><td class="n">{{ row.ccft | kg }}</td><td class="n">{{ row.variance | signed }}%</td></tr>
 {% endfor %}
 </table></div>
+{% endif %}
 
 <footer>
   EmissionGate · coefficients: Cloud Carbon Footprint (Apache-2.0) commit <code>{{ m.factors_version }}</code> ·

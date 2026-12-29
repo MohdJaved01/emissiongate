@@ -195,7 +195,7 @@ def _row(
         return without("not_deployed")
     series, problem = None, None
     try:
-        series = metrics.load(data_dir / "metrics", machine.telemetry, synthetic_only=False)
+        series = metrics.load(data_dir / "metrics", machine.telemetry)
         gpus = factors.instance(machine.instance_type).value.gpu_count
         if series and series["running"] is not None and gpus and series["gpu"] is None:
             problem = "no gpu series, and the type has a GPU"

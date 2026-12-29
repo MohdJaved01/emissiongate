@@ -56,7 +56,7 @@ def _candidate(resource_id: str = "web") -> Candidate:
         default_params={"target_instance_type": "m7g.large"},
         kg_co2e_saved_yr=1.0,
         kwh_saved_yr=1.0,
-        usd_synthetic_saved_yr=1.0,
+        usd_saved_yr=1.0,
         rank_carbon=1,
         rank_cost=1,
         confidence="high",
@@ -176,7 +176,7 @@ def _body(narrative: str, risks: list[str], source: str) -> str:
         active_hour_share=None,
     )  # fmt: skip
     value = SimpleNamespace(
-        kg_co2e_before_yr=2.0, kg_co2e_after_yr=1.0, kwh_saved_yr=1.0, usd_synthetic_saved_yr=1.0,
+        kg_co2e_before_yr=2.0, kg_co2e_after_yr=1.0, kwh_saved_yr=1.0, usd_saved_yr=1.0,
         confidence="high", notes=(), provenance=(),
     )  # fmt: skip
     resource = Resource(
@@ -191,6 +191,8 @@ def _body(narrative: str, risks: list[str], source: str) -> str:
         "pr_body.md.j2",
         title="Move web to Graviton",
         mode="local",
+        origin="customer",
+        cost="unknown",
         run_id="r",
         v=value,
         change="c",

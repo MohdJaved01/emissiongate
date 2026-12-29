@@ -12,7 +12,6 @@ stays in the job log.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 import tempfile
@@ -21,7 +20,7 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from itertools import batched
 from pathlib import Path
 from typing import Any
@@ -64,7 +63,6 @@ from emissiongate.core import (
     safety,
     targets,
 )
-from emissiongate.core import prices as price_file
 from emissiongate.core import projection as pj
 from emissiongate.core.consumer import ConfigError
 from emissiongate.core.factors import FACTORS_FILE, Factors
@@ -77,7 +75,7 @@ from emissiongate.core.projects import Project
 from emissiongate.core.regions import REGION_TIME_ZONES
 from emissiongate.core.utilisation import summarise
 from emissiongate.core.verdict import conclusion
-from emissiongate.orchestrator import evidence
+from emissiongate.orchestrator import evidence, pricing
 from emissiongate.orchestrator.acceptance import accept
 from emissiongate.orchestrator.budget import Budget, BudgetExceeded
 from emissiongate.orchestrator.configuration import trusted_settings, unread
@@ -367,10 +365,9 @@ def _unfit(c: _Ctx, tel: dict, types: set[str | None]) -> str | None:
         return None
     if tel["gpu"] is None and any(c.factors.instance(t).value.gpu_count for t in gpus):
         return "has no gpu series, and the type has a GPU"
-    end = tel["start"] + timedelta(hours=len(tel["cpu"]))
     days = int(c.policy.thresholds["lookback_days"])
-    if not tel["synthetic"] and end < c.now - timedelta(days=days):  # the demo's clock is made up
-        return f"ends on {end:%Y-%m-%d}, more than {days} days ago"
+    if metrics.too_old(tel, c.now, days):
+        return f"ends on {metrics.end(tel):%Y-%m-%d}, more than {days} days ago"
     return None
 
 
@@ -381,7 +378,7 @@ def _observed(c: _Ctx, data_dir: Path, unit: Unit, types: set[str | None]) -> pj
         return None
     tel, problem = None, None
     try:
-        tel = metrics.load(data_dir / "metrics", rid, synthetic_only=False)
+        tel = metrics.load(data_dir / "metrics", rid)
         if tel and c.origin and tel["synthetic"] is not (c.origin == "synthetic"):
             is_what = "synthetic" if tel["synthetic"] else "not synthetic"
             tel, problem = None, f"{rid}.json says it is {is_what}, the workflow says {c.origin}"
@@ -421,34 +418,6 @@ def _observed(c: _Ctx, data_dir: Path, unit: Unit, types: set[str | None]) -> pj
     if not util.sufficient or util.cpu_avg is None:
         return None
     return pj.Observed(util.cpu_avg, util.gpu_avg, util.cpu_p95)
-
-
-def _prices(data_dir: Path, ledger: Ledger) -> tuple[Prices | None, str | None]:
-    """(prices, what is wrong with them). The customer's file comes before the demo's. One that
-    cannot be used leaves the cost unknown and says so; carbon does not depend on it (ADR-0029)."""
-    own, demo = data_dir / price_file.FILE, data_dir / price_file.SYNTHETIC_FILE
-    path = next((p for p in (own, demo) if p.exists()), None)
-    prices, problem, data = None, None, b""
-    if path is not None:
-        try:
-            data = path.read_bytes()
-            prices = price_file.parse(json.loads(data), is_synthetic=path == demo)
-        except (OSError, ValueError, RecursionError) as exc:
-            problem = f"{path.name} cannot be used, so the cost is unknown ({str(exc)[:200]})"
-    ledger.append(
-        state=STATE,
-        kind="tool_call",
-        agent="diff_collector",
-        tool="prices.load",
-        detail={
-            "found": path is not None,
-            "sha256": hashlib.sha256(data).hexdigest() if data else None,
-            "source": prices.source if prices else None,
-            "as_of": prices.as_of if prices else None,
-            "problem": problem,
-        },
-    )
-    return prices, problem
 
 
 def _solve_u(factors: Factors, state: pj.UnitState, kg_target: float, u_gpu: float | None) -> float:
@@ -625,7 +594,7 @@ class Gate:
         s, policy, config_sources = self._trusted_settings(tmp, ledger)
         tracker = Tracker(s.country_iso)
         tracker.start()
-        prices, price_problem = _prices(s.data_dir, ledger)
+        prices, price_problem = pricing.load(s.data_dir, ledger, STATE, "diff_collector")
         c = _Ctx(
             ledger=ledger,
             budget=Budget(policy.ceilings),

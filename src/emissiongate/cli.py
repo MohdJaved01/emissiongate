@@ -358,7 +358,7 @@ def estate(
     out: Path | None = typer.Option(None, help="Data directory (default: data/)."),
     terraform_out: Path | None = typer.Option(None, help="Terraform directory (EG_ESTATE_DIR)."),
     telemetry_only: bool = typer.Option(
-        False, "--telemetry-only", help="CUR, metrics and prices only; no Terraform (gate CI)."
+        False, "--telemetry-only", help="Metrics and prices only; no Terraform (gate CI)."
     ),
 ) -> None:
     """Generate the synthetic estate, telemetry and ground truth (all synthetic)."""
@@ -423,6 +423,10 @@ def _approver() -> str:
     return os.environ.get("USER") or os.environ.get("USERNAME") or "unknown-human"
 
 
+def _usd(value: float | None) -> str:
+    return "unknown" if value is None else f"{value:,.0f}"
+
+
 def _f(value: float, digits: int = 1) -> str:
     text = f"{value:,.{digits}f}"
     return text.lstrip("-") if float(text.replace(",", "")) == 0 else text
@@ -437,7 +441,7 @@ def _progress(kind: str, data: dict) -> None:
         console.print(f"[dim]state {data['from']} -> {data['to']}[/dim]")
     elif kind == "collected" and data["skipped"]:
         for rid, why in data["skipped"]:
-            console.print(f"[yellow]skipped[/yellow] {rid}: {why}")
+            console.print(f"[yellow]skipped[/yellow] {escape(rid)}: {escape(why)}")
     elif kind == "quantified":
         facts = {f.resource.resource_id: f.resource for f in data["facts"]}
         t = Table(title="Quantifier: kgCO2e per resource (deterministic core, annual tier)")
@@ -464,12 +468,12 @@ def _progress(kind: str, data: dict) -> None:
     elif kind == "ranked":
         s = data["strategy"]
         t = Table(title="Ranked by carbon (cost shown, never used to rank)")
-        for col in ("carbon", "cost", "option", "kgCO2e/yr saved", "USD/yr saved (synthetic)"):
+        for col in ("carbon", "cost", "option", "kgCO2e/yr saved", "USD/yr saved"):
             t.add_column(col, justify="right" if col != "option" else "left")
         for cid, (rc, rcost) in sorted(s.ranks_all.items(), key=lambda kv: kv[1][0]):
             v = s.valuations[cid]
             saved = -published_delta(v.kg_co2e_before_yr, v.kg_co2e_after_yr)
-            t.add_row(str(rc), str(rcost), cid, _f(saved), f"{v.usd_synthetic_saved_yr:,.0f}")
+            t.add_row(str(rc), str(rcost), cid, _f(saved), _usd(v.usd_saved_yr))
         console.print(t)
         for a in s.advisories:
             colour = "red" if a.kind == "guardrail" else "yellow"
@@ -503,6 +507,12 @@ def run(
     seed: int = typer.Option(42),
     approve: bool = typer.Option(False, "--approve", help="Gate 1: approve scope and budget."),
     inject: list[str] = typer.Option([], help="Failure injection: bad-param (repeatable)."),
+    plan_json: Path | None = typer.Option(
+        None,
+        "--plan-json",
+        help="Your own infrastructure: a plan of the default branch, made against real state "
+        "(docs/SWEEP.md). It holds secrets. Without it, the demo's code is planned.",
+    ),
 ) -> None:
     """Sweep the estate: quantify, rank, render, validate, draft PRs."""
     from emissiongate.orchestrator.machine import Machine
@@ -511,12 +521,16 @@ def run(
     if mode == "live":
         console.print("[red]Live mode (real PRs) is designed, not built in this submission.[/red]")
         raise typer.Exit(2)
-    if not (settings.data_dir / "cur" / "usage.parquet").exists():
+    if plan_json is not None and settings.data_origin is None:
+        console.print("Say whose data this is: EG_DATA_ORIGIN=customer, or synthetic.")
+        raise typer.Exit(2)
+    if plan_json is None and not (settings.data_dir / "ground_truth.json").exists():
         console.print("No estate found: run `emissiongate estate --seed 42` first.")
         raise typer.Exit(1)
     ceilings = settings.policy()["ceilings"]
     console.print(
-        f"[bold]Scope[/bold]: estate {settings.estate_dir} (synthetic, seed {seed}), mode {mode}; "
+        f"[bold]Scope[/bold]: estate {settings.estate_dir} "
+        f"({'its plan' if plan_json else f'synthetic, seed {seed}'}), mode {mode}; "
         f"budget: {ceilings['max_prs_per_run']} PRs, "
         f"{ceilings['max_llm_calls_per_run']} LLM calls, "
         f"{ceilings['max_tokens_per_run']} tokens, {ceilings['max_repair_attempts']} repairs, "
@@ -542,6 +556,7 @@ def run(
         llm=llm,
         llm_note=note if mode == "local" else None,
         progress=_progress,
+        plan=plan_json,
     ).run()
     m = result.manifest
     console.print(

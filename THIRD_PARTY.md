@@ -45,7 +45,6 @@ one's source and all their notices are in [`third_party/go-notices.txt`](third_p
 |---|---|
 | duckdb | MIT |
 | pandas | BSD-3-Clause |
-| pyarrow | Apache-2.0 |
 | pydantic | MIT |
 | PyYAML | MIT |
 | typer | MIT |

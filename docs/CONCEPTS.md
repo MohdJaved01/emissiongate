@@ -74,4 +74,4 @@ A pull request can contain anything, so the part that reads its code has no toke
 
 ## The sweep
 
-The same engine can also look for waste in infrastructure that already runs, and draft the fix. So far it works on made-up data only, and these pages are about the gate. [What is planned](ENTERPRISE_READINESS.md).
+The same engine can also look for waste in infrastructure that already runs, and draft the fix. It is a first version that opens no pull requests yet, and these pages are about the gate. [What is planned](ENTERPRISE_READINESS.md).

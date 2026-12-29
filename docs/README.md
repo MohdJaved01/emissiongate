@@ -36,5 +36,5 @@ that your own pipeline made, and posts one comment and one check. It runs in you
 
 **Take part**
 
-- [The sweep](SWEEP.md), the other mode, on made-up data
+- [The sweep](SWEEP.md), the other mode, a first version
 - [Contributing](../CONTRIBUTING.md) · [Developing](DEVELOPING.md) · [Changelog](../CHANGELOG.md) · [Get help](../SUPPORT.md) · [Report a vulnerability](../SECURITY.md)

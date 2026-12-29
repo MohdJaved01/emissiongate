@@ -25,14 +25,15 @@ Three facts speak against that:
 - **What only the bill or the store knows** is in the metrics file, if the customer writes it there: how much a bucket stores in each class, and for how many days a volume has not been attached. Without it there is no suggestion.
 - **The demo takes the same way.** The generator's code is planned offline, as the gate does it. There is one path, and the seed-42 score tests it.
 - **The window ends where the data ends.** Data that is older than the look-back period is refused, unless it is synthetic.
-- **Every record has its data origin**, and the constant `synthetic` in the contract goes.
-- **A resource that is not certain is listed, and gets no pull request**: its address or its code is not clear, two resources share a name in the metrics, or it is in a module from outside the repository.
+- **Every run says whose data it is**, in its ledger, its manifest, its report and each draft (`EG_DATA_ORIGIN`, which a run with a plan must set). Metrics that say otherwise are refused. The constant `synthetic` in the contract goes.
+- **A resource that is not certain is listed, and gets no pull request**: its address or its code is not clear, two resources share a name in the metrics, or the plan has a change to it that was not applied, so its code is not what runs. For now this includes everything in a module, because the metrics have only a name.
 
 ## Consequences
 
 - The sweep's inventory has only what is in the code of the project that was planned. What runs without code is not seen. It could not get a pull request either.
 - The plan has secrets in plain text. The rules of [PLAN_JSON.md](../PLAN_JSON.md) hold here too, and nothing from inside it gets into the ledger except what a figure needs.
 - `tools/cur.py` and the demo's billing file go. `emissiongate prices --billing` still reads the Cost and Usage Report.
+- A fix is only drafted if the code can be planned offline with the providers of the mirror. Otherwise the report has the figures and says why there is no fix.
 - FOCUS is not needed for a figure. It could later give prices, as the report does now.
 
 ## Alternatives

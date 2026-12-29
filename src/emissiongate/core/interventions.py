@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from emissiongate.contracts import (
@@ -22,6 +23,7 @@ from emissiongate.contracts import (
 from emissiongate.core import energy, targets
 from emissiongate.core.factors import Factors
 from emissiongate.core.grid import GridSnapshot
+from emissiongate.core.prices import Prices
 from emissiongate.core.regions import region_time_zone
 
 HOURS_PER_YEAR = 8760.0
@@ -32,43 +34,13 @@ DAY_NAMES = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 
 
 @dataclass(frozen=True)
-class Prices:
-    """Synthetic list prices from the estate generator (labelled synthetic everywhere)."""
-
-    instance_usd_per_hour: dict[str, float]
-    storage_usd_per_gb_month: dict[str, float]
-
-    @classmethod
-    def from_doc(cls, doc: dict) -> Prices:
-        if doc.get("synthetic") is not True:
-            raise ValueError("prices file must be labelled synthetic")
-        return cls(
-            dict(doc["instance_usd_per_hour_synthetic"]),
-            dict(doc["storage_usd_per_gb_month_synthetic"]),
-        )
-
-    def has_instance(self, instance_type: str) -> bool:
-        """The sweep values cost with every saving, so it proposes only a type with a price."""
-        return instance_type in self.instance_usd_per_hour
-
-    def instance(self, instance_type: str) -> float:
-        if instance_type not in self.instance_usd_per_hour:
-            raise KeyError(f"no synthetic price for {instance_type}")
-        return self.instance_usd_per_hour[instance_type]
-
-    def storage(self, storage_class: str) -> float:
-        if storage_class not in self.storage_usd_per_gb_month:
-            raise KeyError(f"no synthetic price for storage class {storage_class}")
-        return self.storage_usd_per_gb_month[storage_class]
-
-
-@dataclass(frozen=True)
 class ResourceFacts:
     resource: Resource
     util: Utilisation
     instance_hours_yr: float | None = None  # compute only: instance-hours per year
-    cost_usd_synthetic_yr: float = 0.0
-    meta: dict = field(default_factory=dict)  # attached, unattached_days, lifecycle, schedules
+    meta: dict = field(default_factory=dict)  # unattached_days, lifecycle, schedules
+    # Every set of tags that a guardrail must allow, each with the keys of those that are not clear.
+    tag_sets: tuple[tuple[dict[str, str], frozenset[str]], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -89,7 +61,7 @@ class Valuation:
     params: dict[str, str]
     kwh_saved_yr: float
     kg_co2e_saved_yr: float
-    usd_synthetic_saved_yr: float
+    usd_saved_yr: float | None  # None: a price is not known
     kg_co2e_before_yr: float
     kg_co2e_after_yr: float
     confidence: str
@@ -152,8 +124,31 @@ def footprint(facts: ResourceFacts, factors: Factors) -> Footprint:
 # ---- rightsize and graviton ---------------------------------------------------------------------
 
 
+def _saved(
+    prices: Prices | None,
+    unit: Literal["hour", "gb_month"],
+    region: str,
+    amount: float,
+    old: str,
+    new: str | None = None,
+) -> float | None:
+    """What a year costs less: `amount` at the price of `old`, less that of `new` if something still
+    runs. None if a price is not known: cost decides nothing, and is never guessed (ADR-0029)."""
+    if prices is None:
+        return None
+    find = prices.hour if unit == "hour" else prices.gb_month
+    found = [find(region, name) for name in (old, new) if name is not None]
+    if None in found:
+        return None
+    return amount * (found[0] - (found[1] if new is not None else 0.0))  # type: ignore[operator]
+
+
+def _offered(prices: Prices | None, region: str, instance_type: str) -> bool:
+    return prices is None or prices.may_offer(region, instance_type)
+
+
 def rightsize_options(
-    facts: ResourceFacts, factors: Factors, prices: Prices, max_p95: float
+    facts: ResourceFacts, factors: Factors, prices: Prices | None, max_p95: float
 ) -> list[str]:
     r = facts.resource
     if r.kind not in ("ec2_asg", "rds") or not r.instance_type or not facts.util.sufficient:
@@ -164,7 +159,7 @@ def rightsize_options(
     allowed = []
     for s in targets.smaller_sizes(factors, spec):
         projected_p95 = facts.util.cpu_p95 * spec.vcpu / s.vcpu
-        if projected_p95 <= max_p95 and prices.has_instance(s.instance_type):
+        if projected_p95 <= max_p95 and _offered(prices, r.region, s.instance_type):
             allowed.append(s.instance_type)
     return allowed  # smallest first: the rule-based default is allowed[0]
 
@@ -172,7 +167,7 @@ def rightsize_options(
 def _type_change_value(
     facts: ResourceFacts,
     factors: Factors,
-    prices: Prices,
+    prices: Prices | None,
     intervention: Intervention,
     target: str,
     confidence: str,
@@ -189,7 +184,7 @@ def _type_change_value(
     after = _compute_energy(facts, factors, target, u_new, hours)
     intensity = factors.region_g_per_kwh(r.region)
     kwh_saved = before.kwh - after.kwh
-    usd = (prices.instance(r.instance_type) - prices.instance(target)) * hours
+    usd = _saved(prices, "hour", r.region, hours, r.instance_type, target)
     return Valuation(
         resource_id=r.resource_id,
         intervention=intervention,
@@ -197,7 +192,7 @@ def _type_change_value(
         | ({"image_param": "ami_arm64"} if intervention == "graviton" else {}),
         kwh_saved_yr=kwh_saved,
         kg_co2e_saved_yr=energy.kg_co2e(kwh_saved, intensity.value),
-        usd_synthetic_saved_yr=usd,
+        usd_saved_yr=usd,
         kg_co2e_before_yr=energy.kg_co2e(before.kwh, intensity.value),
         kg_co2e_after_yr=energy.kg_co2e(after.kwh, intensity.value),
         confidence=confidence,
@@ -207,7 +202,7 @@ def _type_change_value(
 
 
 def value_rightsize(
-    facts: ResourceFacts, factors: Factors, prices: Prices, target: str
+    facts: ResourceFacts, factors: Factors, prices: Prices | None, target: str
 ) -> Valuation:
     gpu = bool(factors.instance(target).value.gpu_count)
     notes = ("GPU utilisation held constant (EG-simplification-3).",) if gpu else ()
@@ -216,17 +211,17 @@ def value_rightsize(
     )
 
 
-def graviton_options(facts: ResourceFacts, factors: Factors, prices: Prices) -> list[str]:
+def graviton_options(facts: ResourceFacts, factors: Factors, prices: Prices | None) -> list[str]:
     r = facts.resource
     if r.kind != "ec2_asg" or not r.instance_type or not facts.util.sufficient:
         return []
     spec = factors.instance(r.instance_type).value
     target = targets.graviton_equivalent(factors, spec)
-    return [target] if target and prices.has_instance(target) else []
+    return [target] if target and _offered(prices, r.region, target) else []
 
 
 def value_graviton(
-    facts: ResourceFacts, factors: Factors, prices: Prices, target: str
+    facts: ResourceFacts, factors: Factors, prices: Prices | None, target: str
 ) -> Valuation:
     notes = (
         "Equal work per vCPU assumed (EG-simplification-2).",
@@ -336,7 +331,7 @@ def on_hours_per_week(on_cron: str, off_cron: str) -> float:
 
 
 def value_schedule(
-    facts: ResourceFacts, factors: Factors, prices: Prices, params: dict[str, str]
+    facts: ResourceFacts, factors: Factors, prices: Prices | None, params: dict[str, str]
 ) -> Valuation:
     r = facts.resource
     assert r.instance_type and facts.instance_hours_yr is not None
@@ -358,7 +353,7 @@ def value_schedule(
         params=dict(params),
         kwh_saved_yr=removed.kwh,
         kg_co2e_saved_yr=kg_saved,
-        usd_synthetic_saved_yr=prices.instance(r.instance_type) * removed_hours,
+        usd_saved_yr=_saved(prices, "hour", r.region, removed_hours, r.instance_type),
         kg_co2e_before_yr=before.kg_co2e_yr,
         kg_co2e_after_yr=before.kg_co2e_yr - kg_saved,
         confidence="high" if (facts.util.weekly_regularity or 0) >= 0.95 else "medium",
@@ -377,7 +372,7 @@ STORAGE_TIER_CLASSES = ("GLACIER_IR", "DEEP_ARCHIVE")
 
 
 def value_storage_tier(
-    facts: ResourceFacts, factors: Factors, prices: Prices, params: dict[str, str]
+    facts: ResourceFacts, factors: Factors, prices: Prices | None, params: dict[str, str]
 ) -> Valuation:
     r = facts.resource
     assert r.storage_tb is not None and r.storage_class is not None
@@ -386,7 +381,7 @@ def value_storage_tier(
     after = energy.storage(factors, r.storage_tb, target)
     intensity = factors.region_g_per_kwh(r.region)
     gb = r.storage_tb * GB_PER_TB
-    usd = gb * (prices.storage(r.storage_class) - prices.storage(target)) * MONTHS_PER_YEAR
+    usd = _saved(prices, "gb_month", r.region, gb * MONTHS_PER_YEAR, r.storage_class, target)
     kwh_saved = before.kwh - after.kwh
     return Valuation(
         resource_id=r.resource_id,
@@ -394,14 +389,14 @@ def value_storage_tier(
         params=dict(params),
         kwh_saved_yr=kwh_saved,
         kg_co2e_saved_yr=energy.kg_co2e(kwh_saved, intensity.value),
-        usd_synthetic_saved_yr=usd,
+        usd_saved_yr=usd,
         kg_co2e_before_yr=energy.kg_co2e(before.kwh, intensity.value),
         kg_co2e_after_yr=energy.kg_co2e(after.kwh, intensity.value),
         confidence="high",
         provenance=(*before.provenance, intensity.provenance),
         notes=(
             "Under CCF both classes use the HDD coefficient: ~0 kWh saved (METHODOLOGY §3).",
-            "Cost saving assumes all objects are older than the transition (synthetic prices).",
+            "Cost saving assumes all objects are older than the transition.",
             "Transition only; no expiration block.",
         ),
     )
@@ -466,7 +461,7 @@ def value_time_shift(
         params={"start_cron": start_cron},
         kwh_saved_yr=0.0,
         kg_co2e_saved_yr=kg_saved,
-        usd_synthetic_saved_yr=0.0,
+        usd_saved_yr=0.0,
         kg_co2e_before_yr=before.kwh_yr * i_now / 1000.0,
         kg_co2e_after_yr=before.kwh_yr * i_new / 1000.0,
         confidence="medium",

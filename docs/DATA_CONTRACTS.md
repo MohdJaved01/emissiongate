@@ -38,7 +38,7 @@ ResourceKind = Literal["ec2_asg", "ec2", "rds", "ebs", "s3", "batch"]
 
 
 class Resource(Frozen):
-    resource_id: str  # synthetic, e.g. "eg-gpu-inference"
+    resource_id: str  # its name in the code with "-" for "_", e.g. "gpu-inference"
     kind: ResourceKind
     region: str
     instance_type: str | None = None
@@ -50,7 +50,6 @@ class Resource(Frozen):
     tf_file: str | None = None  # relative to estate root
     tf_address: str | None = None  # "aws_autoscaling_group.gpu_inference"
     schedule_expression: str | None = None  # batch only, "cron(0 2 * * ? *)"
-    synthetic: Literal[True] = True
 
 
 class Utilisation(Frozen):
@@ -114,7 +113,7 @@ class Candidate(Frozen):
     default_params: dict[str, str]  # the rule-based choice (offline mode uses this)
     kg_co2e_saved_yr: float
     kwh_saved_yr: float
-    usd_synthetic_saved_yr: float
+    usd_saved_yr: float | None  # None: a price is not known
     rank_carbon: int
     rank_cost: int
     confidence: Literal["high", "medium", "low"]
@@ -220,7 +219,10 @@ class SciResult(Frozen):
 class RunManifest(Frozen):
     run_id: str
     mode: Literal["offline", "local", "live"]
-    seed: int
+    data_origin: DataOrigin
+    price_source: PriceSource | None = None  # None: there was no file with prices
+    notes: list[str]  # what the reader has to know, e.g. why no fix was made
+    seed: int  # of the demo's estate
     started_at: datetime
     finished_at: datetime | None
     final_state: Literal["DONE", "BUDGET_STOPPED", "FAILED"] | None

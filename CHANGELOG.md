@@ -4,6 +4,17 @@ What changes for people who use EmissionGate. Versions follow [semantic versioni
 before 1.0 a minor version may break things, and says so here. A release cannot be made without a section
 in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
+## [Unreleased]
+
+### Added
+
+- **The sweep reads your own infrastructure**, as a first version: `emissiongate run --plan-json` takes what runs from a plan of the default branch, the load from your metrics and the cost from your prices. It writes a report and drafts as files, and opens no pull requests ([SWEEP.md](docs/SWEEP.md#your-own-infrastructure)).
+
+### Changed
+
+- The sweep's cost can be "unknown". In its files, `usd_synthetic_saved_yr` is now `usd_saved_yr`.
+- The demo has no billing file any more. Run `emissiongate estate` again before the next `run`.
+
 ## [0.7.1]
 
 ### Security

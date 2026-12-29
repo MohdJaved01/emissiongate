@@ -1,12 +1,13 @@
 """Utilisation series: `metrics/<resource_id>.json`, one value for each hour (GATE §3).
 
-The gate reads the customer's own series, the sweep only synthetic ones until E11. Every file says
-which it is. Nothing in a file is guessed: one that does not fit is refused.
+The gate and the sweep read the customer's own series, or the demo's. Every file says which it is.
+Nothing in a file is guessed: one that does not fit is refused.
 """
 
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -23,6 +24,8 @@ from pydantic import (
 HOURS_MAX = 24 * 366
 Share = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 Count = Annotated[int, Field(ge=0, le=1_000_000)]
+Gigabytes = Annotated[float, Field(ge=0, le=1e12, allow_inf_nan=False)]
+StorageClass = Annotated[str, Field(pattern=r"^[A-Z][A-Z_]{0,63}$")]
 
 
 class MetricsError(ValueError):
@@ -41,7 +44,9 @@ class Series(BaseModel):
     requests: Annotated[list[Annotated[int, Field(ge=0)]], Field(max_length=HOURS_MAX)] | None = (
         None
     )
-    meta: dict = Field(default_factory=dict)
+    # What only the store itself knows, for the sweep:
+    stored_gb: Annotated[dict[StorageClass, Gigabytes], Field(max_length=20)] | None = None
+    unattached_days: Annotated[int, Field(ge=0, le=36_500)] | None = None
 
     @model_validator(mode="after")
     def _one_value_an_hour(self) -> Series:
@@ -60,7 +65,17 @@ class Series(BaseModel):
         return self
 
 
-def load(metrics_dir: Path, resource_id: str, synthetic_only: bool = True) -> dict | None:
+def end(series: dict) -> datetime:
+    return series["start"] + timedelta(hours=len(series["cpu"] or []))
+
+
+def too_old(series: dict, now: datetime, days: int) -> bool:
+    """Whether measured hours end before the look-back period. The demo's clock is made up."""
+    ended = series["cpu"] is not None and end(series) < now - timedelta(days=days)
+    return ended and not series["synthetic"]
+
+
+def load(metrics_dir: Path, resource_id: str) -> dict | None:
     path = metrics_dir / f"{resource_id}.json"
     if not path.exists():
         return None
@@ -72,6 +87,4 @@ def load(metrics_dir: Path, resource_id: str, synthetic_only: bool = True) -> di
         raise MetricsError(f"{path.name}: {where}: {first['msg'][:200]}") from exc
     except (OSError, ValueError, RecursionError) as exc:
         raise MetricsError(f"{path.name}: {str(exc)[:200]}") from exc
-    if synthetic_only and not series.synthetic:
-        raise MetricsError(f"{path.name} is not labelled synthetic")
     return series.model_dump()

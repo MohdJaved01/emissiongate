@@ -20,7 +20,7 @@ flowchart LR
   P --> EV["Evidence<br/>your artefacts, your archive"]
 ```
 
-The **sweep** looks for waste in what already runs. Today it works on made-up data only, writes drafts to files, and can use a language model on the same machine
+The **sweep** looks for waste in what already runs. It reads a plan, metrics and prices from files, writes a report and drafts to files, opens no pull requests, and can use a language model on the same machine
 ([AI_GOVERNANCE.md](AI_GOVERNANCE.md)).
 
 ## What it can do

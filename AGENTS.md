@@ -77,7 +77,7 @@ src/emissiongate/
   agents/              planner, collector, diff_collector, quantifier, strategist, validator, reporter — thin
   core/                DETERMINISTIC: energy, factors, grid tiers, projection, policy, ranking, patches/, ledger, sci, scoring
   llm/                 LLM client protocol, Ollama client (structured output), prompts/ (jinja)
-  tools/               side effects: cur (duckdb), metrics, tf (tofu subprocess), grid_uk (httpx),
+  tools/               side effects: metrics, prices (duckdb), tf (tofu subprocess), grid_uk (httpx),
                        scm/ (code host: GitHub over httpx, ADR-0032)
   data/                shipped inputs (ADR-0026): factors/ (Cloud Carbon Footprint, never edit by hand),
                        default policy.yaml + suppressions.yaml, config.schema.json (generated from
@@ -178,7 +178,7 @@ Single test: `.venv/bin/pytest tests/unit/test_energy.py -k gpu -q`
 - `ruff` for lint + format (line length 100). No `print()` outside `cli.py`; use `logging`; `rich` only
   in the CLI layer.
 - Deterministic ordering: sort by stable keys before output; seed every random generator.
-- Units in names: `kwh`, `kg_co2e`, `g_per_kwh`, `watts`, `hours`, `gib`, `tb`, `usd_synthetic`.
+- Units in names: `kwh`, `kg_co2e`, `g_per_kwh`, `watts`, `hours`, `gib`, `tb`, `usd`.
 - Keep floats unrounded internally; round only in `report/`.
 - Prompts live in `src/emissiongate/llm/prompts/*.j2`, never inline in Python.
 - Model names and reasoning levels come from config (`EG_MODEL_*`, `EG_THINK_*`), never literals in code.
@@ -252,6 +252,7 @@ Single test: `.venv/bin/pytest tests/unit/test_energy.py -k gpu -q`
 | What a run leaves, checking and replaying it, names in it | `docs/EVIDENCE.md` |
 | What to build next | `docs/BUILD_PLAN.md`, then `docs/ENTERPRISE_READINESS.md` |
 | Gate threats and their controls | `docs/THREAT_MODEL.md` |
+| The sweep, also on a customer's own data | `docs/SWEEP.md` |
 | How a user starts, what a page of the docs site is for | `docs/README.md`, `mkdocs.yml` (ADR-0064) |
 | Tool setup: Codex, Claude Code, sandbox, cloud, reviews | `docs/DEVELOPING.md` |
 | Reviewer instructions | `docs/review/` |

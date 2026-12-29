@@ -70,3 +70,4 @@ Short, immutable records. To change a decision, add a new ADR that supersedes th
 | [0064](0064-a-documentation-site-and-examples.md) | A documentation site that loads nothing from elsewhere, and examples made from this repository | accepted |
 | [0065](0065-the-numbers-of-a-pilot.md) | The numbers of a pilot come from the evidence, without names | accepted |
 | [0066](0066-compare-with-what-merging-gives.md) | The target branch is compared with what merging gives | accepted |
+| [0067](0067-the-sweep-reads-a-plan.md) | The sweep reads a plan, the metrics and the prices | proposed |

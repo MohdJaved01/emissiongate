@@ -2,11 +2,11 @@
 
 The second mode of EmissionGate, for people who want to try or change it. The sweep looks at infrastructure that already runs, finds what wastes energy, and drafts the fix as a pull request.
 
-> **It works on made-up data only.** Reading a real bill and opening real pull requests are [planned after 1.0](ENTERPRISE_READINESS.md). For your own repository, use the [gate](QUICKSTART.md).
+> **It opens no pull requests yet.** On the made-up estate it drafts them as files, and on [your own infrastructure](#your-own-infrastructure) too, as a first version that nobody has tried on real data. Opening them is [planned](ENTERPRISE_READINESS.md). To check pull requests, use the [gate](QUICKSTART.md).
 
 ![Two modes, one engine](img/architecture-overview.png)
 
-It reads billing, utilisation and OpenTofu code, computes kWh and kgCO2e for each resource, refuses what a guardrail protects, ranks the rest by carbon, and writes a fix from a fixed set of templates. It drafts a pull request
+It reads a plan, metrics, prices and OpenTofu code, computes kWh and kgCO2e for each resource, refuses what a guardrail protects, ranks the rest by carbon, and writes a fix from a fixed set of templates. It drafts a pull request
 only if `tofu plan` works on it. No code path can change infrastructure.
 
 ## Setup
@@ -67,6 +67,36 @@ make demo           # same pipeline; the model chooses parameters and writes PR 
 | `runs/<id>/evidence.json` | the hash of everything the run left, so a later edit is found ([how](EVIDENCE.md)) |
 
 
+## Your own infrastructure
+
+The sweep needs no cloud account and no network, only files that you make:
+
+1. **A plan of your default branch**, made against real state, as for [the gate](PLAN_JSON.md): `tofu plan -out p`, then `tofu show -json p > plan.json`. It has secrets in plain text. Keep it outside the repository, and delete it afterwards.
+2. **Metrics**, one file for each resource, in the [format of the gate](USING_THE_GATE.md#loads). The sweep never assumes a load, so a resource without them gets no figure. Two more keys are only for storage:
+
+   | Key | Meaning |
+   |---|---|
+   | `stored_gb` | what a bucket stores in each class, for example `{"STANDARD": 40000}` |
+   | `unattached_days` | for how many days a volume has not been attached |
+
+3. **Prices**, if you want the cost: a [`prices.json`](USING_THE_GATE.md#prices). Without it the cost is "unknown".
+
+```bash
+export EG_DATA_ORIGIN=customer
+export EG_DATA_DIR=~/sweep-data          # has metrics/ and prices.json
+export EG_ESTATE_DIR=~/code/infra        # the directory that was planned, at the same commit
+emissiongate run --mode offline --plan-json ~/sweep-data/plan.json --approve
+```
+
+Then open `runs/<run_id>/report.html`. It lists each resource without a figure, and the reason:
+
+- **It is in a module.** For now the sweep reads only the top directory, because the metrics have only a name.
+- **Two resources have the same name**, or it is not certain where one is written.
+- **A change was not applied.** The code is then not what runs, so a fix of the code would start from the wrong size.
+- **The metrics** are missing, too old, or of another origin.
+
+A resource without the tags that the [policy](POLICY_COOKBOOK.md) requires is never changed. A fix is only drafted if the code can be planned without your cloud, with the AWS provider alone. Otherwise the report has the figures and says so.
+
 ## Sample data
 
 `make estate` (run by `make demo-offline`) generates everything from `--seed 42`; the same seed gives
@@ -74,8 +104,8 @@ byte-identical files. Generated files are not committed — they appear in `data
 
 | Data | Content |
 |---|---|
-| Billing | CUR-shaped parquet, hourly, 35 days, synthetic prices |
-| Utilisation | hourly CPU, GPU and memory per resource |
+| Metrics | hourly, 35 days: how many instances ran and their CPU, GPU and requests; what a bucket stores |
+| Prices | synthetic list prices |
 | Terraform | 10 resource groups, one `.tf` file each, dummy credentials, plans offline |
 | Ground truth | the expected decision for each resource, used by `make score` |
 

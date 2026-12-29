@@ -7,10 +7,12 @@ SCOPED -> COLLECTING -> QUANTIFIED -> RANKED -> DELIVERING -> DONE, with BUDGET_
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import logging
 import time
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -19,14 +21,14 @@ from emissiongate.agents import collector, decider, quantifier, strategist, vali
 from emissiongate.agents.context import RunContext
 from emissiongate.config import Settings
 from emissiongate.contracts import Candidate, PullRequestDraft, RunManifest
-from emissiongate.core import grid
+from emissiongate.core import grid, planjson
 from emissiongate.core.factors import FACTORS_FILE, Factors
-from emissiongate.core.interventions import Prices, Valuation
+from emissiongate.core.interventions import Valuation
 from emissiongate.core.ledger import Ledger, LedgerWriteError
 from emissiongate.core.methodology import METHODOLOGY_VERSION
 from emissiongate.core.policy import Policy
 from emissiongate.core.sci import sci
-from emissiongate.orchestrator import checkpoint, evidence
+from emissiongate.orchestrator import checkpoint, evidence, pricing
 from emissiongate.orchestrator.budget import Budget, BudgetExceeded
 from emissiongate.orchestrator.evidence import About
 from emissiongate.orchestrator.measure import Measurement, Tracker
@@ -34,7 +36,6 @@ from emissiongate.report.render import change_summary, published_delta, render_h
 from emissiongate.tools import tf
 
 log = logging.getLogger(__name__)
-WINDOW_END = datetime(2026, 10, 1, tzinfo=UTC)  # telemetry window end of the synthetic estate
 MINUS = "−"
 
 Progress = Callable[[str, dict], None]
@@ -126,7 +127,10 @@ class Machine:
         llm_note: str | None = None,
         progress: Progress | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        plan: Path | None = None,
     ) -> None:
+        """`plan`: of the default branch, made against real state (ADR-0067). Without one the code
+        is planned here, offline: that is the demo."""
         self.settings = settings
         self.mode = mode
         self.seed = seed
@@ -136,6 +140,11 @@ class Machine:
         self.llm_note = llm_note
         self.progress = progress or (lambda kind, data: None)
         self.clock = clock
+        self.plan = plan
+        self._opened: tf.Workspace | None = None
+        self.origin = settings.data_origin or "synthetic"
+        if plan is not None and settings.data_origin is None:
+            raise ValueError("with a plan, say whose data it is: EG_DATA_ORIGIN")
 
     def _transition(self, ctx: RunContext, to: str, data: dict | None = None) -> None:
         checkpoint.write(ctx.run_dir, to, {"run_id": ctx.run_id, **(data or {})})
@@ -167,8 +176,10 @@ class Machine:
             policy=policy,
             ledger=ledger,
             tofu=tofu_cfg,
-            reference=WINDOW_END,
+            reference=started,
             today=date.fromisoformat(started.date().isoformat()),
+            now=started,
+            origin=self.origin,
             llm=self.llm,
             budget=Budget(policy.ceilings),
             inject=self.inject,
@@ -181,6 +192,8 @@ class Machine:
                 "approved_by": self.approved_by,
                 "mode": self.mode,
                 "seed": self.seed,
+                "data_origin": self.origin,
+                "inventory": "plan-json" if self.plan else "sandbox",
                 "inject": ",".join(self.inject),
             },
         )
@@ -193,12 +206,13 @@ class Machine:
         strategy = strategist.Strategy()
         facts: list = []
         skipped: list = []
+        stack = ExitStack()  # what is open until the run ends
         try:
             self._transition(ctx, "COLLECTING")
-            prices_path = s.data_dir / "prices_synthetic.json"
-            ctx.prices = Prices.from_doc(json.loads(prices_path.read_text(encoding="utf-8")))
+            ctx.prices, problem = pricing.load(s.data_dir, ledger, ctx.state, "collector")
+            ctx.notes += [problem] if problem else []
             ctx.grid_snapshot = latest_snapshot(s.grid_snapshot_dir)
-            facts, skipped = collector.collect(ctx)
+            facts, skipped = collector.collect(ctx, *self._inventory(ctx, stack))
             self.progress("collected", {"facts": facts, "skipped": skipped})
             ctx.budget.check()
 
@@ -214,42 +228,41 @@ class Machine:
             self._transition(
                 ctx, "DELIVERING", {"candidates": [c.candidate_id for c in strategy.candidates]}
             )
-            max_attempts = int(policy.ceilings["max_repair_attempts"])
-            with tf.Workspace(tofu_cfg, s.estate_dir) as ws:
-                for cand in strategy.candidates:
-                    ctx.budget.check()
-                    if not ctx.budget.pr_slot():
-                        self.progress("budget", {"reason": "max_prs_per_run"})
-                        break
-                    decision, decided_by = decider.decide(ctx, strategy, cand)
-                    self.progress(
-                        "decided", {"candidate": cand, "decision": decision, "by": decided_by}
-                    )
-                    v = validator.validate(
-                        ctx,
-                        ws,
-                        strategy.facts[cand.resource_id],
-                        cand,
-                        decision,
-                        strategy.verdicts[cand.resource_id].forbid,
-                        decider.repair_fn(ctx),
-                        max_attempts,
-                    )
-                    validations.append(v)
-                    valuation = strategist.revalue(ctx, strategy, v.decision)
-                    draft, row = self._draft(ctx, strategy, cand, v, valuation, records, decided_by)
-                    drafts.append(draft)
-                    draft_rows.append(row)
-                    if draft.status == "drafted":
-                        ctx.budget.charge_pr()
-                    self.progress("validated", {"candidate": cand, "validation": v, "row": row})
+            ws = self._workspace(ctx, stack) if strategy.candidates else None
+            for cand in strategy.candidates if ws is not None else ():
+                ctx.budget.check()
+                if not ctx.budget.pr_slot():
+                    self.progress("budget", {"reason": "max_prs_per_run"})
+                    break
+                decision, decided_by = decider.decide(ctx, strategy, cand)
+                self.progress(
+                    "decided", {"candidate": cand, "decision": decision, "by": decided_by}
+                )
+                v = validator.validate(
+                    ctx,
+                    ws,
+                    strategy.facts[cand.resource_id],
+                    cand,
+                    decision,
+                    strategy.verdicts[cand.resource_id].forbid,
+                    decider.repair_fn(ctx),
+                    int(policy.ceilings["max_repair_attempts"]),
+                )
+                validations.append(v)
+                valuation = strategist.revalue(ctx, strategy, v.decision)
+                draft, row = self._draft(ctx, strategy, cand, v, valuation, records, decided_by)
+                drafts.append(draft)
+                draft_rows.append(row)
+                if draft.status == "drafted":
+                    ctx.budget.charge_pr()
+                self.progress("validated", {"candidate": cand, "validation": v, "row": row})
             self._transition(ctx, "DONE")
         except BudgetExceeded as exc:
             final_state = "BUDGET_STOPPED"
             ledger.append(state="BUDGET_STOPPED", kind="budget", detail={"ceiling": exc.ceiling})
             checkpoint.write(run_dir, "BUDGET_STOPPED", {"run_id": run_id})
             self.progress("budget", {"reason": exc.ceiling})
-        except (FileNotFoundError, tf.TofuError) as exc:
+        except (FileNotFoundError, planjson.PlanError, tf.TofuError) as exc:
             final_state = "FAILED"
             ledger.append(
                 state="FAILED",
@@ -263,6 +276,8 @@ class Machine:
         except LedgerWriteError:
             checkpoint.write(run_dir, "FAILED", {"run_id": run_id, "error": "ledger write failed"})
             raise
+        finally:
+            stack.close()
 
         measurement = tracker.stop()
         wall = time.monotonic() - wall0
@@ -308,9 +323,72 @@ class Machine:
             ),
             encoding="utf-8",
         )
-        self._report(ctx, manifest, facts, records, strategy, draft_rows)
+        self._report(ctx, manifest, facts, skipped, records, strategy, draft_rows)
         evidence.seal(ledger, "sweep", s, self.clock(), About(final_state), ctx.factors)
         return SweepResult(manifest, run_dir, drafts, strategy, records)
+
+    # ---- the inventory (ADR-0067) -----------------------------------------------------------
+
+    def _inventory(
+        self, ctx: RunContext, stack: ExitStack
+    ) -> tuple[planjson.Side, planjson.Side | None]:
+        """What runs, and what will run once pending changes are applied; None if that is the
+        same."""
+        if self.plan is None:
+            ws = self._workspace(ctx, stack)
+            assert ws is not None  # without a plan it raises
+            _, doc = ws.baseline()
+            assert doc is not None
+            return planjson.planned(doc), None
+        with self.plan.open("rb") as f:
+            raw = f.read(planjson.MAX_BYTES + 1)
+        doc = planjson.load(raw)
+        ctx.ledger.append(  # nothing from inside it: it holds secrets
+            state=ctx.state,
+            kind="tool_call",
+            agent="collector",
+            tool="plan.read",
+            detail={
+                "bytes": len(raw),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+                "format_version": doc["format_version"],
+                "written_by_version": doc["terraform_version"],
+            },
+        )
+        found = planjson.changes(doc)
+        return found.before, found.after
+
+    def _workspace(self, ctx: RunContext, stack: ExitStack) -> tf.Workspace | None:
+        """Where fixes are planned. Code that needs more than the mirror's providers cannot be
+        planned here. With a plan the figures do not depend on that, so the run goes on."""
+        if self._opened is None:
+            try:
+                self._opened = stack.enter_context(tf.Workspace(ctx.tofu, ctx.estate_dir))
+                result, doc = self._opened.baseline()  # planned once for all
+                for cmd in self._opened.history:
+                    ctx.ledger.append(
+                        state=ctx.state,
+                        kind="tool_call",
+                        agent="collector",
+                        tool=f"tofu.{cmd.args[0]}",
+                        duration_ms=cmd.duration_ms,
+                        detail={"exit_code": cmd.exit_code},
+                    )
+                if doc is None:
+                    raise tf.TofuError(f"the code cannot be planned: {result.stderr_tail}")
+            except tf.TofuError as exc:
+                self._opened = None
+                if self.plan is None:
+                    raise
+                ctx.ledger.append(
+                    state=ctx.state,
+                    kind="fallback",
+                    agent="validator",
+                    tool="tofu.plan",
+                    detail={"error": str(exc)[:500]},
+                )
+                ctx.notes.append("The code cannot be planned here, so no fix was made")
+        return self._opened
 
     # ---- helpers ---------------------------------------------------------------------------
 
@@ -337,6 +415,8 @@ class Machine:
                 "pr_body.md.j2",
                 title=title,
                 mode=ctx.mode,
+                origin=ctx.origin,
+                cost=strategist.cost(ctx, valuation.usd_saved_yr),
                 run_id=ctx.run_id,
                 v=valuation,
                 change=change_summary(cand.intervention, v.decision.params, old_type),
@@ -353,7 +433,7 @@ class Machine:
             )
         else:
             body = _escalation_body(title, v)
-        draft = validator.draft(cand, v, title, body)
+        draft = validator.draft(cand, v, title, body, ctx.origin)
         name = f"{rid}.md" if v.ok else f"{rid}.escalated.md"
         (ctx.run_dir / "prs" / name).write_text(body, encoding="utf-8", newline="\n")
         row = {
@@ -413,6 +493,9 @@ class Machine:
         return RunManifest(
             run_id=ctx.run_id,
             mode=self.mode,  # type: ignore[arg-type]
+            data_origin=self.origin,
+            price_source=ctx.prices.source if ctx.prices else None,
+            notes=ctx.notes,
             seed=self.seed,
             started_at=started,
             finished_at=self.clock(),
@@ -463,6 +546,7 @@ class Machine:
         ctx: RunContext,
         manifest: RunManifest,
         facts: list,
+        skipped: list,
         records: dict,
         strategy: strategist.Strategy,
         draft_rows: list[dict],
@@ -517,6 +601,7 @@ class Machine:
             ledger=ctx.ledger.summary(),
             reconciliation=_reconciliation(ctx.data_dir, records, facts_by_id),
             llm_note=self.llm_note,
+            skipped=skipped,
             grid_attribution=ctx.grid_snapshot is not None,
         )
         path = ctx.run_dir / "report.html"

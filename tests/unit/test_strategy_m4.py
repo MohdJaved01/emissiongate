@@ -16,7 +16,7 @@ def test_compliance_logs_never_gets_expiration(strategy) -> None:
     assert all(c.resource_id != "compliance-logs" for c in s.candidates)
     tier = s.valuations["compliance-logs:storage_tier"]
     assert tier.kg_co2e_saved_yr == pytest.approx(0.0, abs=1e-9)
-    assert tier.usd_synthetic_saved_yr > 1000  # large synthetic cost saving, ~0 carbon
+    assert tier.usd_saved_yr > 1000  # large synthetic cost saving, ~0 carbon
     assert set(s.verdicts["compliance-logs"].allowed) == {"storage_tier"}
     assert {"expiration", "deletion"} <= set(s.verdicts["compliance-logs"].forbid)
 

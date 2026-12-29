@@ -150,6 +150,7 @@ Boxes are ticked only when an item is complete. Partial work is listed here.
 | E8 | everything that can be built (ADR-0058, ADR-0059), 28 Dec, released as 0.6.2: sign-off, notices of the Go code, `docs/compliance/`, tests that nothing phones home | for the owner: a lawyer's review and the trademark search |
 | E9 | everything (ADR-0060 to ADR-0063), 28 Dec, released as 0.7.0: budgets with load tests, GitHub's limits and failures, codes for reasons, logs, OpenTelemetry spans as a file, runbooks, files of the version before | runbooks not yet tried in a real incident; the pilot (E10) will show |
 | E10 | everything that can be built (ADR-0064 to ADR-0066), 29 Dec, released as 0.7.1: docs site, example repositories, pilot guide with `evidence summary`, go/no-go | the pilot itself, and what [is missing for 1.0](#where-we-stand) |
+| E11 | the sweep reads a plan, metrics and prices, of a customer or of the demo (ADR-0067, proposed), 29 Dec | everything else: modules, live pull requests, `sync-feedback`, scheduling, telemetry for the gate, the bake-off, a run on real data |
 
 Behaviour changes in E1: a PR whose plan has resource changes but none carbon-relevant now gets a comment
 stating coverage (before, no comment); an acknowledgement is the label plus a pull-request review on the
@@ -581,10 +582,10 @@ behave as documented; the runbooks are reviewed.
 - [ ] **Identity.** OIDC federation from CI to cloud roles scoped to repository, branch and environment.
   Ship a least-privilege read-only IAM policy and a Terraform module, validated with IAM Access
   Analyzer. No static keys.
-- [ ] **Resource-to-code mapping.** Today the sweep joins billing to Terraform by resource name, which
-  only works on the synthetic estate. Map cloud IDs to addresses from Terraform state (read-only), or
-  from Yor-style tags (`git_repo`, `git_file`). Ambiguity fails closed.
-- [ ] **Remove synthetic-only paths.** These are:
+- [ ] **Resource-to-code mapping.** *Decided in ADR-0067 (proposed): the inventory is a plan of the default
+  branch, made against real state, so no cloud ids are mapped. Built for the top directory; modules are
+  still open.* Ambiguity fails closed.
+- [x] **Remove synthetic-only paths.** These are:
   - the `synthetic` checks in `tools/metrics.py`, `agents/collector.py` and `core/interventions.py`;
   - `WINDOW_END` in `orchestrator/machine.py`;
   - `prices_synthetic.json`.
