@@ -62,8 +62,12 @@ On your own server, also give the input `api-url`, for example `https://gitlab.e
 | CI/CD → Variables → *Minimum role to use pipeline variables* | no one allowed | such a variable can replace the number of the merge request, or a setting of the gate |
 | Merge requests → *Pipelines must succeed* | on | a failed job stops the merge |
 | Merge requests → *Skipped pipelines are considered successful* | off | `[skip ci]` would be a way past it |
+| CI/CD → General pipelines → *Skip branch pipelines for merge requests* (since GitLab 19.2, a beta) | on | without it, a green status that somebody sets by hand can count instead of the gate, see below |
 | Merge requests → *Enable merged results pipelines* (Premium) | on | the plan is of the merged code |
 | or, without it: Merge requests → *Merge method* | semi-linear history, or fast-forward | a branch that is behind has to be rebased before it can merge |
+
+> [!WARNING]
+> **Without *Skip branch pipelines for merge requests*, everybody who may push can probably get past the gate.** They push with `git push -o ci.no_pipeline`, so that the gate does not run, and set a green commit status themselves. GitLab then seems to count that status as the pipeline that must succeed. With the setting, only pipelines of the merge request count. We read this in GitLab's source code on 30 December 2026, and have not tried it on a server. On a GitLab before 19.2 we know of no setting against it: there the gate informs, and stops nobody who may push.
 
 **The plan has to include what others have merged.** Otherwise it would undo that, and hide an increase. The job asks GitLab for both commits, and stops if what it runs on is not exactly the merge of the two. Then rebase, or start a new pipeline if you have merged results. Merge trains are not supported: they have other merge requests in them.
 
