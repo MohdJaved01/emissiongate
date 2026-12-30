@@ -1,0 +1,36 @@
+# Every key that 0.9 knew in a repository's file. Later versions must go on reading it (ADR-0063).
+version: 1
+gate:
+  warn_kg_co2e_yr: 40
+  ack_kg_co2e_yr: 90
+  assumed_utilisation_band: [0.2, 0.8]
+  assumed_gpu_utilisation: 0.6
+  max_suggestions: 2
+  assumed_schedule: ["0 7 * * 1-5", "0 19 * * 1-5"]
+  not_evaluated_conclusion: failure
+  min_coverage: 0.5
+  ack_label: eg/ok
+  approval:
+    separation_of_duties: true
+    min_reason_chars: 20
+    ticket: "OPS-#"
+    approvers: {users: [alice, bob.b], teams: [platform]}
+  rules:
+    - name: production
+      environments: [prod]
+      paths: [live]
+      ack_kg_co2e_yr: 20
+required_tags: [owner]
+protected_tags:
+  - {key: tier, values: [critical], action: refuse, forbid: [deletion]}
+schedule_allowed_environments: [dev]
+suppressions:
+  - {resource_id: aws_instance.old, intervention: rightsize, owner: platform, reason: leaves in May, until: 2027-05-31}
+projects:
+  - {dir: apps/web, name: web, workspace: prod, var_files: [prod.tfvars]}
+sweep:
+  pull_requests: true
+  max_open: 2
+  max_per_week: 4
+  quiet_hours:
+    - {time_zone: Europe/Berlin, days: [mon, fri], start: "18:00", end: "08:00"}
