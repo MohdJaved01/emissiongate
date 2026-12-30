@@ -31,10 +31,10 @@ security advisory, with a CVE where one applies. Reporters are credited unless t
 | Version | Supported |
 |---|---|
 | `main` | yes — fixes land here first |
-| [0.9.x](https://github.com/MohdJaved01/emissiongate/releases), 0.8.x | yes |
+| [0.10.x](https://github.com/MohdJaved01/emissiongate/releases), 0.9.x | yes |
 | older | no |
 
-The latest minor release and the one before it receive security fixes: 0.9 and 0.8.
+The latest minor release and the one before it receive security fixes: 0.10 and 0.9.
 
 ## What we do ourselves
 
