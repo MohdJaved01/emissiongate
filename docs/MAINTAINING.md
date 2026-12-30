@@ -8,7 +8,7 @@ release: [RELEASING.md](RELEASING.md). Why it works this way: [ADR-0055](adr/005
 
 | What | Looks at | When | If it finds something |
 |---|---|---|---|
-| CodeQL, ruff's security rules | our code and workflows | every pull request | ruff's fail the check. CodeQL's are under *Security → Code scanning*, and stop a merge only once the ruleset below is imported |
+| CodeQL, ruff's security rules | our code and workflows | every pull request | ruff's fail the check. CodeQL's are under *Security → Code scanning*, and a new high one stops the merge. [What we leave as it is](#findings-of-codeql-that-stay) |
 | OSV-Scanner | every locked Python package | every pull request, weekly | update the lock: `make lock UPGRADE=--upgrade` |
 | Gitleaks, GitHub's push protection | every commit | every pull request, weekly | [a secret was committed](#a-secret-was-committed) |
 | Grype | the image | before it is pushed; the published one weekly and on `main`, for both architectures | [a vulnerability in the image](#a-vulnerability-in-the-image) |
@@ -42,6 +42,16 @@ last row, which only each maintainer can see.
 
 If a second maintainer joins, set `required_approving_review_count` to 1 and `require_code_owner_review` to `true` in `main.json`, and
 import it again.
+
+## Findings of CodeQL that stay
+
+Dismiss one only if its reason is in this table, and say so in the comment.
+
+| Finding | Where | Why it stays |
+|---|---|---|
+| `py/jinja2/autoescape-false` | `llm/calls.py` | It writes prompts, not pages. Escaping would change what the model reads. What may go into a prompt is limited by `llm/facts.py` (ADR-0051), and `test_prompt_injection.py` checks it |
+| `py/overly-large-range` | `core/hclparse.py` | The range is meant: the reader refuses every control character except tab and line feed |
+| `actions/untrusted-checkout/medium` | `codex-review.yml` | It has to read the pull request to review it. See [below](#the-codex-review) |
 
 ## A vulnerability in the image
 
