@@ -4,6 +4,12 @@ What changes for people who use EmissionGate. Versions follow [semantic versioni
 before 1.0 a minor version may break things, and says so here. A release cannot be made without a section
 in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
+## [Unreleased]
+
+### Security
+
+- **On GitLab, turn on *Skip branch pipelines for merge requests*** (since GitLab 19.2). Without it, everybody who may push can probably get past the gate with a green commit status of their own. This is from GitLab's source code, and not tried on a server ([PIPELINES.md](docs/PIPELINES.md#2-the-settings-of-the-project-with-the-infrastructure)). Nothing in the gate changes.
+
 ## [0.9.1]
 
 ### Changed
