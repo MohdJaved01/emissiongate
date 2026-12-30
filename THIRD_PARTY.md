@@ -9,6 +9,7 @@ What EmissionGate is made of and what it uses, with licences. Tests check the li
 |---|---|---|---|
 | Cloud Carbon Footprint (Thoughtworks) | energy coefficients, PUE, replication factors, regional annual emission factors, instance → processor mapping, vendored in `src/emissiongate/data/factors/` | Apache-2.0 | commit `f584c549ee358d5980d36513267d007ecd3ee716` |
 | Ember, Yearly Electricity Data | a second published grid intensity for each AWS region outside the US, only for the range of a figure (ADR-0042); extracted into `src/emissiongate/data/factors/ember_grid.json` | CC BY 4.0 | file updated 1 Dec 2026, SHA-256 in the extract |
+| US EPA, eGRID2023 revision 2, from the Power Profiler | the grid intensity of the subregion of four AWS regions in the US, only for the range of a figure (ADR-0074); extracted into `src/emissiongate/data/factors/egrid_grid.json` | MIT (the repository) | commit `f42a47a958325f134a11e609eaa6612893ad3140` |
 | UK Carbon Intensity API (National Energy System Operator) | live and forecast half-hourly grid intensity for London; snapshot in `src/emissiongate/data/grid/` | CC BY 4.0 | api.carbonintensity.org.uk |
 | Software Carbon Intensity specification | agent footprint formula | ISO/IEC 21031:2024 | referenced, not copied |
 | GHG Protocol Scope 2 Guidance | location-based method | referenced | — |

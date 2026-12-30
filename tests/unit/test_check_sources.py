@@ -16,8 +16,10 @@ assert spec and spec.loader
 check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
 grid = check.extract_grid
+egrid = check.extract_egrid
 TODAY = dt.date(2027, 1, 3)
 VENDORED = json.loads(grid.OUTPUT.read_text(encoding="utf-8"))
+EPA = json.loads(egrid.OUTPUT.read_text(encoding="utf-8"))
 
 
 def _csv(regions: dict) -> bytes:
@@ -28,6 +30,68 @@ def _csv(regions: dict) -> bytes:
         for iso, v in rows.items()
     ]
     return "\n".join(lines).encode()
+
+
+def _epa(**changed: object) -> bytes:
+    """EPA's file with only what is read, and `changed` in the part of the grid of Virginia."""
+    features = [{"type": "Feature", "properties": {"type": "US"}}]
+    for r in EPA["regions"].values():
+        name, _, full = r["area"].partition(", ")
+        rate = {"value": r["lb_per_mwh"], "display": "x", "units": "lb/MWh"}
+        part = {"name": name, "fullName": full, "dataYear": r["year"]}
+        if name == "SRVC":
+            rate |= {k: v for k, v in changed.items() if k in rate}
+            part |= {k: v for k, v in changed.items() if k in part}
+        part["emissionFactor"] = {"co2eEmissionRate": rate}
+        features.append({"type": "Feature", "properties": part})
+    return json.dumps({"features": features}).encode()
+
+
+def test_epas_file_gives_the_values_that_are_vendored() -> None:
+    made = egrid.extract(_epa())
+    assert made["regions"] == EPA["regions"]
+    assert made["excluded_regions"] == EPA["excluded_regions"]
+    assert EPA["_provenance"]["sha256"] == egrid.SHA256
+    assert EPA["_provenance"]["commit"] == egrid.COMMIT
+    # The two files together say something about every region of the first source.
+    assert set(EPA["regions"]) | set(EPA["excluded_regions"]) == set(grid.EXCLUDED)
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"units": "kg/MWh"},
+        {"value": "596"},
+        {"value": True},
+        {"value": -1.0},
+        {"value": float("nan")},
+        {"value": 1e9},
+        {"dataYear": "2023"},
+        {"dataYear": 2024},  # only one of them
+        {"name": "RFCW"},  # there twice, and Virginia's is not there
+        {"name": "OTHER"},
+        {"fullName": None},
+    ],
+)
+def test_a_file_of_epa_in_another_form_is_refused(changed: dict) -> None:
+    with pytest.raises(egrid.ExtractError):
+        egrid.extract(_epa(**changed))
+    assert len(check.egrid(_epa(**changed), EPA)) == 1
+
+
+def test_only_epas_own_file_is_extracted(tmp_path: Path) -> None:
+    other = tmp_path / "subregion.json"
+    other.write_bytes(_epa())
+    assert egrid.main([str(other), "--check"]) == 1  # right values, but not the pinned file
+
+
+def test_a_new_edition_of_egrid_is_reported() -> None:
+    assert check.egrid(_epa(), EPA) == []
+    assert check.egrid(_epa(value=600.0), EPA) == [
+        "us-east-1: 596.3 lb/MWh (2023) is now 600.0 (2023)"
+    ]
+    for data in (b"", b"[]", b"{}", b"<html>not found</html>", b'{"features": [1]}'):
+        assert len(check.egrid(data, EPA)) == 1
 
 
 def _ccf(root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -77,13 +141,18 @@ def test_the_report_and_the_exit_code(tmp_path: Path, monkeypatch) -> None:
     root = _ccf(tmp_path / "ccf", monkeypatch)
     csv, out = tmp_path / "ember.csv", tmp_path / "report.md"
     csv.write_bytes(_csv(VENDORED["regions"]))
-    args = ["--ccf", str(root), "--ember", str(csv), "--today", "2027-01-03", "--out", str(out)]
+    epa = tmp_path / "egrid.json"
+    epa.write_bytes(_epa())
+    args = ["--ccf", str(root), "--ember", str(csv), "--egrid", str(epa)]
+    args += ["--today", "2027-01-03", "--out", str(out)]
     assert check.main(args) == 0 and not out.exists()
     first = next(iter(check.extract_factors.SHA256))
     (root / first).write_text("@everyone <script>", encoding="utf-8")
     assert check.main(args) == 3
     text = out.read_text(encoding="utf-8")
-    assert first in text and "Ember" not in text
+    assert first in text and "Ember" not in text and "eGRID" not in text
     assert "@everyone" not in text and "<script>" not in text  # nothing of theirs is repeated
+    epa.unlink()  # a finding, not a failure
+    assert check.main(args) == 3 and "eGRID" in out.read_text(encoding="utf-8")
     csv.unlink()
     assert check.main(args) == 1
