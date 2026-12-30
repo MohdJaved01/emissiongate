@@ -1,0 +1,46 @@
+{
+ "_provenance": {
+  "source": "US EPA, eGRID2023 revision 2 (12 June 2025), as in EPA's Power Profiler",
+  "repository": "https://github.com/USEPA/power-profiler",
+  "commit": "f42a47a958325f134a11e609eaa6612893ad3140",
+  "file": "app/data/subregion.json",
+  "sha256": "6c0b92689d809b30753e608424a63b054b9956e1a6f1e342c812de8805b4f675",
+  "licence": "MIT",
+  "extracted_by": "scripts/extract_egrid.py, not hand-typed; see factors/README.md",
+  "synthetic": false
+ },
+ "regions": {
+  "us-east-1": {
+   "g_per_kwh": 270.48892363262,
+   "lb_per_mwh": 596.326,
+   "year": 2023,
+   "area": "SRVC, SERC Virginia/Carolina"
+  },
+  "us-east-2": {
+   "g_per_kwh": 415.51510490798,
+   "lb_per_mwh": 916.054,
+   "year": 2023,
+   "area": "RFCW, RFC West"
+  },
+  "us-west-1": {
+   "g_per_kwh": 195.03700802971002,
+   "lb_per_mwh": 429.983,
+   "year": 2023,
+   "area": "CAMX, WECC California"
+  },
+  "us-west-2": {
+   "g_per_kwh": 288.15226411279,
+   "lb_per_mwh": 635.267,
+   "year": 2023,
+   "area": "NWPP, WECC Northwest"
+  }
+ },
+ "excluded_regions": {
+  "us-gov-east-1": "AWS does not say in which state this region is, so its part of the grid is not known",
+  "us-gov-west-1": "AWS does not say in which state this region is, so its part of the grid is not known"
+ },
+ "_notes": [
+  "CO2e total output emission rate of the eGRID subregion: what its power stations emit, divided by what they generate.",
+  "g_per_kwh is lb_per_mwh x 0.45359237."
+ ]
+}

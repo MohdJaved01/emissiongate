@@ -19,9 +19,11 @@ from typer.testing import CliRunner
 
 from emissiongate.cli import app
 from emissiongate.config import load_settings
+from emissiongate.contracts import RunInputs
 from emissiongate.core import ledger as ledgers
 from emissiongate.core.factors import Factors
 from emissiongate.core.ledger import Ledger
+from emissiongate.core.methodology import METHODOLOGY_VERSION
 from emissiongate.orchestrator import evidence, pseudonyms
 from emissiongate.orchestrator.gate import Gate, PlanFiles
 from emissiongate.orchestrator.publish import Publisher
@@ -154,6 +156,91 @@ def test_a_run_is_whole_and_its_result_can_be_made_again(runs) -> None:
     assert (runs[1] / "evaluation" / "evidence.json").read_bytes() == (
         runs[0] / "evidence.json"
     ).read_bytes()
+
+
+def _in_virginia(setup: Setup) -> None:
+    setup.plan.write_bytes(setup.plan.read_bytes().replace(b"eu-west-1", b"us-east-1"))
+
+
+@respx.mock
+def test_an_evaluation_from_before_an_update_is_published_and_replayed_by_its_own_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The evaluate job ran with methodology 1.2, which had no second grid value in the US, and the
+    publish job with this version (ADR-0074). Each run is made again by its own rules."""
+    setup = Setup(tmp_path, monkeypatch)
+    _in_virginia(setup)
+    with monkeypatch.context() as before:
+        older = Factors.load().without_us_grid()
+        before.setattr(Factors, "load", lambda *_: older)
+        for module in ("gate", "evidence"):
+            before.setattr(f"emissiongate.orchestrator.{module}.METHODOLOGY_VERSION", "1.2")
+        one = setup.evaluate()
+    assert one.result.methodology_version == "1.2"
+    Api().accepted_by_alice()
+    two = setup.publish()
+    assert two.status == "accepted"
+    for run in (one.run_dir, two.run_dir):
+        assert _replay(run).differences == []
+        assert "EPA" not in (run / "comment.md").read_text(encoding="utf-8")
+    assert evidence.read(two.run_dir).engine.methodology_version == METHODOLOGY_VERSION
+    _refuses_a_version_it_was_not_made_with(one.run_dir, two.run_dir)
+    # A run that says it is older and has the newer factors is not taken for either.
+    record = one.run_dir / "inputs.json"
+    doc = json.loads(record.read_text(encoding="utf-8"))
+    doc["factors_sha256"] = Factors.load().sha256
+    with pytest.raises(evidence.EvidenceError, match="other factors or rules"):
+        evidence._factors_of(RunInputs.model_validate(doc), Factors.load(), "version x")
+
+
+def _refuses_a_version_it_was_not_made_with(one: Path, two: Path) -> None:
+    """The version decides the range, so every record of a run must name the same one."""
+
+    def relabel(file: Path, *path: str, **changed: str) -> bytes:
+        kept = file.read_bytes()
+        doc = json.loads(kept)
+        at = doc
+        for key in path:
+            at = at[key]
+        at |= changed
+        file.write_text(json.dumps(doc), encoding="utf-8")
+        return kept
+
+    newer = {"methodology_version": METHODOLOGY_VERSION}
+    # 1. The result says it was made by the newer rules, in every place where it says so.
+    for run in (one, two):
+        of = run if run == one else run / "evaluation"
+        files = {of / "evaluation.json": ("result",), of / "gate_result.json": ()}
+        files |= {run / "gate_result.json": ()}
+        kept = {f: relabel(f, *path, **newer) for f, path in files.items()}
+        comment = run / "comment.md"
+        kept[comment] = comment.read_bytes()
+        said = kept[comment].replace(
+            b"Methodology 1.2", f"Methodology {METHODOLOGY_VERSION}".encode()
+        )
+        assert said != kept[comment]
+        comment.write_bytes(said)
+        assert any("methodology" in x for x in _replay(run).differences), run
+        for f, data in kept.items():
+            f.write_bytes(data)
+    # 2. The record of the engine and that of the facts name different rules.
+    newer |= {"factors_sha256": Factors.load().sha256}
+    for run, record in ((one, one), (two, two / "evaluation")):
+        kept_one = relabel(record / "evidence.json", "engine", **newer)
+        with pytest.raises(evidence.EvidenceError, match="name different versions"):
+            _replay(run)
+        (record / "evidence.json").write_bytes(kept_one)
+        assert _replay(run).differences == []
+
+
+def test_a_run_in_the_us_has_epas_values_and_is_replayed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup = Setup(tmp_path, monkeypatch)
+    _in_virginia(setup)
+    run = setup.evaluate()
+    assert "from EPA eGRID 2023" in (run.run_dir / "comment.md").read_text(encoding="utf-8")
+    assert _replay(run.run_dir).differences == []
 
 
 def test_the_record_has_no_secret_and_no_price_that_was_not_used(runs) -> None:

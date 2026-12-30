@@ -18,6 +18,10 @@ Electricity Data, licensed under the Creative Commons Attribution 4.0 Internatio
 https://creativecommons.org/licenses/by/4.0/), in emissiongate/data/factors/ember_grid.json. Changes: only
 the latest year of each country an AWS region is in.
 
+This product includes emission rates of eGRID2023 by the US Environmental Protection Agency, from its Power Profiler
+(https://github.com/USEPA/power-profiler, MIT License, Copyright (c) 2023 U.S. Environmental Protection Agency), in
+emissiongate/data/factors/egrid_grid.json. Changes: only four parts of the US grid, also in g/kWh.
+
 None of these organisations has reviewed or endorses EmissionGate.
 
 The container image also contains OpenTofu, the AWS provider, git, Python and Debian packages. Their notices

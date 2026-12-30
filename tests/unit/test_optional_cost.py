@@ -144,12 +144,26 @@ def test_nothing_is_said_of_prices_that_are_not_there() -> None:
 
 
 def test_the_comment_says_when_the_grid_was_not_varied() -> None:
-    """G18: r5.large in us-east-1 has a second processor, and no second value for the grid."""
-    after = pj.UnitState("r5.large", 1, "us-east-1", 8760.0)
+    """G18: r5.large in GovCloud has a second processor, and no second value for the grid."""
+    after = pj.UnitState("r5.large", 1, "us-gov-east-1", 8760.0)
     here = pj.project("aws_instance.r", None, after, None, FACTORS, GATE)
     text = _comment(extra=[here])
     assert "With the other published values (the processors a type may run on)" in text
     assert "For the grid there is no second value for 1 of 1 change." in text
+
+
+def test_the_comment_names_each_second_value_with_the_credit_it_asks_for() -> None:
+    made = [
+        pj.project("x", None, pj.UnitState("m5.large", 1, region, 8760.0), None, FACTORS, GATE)
+        for region in ("us-east-1", "eu-west-1")
+    ]
+    text = _comment(extra=made[:1])
+    assert "the grid, from EPA eGRID 2023 by subregion, and the processors" in text
+    assert "ranges also with EPA eGRID 2023 by subregion." in text and "CC BY" not in text
+    text = _comment(extra=made)
+    assert "the grid, from Ember 2025 and EPA eGRID 2023 by subregion, and" in text
+    assert "ranges also with Ember 2025 (CC BY 4.0) and EPA eGRID 2023 by subregion." in text
+    assert "there is no second value" not in text
 
 
 def test_storage_carbon_does_not_need_a_price() -> None:

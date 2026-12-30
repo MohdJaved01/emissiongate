@@ -3,6 +3,7 @@
     git archive v0.6.2 src | tar -x -C DIR && mkdir DIR/work
     python tests/compat/make.py DIR DIR/work && mv DIR/work/published/* tests/compat/0.6/run
 
+A third argument is another region than Ireland: `run-us` of 0.9 was made with `us-east-1`.
 DIR becomes part of the record, so take one without a name in it. Never made again by a later
 version: that it is still readable is what `tests/unit/test_compat.py` is for.
 """
@@ -16,6 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 OLD, WORK = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+REGION = sys.argv[3] if len(sys.argv) > 3 else "eu-west-1"
 sys.modules["pyarrow"] = None  # type: ignore[assignment]  # CodeCarbon's; the gate needs none
 sys.path[:0] = [str(OLD / "src"), str(Path(__file__).resolve().parents[1])]
 
@@ -75,7 +77,7 @@ def clock() -> datetime:
 os.environ["EG_DATA_ORIGIN"] = "synthetic"
 (WORK / "estate" / ".git").mkdir(parents=True)
 plan = WORK / "plan.json"
-plan.write_bytes(d.raw(PLAN))
+plan.write_bytes(d.raw(PLAN).replace(b"eu-west-1", REGION.encode()))
 settings = dataclasses.replace(
     load_settings(WORK, ci=True), runs_dir=WORK / "runs", data_dir=WORK / "none"
 )

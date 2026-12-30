@@ -6,6 +6,12 @@ in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
 ## [Unreleased]
 
+### Changed
+
+- **Figures in four US regions have a wider range.** Our figures use EPA's grid value for a large part of the US (the NERC region). For N. Virginia, Ohio, N. California and Oregon the range now also covers EPA's value for the smaller part (the eGRID subregion). In N. Virginia that is 26% lower, and in N. California 35%. No figure changes, and thresholds still use the figure only ([ADR-0074](docs/adr/0074-the-us-grid-by-subregion-in-the-range.md)). The methodology is version 1.3; runs of older versions can still be replayed.
+- `gate --replay` refuses a run whose records name different versions of the factors or rules.
+- If you set `EG_FACTORS_DIR`: the folder must now also have `egrid_grid.json`, or nothing is evaluated.
+
 ### Security
 
 - **On GitLab, turn on *Skip branch pipelines for merge requests*** (since GitLab 19.2). Without it, everybody who may push can probably get past the gate with a green commit status of their own. This is from GitLab's source code, and not tried on a server ([PIPELINES.md](docs/PIPELINES.md#2-the-settings-of-the-project-with-the-infrastructure)). Nothing in the gate changes.

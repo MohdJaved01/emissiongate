@@ -1,0 +1,90 @@
+{
+ "repo": "example/estate",
+ "pr_number": 7,
+ "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+ "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+ "created_at": "2026-12-28T12:00:00Z",
+ "factor_version": "f584c549ee358d5980d36513267d007ecd3ee716",
+ "methodology_version": "1.2",
+ "projections": [
+  {
+   "address": "aws_autoscaling_group.web",
+   "project": "",
+   "basis": "assumed",
+   "kg_co2e_yr_before": 136.7904449500704,
+   "kg_co2e_yr_after": 4103.713348502112,
+   "kg_co2e_yr_after_low": 1671.1087478613695,
+   "kg_co2e_yr_after_high": 6536.3179491428555,
+   "kg_co2e_yr_before_low": 55.70362492871232,
+   "kg_co2e_yr_before_high": 217.8772649714285,
+   "kg_co2e_yr_delta_low": null,
+   "kg_co2e_yr_delta_high": null,
+   "kg_co2e_yr_factors_low": 3966.922903552042,
+   "kg_co2e_yr_factors_high": 3966.922903552042,
+   "kwh_yr_delta": 10864.477872000001,
+   "usd_yr_delta": null,
+   "provenance": [
+    {
+     "source": "ccf@f584c54",
+     "version": "f584c549ee358d5980d36513267d007ecd3ee716",
+     "tier": "vendored",
+     "retrieved_at": null
+    },
+    {
+     "source": "ccf@f584c54",
+     "version": "f584c549ee358d5980d36513267d007ecd3ee716",
+     "tier": "annual",
+     "retrieved_at": null
+    }
+   ],
+   "quantified": true,
+   "reason": null,
+   "environments": [],
+   "environments_known": false
+  },
+  {
+   "address": "aws_instance.odd",
+   "project": "",
+   "basis": "assumed",
+   "kg_co2e_yr_before": 0.0,
+   "kg_co2e_yr_after": 0.0,
+   "kg_co2e_yr_after_low": null,
+   "kg_co2e_yr_after_high": null,
+   "kg_co2e_yr_before_low": null,
+   "kg_co2e_yr_before_high": null,
+   "kg_co2e_yr_delta_low": null,
+   "kg_co2e_yr_delta_high": null,
+   "kg_co2e_yr_factors_low": null,
+   "kg_co2e_yr_factors_high": null,
+   "kwh_yr_delta": 0.0,
+   "usd_yr_delta": null,
+   "provenance": [],
+   "quantified": false,
+   "reason": "instance type 'x9.mega' not in ccf_aws_f584c54_all.json",
+   "environments": [],
+   "environments_known": false
+  }
+ ],
+ "machines": [
+  {
+   "address": "aws_autoscaling_group.web",
+   "project": "",
+   "instance_type": "m5.2xlarge",
+   "count": 60,
+   "copies": 1,
+   "region": "us-east-1",
+   "hours_per_year": 8760.0,
+   "telemetry": "web"
+  },
+  {
+   "address": "aws_instance.odd",
+   "project": "",
+   "instance_type": "x9.mega",
+   "count": 1,
+   "copies": 1,
+   "region": "us-east-1",
+   "hours_per_year": 8760.0,
+   "telemetry": "odd"
+  }
+ ]
+}

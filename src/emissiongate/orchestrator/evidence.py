@@ -38,7 +38,7 @@ from emissiongate.core import ledger as ledgers
 from emissiongate.core import replay
 from emissiongate.core.factors import FactorNotFound, Factors
 from emissiongate.core.ledger import Ledger, LedgerReadError
-from emissiongate.core.methodology import GATE_VERSIONS, METHODOLOGY_VERSION
+from emissiongate.core.methodology import GATE_VERSIONS, METHODOLOGY_VERSION, NO_US_GRID
 from emissiongate.core.policy import Policy, PolicyError
 
 EVIDENCE, INPUTS, LEDGER = "evidence.json", "inputs.json", "ledger.sqlite"
@@ -312,6 +312,27 @@ def replay_run(folder: Path, factors: Factors) -> Replayed:
         raise EvidenceError(f"what it recorded gives no result ({what})") from exc
 
 
+def _same_rules(engine: Engine, inputs: RunInputs) -> None:
+    """Two records of one run. Which rules it had decides the ranges, so they must not differ."""
+    if (engine.methodology_version, engine.factors_sha256) != (
+        inputs.methodology_version,
+        inputs.factors_sha256,
+    ):
+        raise EvidenceError("two records of the run name different versions of factors or rules")
+
+
+def _factors_of(run: RunInputs | Engine, factors: Factors, with_it: str) -> Factors:
+    """The factors by the rules of the run's own version, if this version still has them."""
+    if run.methodology_version in NO_US_GRID:
+        factors = factors.without_us_grid()
+    if run.factors_sha256 != factors.sha256 or run.methodology_version not in GATE_VERSIONS:
+        raise EvidenceError(
+            f"it was made with other factors or rules than this version has; "
+            f"replay it with {with_it}"
+        )
+    return factors
+
+
 def _replay(folder: Path, factors: Factors) -> Replayed:
     found = read(folder)
     if found.kind == "publish" and not (folder / RESULT).is_file():
@@ -319,14 +340,9 @@ def _replay(folder: Path, factors: Factors) -> Replayed:
     if found.kind not in ("evaluate", "publish"):
         raise EvidenceError(f"only a run of the gate can be replayed, and this is a {found.kind}")
     inputs, result = model(folder / INPUTS, RunInputs), model(folder / RESULT, GateResult)
-    for run in (inputs, found.engine):
-        same = run.factors_sha256 == factors.sha256
-        if not same or run.methodology_version not in GATE_VERSIONS:
-            with_it = found.engine.image or f"version {found.engine.version}"
-            raise EvidenceError(
-                f"it was made with other factors or rules than this version has; "
-                f"replay it with {with_it}"
-            )
+    with_it = found.engine.image or f"version {found.engine.version}"
+    shipped, factors = factors, _factors_of(inputs, factors, with_it)
+    _same_rules(found.engine, inputs)
     try:
         policy = Policy.from_docs(inputs.policy, inputs.suppressions)
     except PolicyError as exc:
@@ -360,7 +376,10 @@ def _replay(folder: Path, factors: Factors) -> Replayed:
             theirs = Policy.from_docs(inputs.policy, inputs.suppressions).gate
         except PolicyError as exc:
             raise EvidenceError(f"the evaluation's policy cannot be read: {exc}") from None
-        out.differences += replay.evaluation(inputs, ev, factors, theirs)
+        # An evaluation can be published by the next version, so it has rules of its own.
+        its = _factors_of(inputs, shipped, with_it)
+        _same_rules(read(of).engine, inputs)
+        out.differences += replay.evaluation(inputs, ev, its, theirs)
     else:
         out.differences += replay.evaluation(inputs, ev, factors, policy.gate)
     if not (folder / COMMENT).is_file():

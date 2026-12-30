@@ -77,3 +77,4 @@ Short, immutable records. To change a decision, add a new ADR that supersedes th
 | [0071](0071-a-companys-model-endpoint-and-the-bake-off.md) | A company's own model endpoint, and a bake-off to choose the model | accepted |
 | [0072](0072-the-gate-as-one-job-gitlab-and-jenkins.md) | The gate as one job, for GitLab and Jenkins | accepted |
 | [0073](0073-azure-devops-and-bitbucket-with-named-people.md) | Azure DevOps and Bitbucket, where only named people accept | accepted |
+| [0074](0074-the-us-grid-by-subregion-in-the-range.md) | In the US, the range also covers EPA's value for the smaller part of the grid | accepted |

@@ -5,11 +5,13 @@ are known, and both are published values:
 
 - a type may run on several processors, or on one that CCF does not rate, for which it takes the
   average of those it does. The range covers each of them;
-- for most regions a second source has a grid intensity too. The range covers both, each time with
-  the same source on both sides of the change.
+- for most regions there is a second grid intensity: Ember's, or in the US EPA's for a smaller part
+  of the grid than CCF takes. The range covers both, each time with the same source on both sides
+  of the change.
 
 The load is not varied: `projection.py` and `fleet.py` do that for a load nobody has measured. A
-range of no width means that there is no other published value. It never means an exact figure.
+range of no width means that no other published value fits both sides. It never means an exact
+figure.
 """
 
 from __future__ import annotations
@@ -64,16 +66,25 @@ def _paired(factors: Factors, before: list[Load], after: list[Load]) -> bool:
     return len(before) == len(after) == 1 and kind(before[0]) == kind(after[0])
 
 
+def _one_source(values: list[Sourced[float] | None]) -> bool:
+    """Whether every side has a value, and all are from one source, so that they can be compared."""
+    if any(v is None for v in values):
+        return False
+    names = {v.provenance.source.partition("@")[0] for v in values if v not in (None, ABSENT)}
+    return len(names) <= 1
+
+
 def _grids(
     factors: Factors, region_before: str | None, region_after: str | None
 ) -> list[tuple[float, float]]:
-    """(before, after) g/kWh from each source that has every region of the change."""
+    """(before, after) g/kWh from each source that has every region of the change. A move between
+    the US and elsewhere has only the first: EPA has no other country, and Ember another method."""
 
     regions = (region_before, region_after)
 
     def pair(of: Callable[[str], Sourced[float] | None]) -> tuple[float, float] | None:
         values = [of(r) if r is not None else ABSENT for r in regions]
-        if any(v is None for v in values):
+        if not _one_source(values):
             return None
         before, after = (v.value for v in values)  # type: ignore[union-attr]
         return before, after
@@ -131,8 +142,8 @@ def around(value: float, found: Range) -> Range:
 
 
 def sources(factors: Factors, *regions: str | None) -> tuple[Provenance, ...]:
-    """Where the second grid figure is from, if it was used."""
+    """Where the second grid figure is from, if one was used."""
     found = [factors.other_g_per_kwh(r) for r in regions if r is not None]
-    if not found or any(x is None for x in found):
+    if not found or not _one_source(found):
         return ()
     return tuple(dict.fromkeys(x.provenance for x in found if x is not None))

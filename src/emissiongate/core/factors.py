@@ -20,7 +20,9 @@ from typing import Literal
 from emissiongate.contracts import Provenance
 
 FACTORS_FILE = "ccf_aws_f584c54_all.json"
-OTHER_GRID_FILE = "ember_grid.json"  # a second source, for the range of a figure only (ADR-0042)
+# Second values for the grid, for the range of a figure only (ADR-0042, ADR-0074).
+OTHER_GRID_FILE = "ember_grid.json"
+US_GRID_FILE = "egrid_grid.json"
 WHOLE_MACHINE = "Apple"  # CCF's watts for it are not of one vCPU (ADR-0036)
 ARM_PREFIXES = ("AWS Graviton", "Nvidia Grace")
 UNKNOWN = "Unknown"  # CCF's name for a processor nobody has said; it is in unrated_processors
@@ -82,10 +84,15 @@ class Factors:
     """Read-only view of one vendored factors file."""
 
     def __init__(
-        self, data: dict, file_name: str = FACTORS_FILE, other_grid: dict | None = None
+        self,
+        data: dict,
+        file_name: str = FACTORS_FILE,
+        other_grid: dict | None = None,
+        us_grid: dict | None = None,
     ) -> None:
         self._data = data
         self._other_grid = other_grid
+        self._us_grid = us_grid  # None: as before methodology 1.3, no second value in the US
         meta = data["_provenance"]
         self.commit: str = meta["commit"]
         self.file_name = file_name
@@ -97,14 +104,19 @@ class Factors:
         path = path or default_factors_dir() / FACTORS_FILE
         if not path.exists():
             raise FactorNotFound(f"factors file not found: {path}")
-        other = path.with_name(OTHER_GRID_FILE)
-        if not other.exists():
-            raise FactorNotFound(f"grid file not found: {other}")
+        grids = [path.with_name(name) for name in (OTHER_GRID_FILE, US_GRID_FILE)]
+        for other in grids:
+            if not other.exists():
+                raise FactorNotFound(f"grid file not found: {other}")
         return cls(
             json.loads(path.read_text(encoding="utf-8")),
             path.name,
-            json.loads(other.read_text(encoding="utf-8")),
+            *(json.loads(other.read_text(encoding="utf-8")) for other in grids),
         )
+
+    def without_us_grid(self) -> Factors:
+        """What the versions before methodology 1.3 had, with its hash, to replay their runs."""
+        return Factors(self._data, self.file_name, self._other_grid)
 
     # ---- provenance ----------------------------------------------------------------------------
 
@@ -115,7 +127,10 @@ class Factors:
     @property
     def sha256(self) -> str:
         """Of what was read: two versions of the engine can have the same CCF commit."""
-        text = json.dumps([self._data, self._other_grid], sort_keys=True, separators=(",", ":"))
+        read = [self._data, self._other_grid]
+        if self._us_grid is not None:
+            read.append(self._us_grid)
+        text = json.dumps(read, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(text.encode()).hexdigest()
 
     def provenance(self, tier: Literal["vendored", "annual"] = "vendored") -> Provenance:
@@ -274,12 +289,12 @@ class Factors:
         return Sourced(value, self.provenance("annual"))
 
     def other_g_per_kwh(self, region: str) -> Sourced[float] | None:
-        """The second source's annual grid intensity, or None: it has none that can be compared.
+        """The second annual grid intensity, or None: there is none that can be compared.
         Only for the range of a figure (core/uncertainty.py), never in place of the first."""
         if self._other_grid is None:
             raise FactorNotFound(f"{OTHER_GRID_FILE} was not loaded")
         if region in self._other_grid["excluded_regions"]:
-            return None
+            return self._us_g_per_kwh(region)
         try:
             found = self._other_grid["regions"][region]
         except KeyError as exc:
@@ -289,6 +304,21 @@ class Factors:
         version = f"{meta['retrieved']} sha256:{meta['sha256'][:12]}"
         return Sourced(
             float(found["g_per_kwh"]), Provenance(source=source, version=version, tier="annual")
+        )
+
+    def _us_g_per_kwh(self, region: str) -> Sourced[float] | None:
+        """EPA's for the subregion. CCF's is EPA's too, for a larger NERC region (ADR-0074)."""
+        if self._us_grid is None or region in self._us_grid["excluded_regions"]:
+            return None
+        try:
+            found = self._us_grid["regions"][region]
+        except KeyError as exc:
+            raise FactorNotFound(f"region {region!r} not in {US_GRID_FILE}") from exc
+        meta = self._us_grid["_provenance"]
+        version = f"{meta['commit'][:7]} sha256:{meta['sha256'][:12]}"
+        return Sourced(
+            float(found["g_per_kwh"]),
+            Provenance(source=f"egrid@{found['year']}", version=version, tier="annual"),
         )
 
     def has_region(self, region: str) -> bool:
