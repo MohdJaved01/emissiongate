@@ -1,5 +1,5 @@
 """What a version wrote and what was written for it can still be used (ADR-0063). The folders in
-`tests/compat` were made with 0.6.2, 0.7.0 and 0.8.0 and are not made again."""
+`tests/compat` were made with 0.6.2, 0.7.0, 0.8.0 and 0.9.0 and are not made again."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from emissiongate.core.replay import judged
 from emissiongate.orchestrator.publish import load_evaluation
 
 COMPAT = Path(__file__).resolve().parents[1] / "compat"
-VERSIONS = ["0.6", "0.7", "0.8"]
+VERSIONS = ["0.6", "0.7", "0.8", "0.9"]
 
 
 @pytest.fixture(params=VERSIONS)
