@@ -56,7 +56,7 @@ jobs:
           tofu plan -input=false -lock=false -out="$RUNNER_TEMP/plan.bin" > /dev/null # it can print secrets into the log
           tofu show -json "$RUNNER_TEMP/plan.bin" > "$RUNNER_TEMP/plan.json"
       # The plan holds secrets in plain text. It stays on this runner: never upload it.
-      - uses: MohdJaved01/emissiongate@097bcc0e89cbc517c1384c7350a4b58d44c8a750 # v0.9.1
+      - uses: MohdJaved01/emissiongate@9bc45d21cadd1bbce5cedfbdc82ee0455bc5dc02 # v0.10.0
         with:
           command: evaluate
           path: estate

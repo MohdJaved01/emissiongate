@@ -16,7 +16,7 @@ In a git repository with `.tf` files, on a branch. You need Docker, and no AWS c
 
 ```bash
 docker run --rm --network none -v "$PWD:/src:ro" --workdir /src \
-  ghcr.io/mohdjaved01/emissiongate:0.9.1 gate --local
+  ghcr.io/mohdjaved01/emissiongate:0.10.0 gate --local
 ```
 
 It prints the comment that a pull request would get. The [quickstart](docs/QUICKSTART.md) goes on from there: two workflow files, and every pull request has it. Or copy one of the [example repositories](docs/EXAMPLES.md).

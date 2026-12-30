@@ -19,7 +19,7 @@ Compare the branch you are on with the default branch:
 <!-- quickstart: local -->
 ```bash
 docker run --rm --network none -v "$PWD:/src:ro" --workdir /src \
-  ghcr.io/mohdjaved01/emissiongate:0.9.1 gate --local
+  ghcr.io/mohdjaved01/emissiongate:0.10.0 gate --local
 ```
 
 The first time, Docker downloads the image, about 460 MB. It has OpenTofu and the AWS provider in it. After that it takes under a minute, and prints the comment that a pull request would get. The container
@@ -31,7 +31,7 @@ has no network, and it cannot write to your directory.
 dir="$(mktemp -d)" # not in the repository: a plan holds secrets in plain text
 tofu plan -out="$dir/plan.bin" && tofu show -json "$dir/plan.bin" > "$dir/plan.json" &&
   docker run --rm --network none -v "$dir/plan.json:/plan.json:ro" \
-    ghcr.io/mohdjaved01/emissiongate:0.9.1 gate --plan-json /plan.json
+    ghcr.io/mohdjaved01/emissiongate:0.10.0 gate --plan-json /plan.json
 rm -r "$dir"
 ```
 
