@@ -1,0 +1,10 @@
+# The keys that 0.9 knew in an organisation's file only.
+version: 1
+gate:
+  ack_kg_co2e_yr: 100
+  break_glass:
+    label: eg/incident
+    users: [carol]
+limits:
+  warn_kg_co2e_yr: 60
+  ack_kg_co2e_yr: 120

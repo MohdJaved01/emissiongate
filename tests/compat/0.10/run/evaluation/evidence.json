@@ -1,0 +1,66 @@
+{
+ "schema_version": 1,
+ "kind": "evaluate",
+ "run_id": "20261228T120000Z-gate-pr7",
+ "created_at": "2026-12-28T12:00:00Z",
+ "status": "ack_required",
+ "reason_code": null,
+ "repo": "example/estate",
+ "pr_number": 7,
+ "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+ "engine": {
+  "version": "0.10.0",
+  "image": null,
+  "methodology_version": "1.3",
+  "factors_version": "f584c549ee358d5980d36513267d007ecd3ee716",
+  "factors_sha256": "bc65e10f7be57648fcd8574568ab94aa5682f79221793c060fc8964dcb9b848a"
+ },
+ "inputs": [
+  {
+   "read_by": "plan.read",
+   "name": "plan",
+   "sha256": "3df579d9c51afea8d53e0b49b245633d8cc4b9e2f1bd6b3b984490e70d15958a"
+  }
+ ],
+ "ledger_events": 8,
+ "ledger_head": "5ca0ddd1a32af10e2495dac257a27fe1594ee1f98a5b95df4b6dcbefddf9c4cd",
+ "files": [
+  {
+   "path": "blobs/411f704fd080f85c5268c01aa886485abc26a3b4991f48f4bf7796fc2ee0a42b.json",
+   "sha256": "411f704fd080f85c5268c01aa886485abc26a3b4991f48f4bf7796fc2ee0a42b",
+   "bytes": 1452
+  },
+  {
+   "path": "comment.md",
+   "sha256": "a2626ad8ce88db6ea7d6a5163095220b2c19eaf024c28c5c86d892585c367cdb",
+   "bytes": 2471
+  },
+  {
+   "path": "evaluation.json",
+   "sha256": "fcbd86fcf3e36dd5220d97d61a1174deb1d5da2d5a4c3a9d8126ff94e0e57feb",
+   "bytes": 3737
+  },
+  {
+   "path": "gate_result.json",
+   "sha256": "9b94962708a4f57aa297bcd66e1e0dbd4203fb13de8557ff958facd64e30e5fa",
+   "bytes": 3296
+  },
+  {
+   "path": "inputs.json",
+   "sha256": "7dbb82eb2e38a74a667a4d2c907e8fdaa3cab79ba5217dff15a83800bb616d0e",
+   "bytes": 3760
+  },
+  {
+   "path": "ledger.sqlite",
+   "sha256": "a127c304e029ddaae62dd1ea95c02baeb450cef6198d42d18a94c6930941f703",
+   "bytes": 12288
+  },
+  {
+   "path": "prediction.json",
+   "sha256": "e19b5b4bde32f43182a288972f13377bea8e7b5b9147da9a44cbc5124d43a94b",
+   "bytes": 2621
+  }
+ ],
+ "pseudonymised_from": null,
+ "without_evaluation": null
+}
