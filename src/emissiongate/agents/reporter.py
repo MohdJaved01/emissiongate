@@ -18,7 +18,7 @@ from emissiongate.core.factors import Factors
 from emissiongate.core.methodology import METHODOLOGY_VERSION, SCOPE
 from emissiongate.core.runs import USAGE_BASED
 from emissiongate.core.verdict import conclusion, factor_range, totals
-from emissiongate.report.render import published_delta, render_markdown
+from emissiongate.report.render import published_delta, render
 from emissiongate.report.sanitize import INVALID, checked, code, plain, text
 from emissiongate.tools.scm import MARKER, MAX_ANNOTATIONS, Annotation
 
@@ -352,7 +352,7 @@ def gate_comment(
     long = len(rows) > MAX_LISTED
     seen = sum(1 for c in result.changes if c.change != "unchanged")
     shown = sorted(rows, key=lambda r: -abs(r["delta"]))[:MAX_LISTED] if long else rows
-    return render_markdown(
+    return render(
         "gate_comment.md.j2",
         sections=_sections(result, shown, rows, not_quantified, other),
         evaluated=sum(1 for p in result.projects if not p.reason),

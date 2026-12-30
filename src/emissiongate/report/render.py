@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 
 from emissiongate.contracts import PilotSummary
 from emissiongate.report import sanitize
@@ -43,12 +43,13 @@ def usd(value: float) -> str:
     return f"{value:,.0f}"
 
 
-def env(autoescape: bool) -> Environment:
+def env() -> Environment:
     e = Environment(
         loader=FileSystemLoader(str(TEMPLATES)),
         undefined=StrictUndefined,
-        # Not for Markdown, which has its own escaping: the filters below.
-        autoescape=autoescape,  # noqa: S701
+        # By the template's name. Markdown has its own escaping, the filters below, and
+        # tests/security/test_templates.py knows every value that is shown without one.
+        autoescape=select_autoescape(enabled_extensions=("html.j2",), disabled_extensions=()),
         trim_blocks=True,
         lstrip_blocks=True,
         keep_trailing_newline=True,
@@ -61,12 +62,8 @@ def env(autoescape: bool) -> Environment:
     return e
 
 
-def render_markdown(template: str, **ctx: object) -> str:
-    return env(False).get_template(template).render(**ctx)
-
-
-def render_html(template: str, **ctx: object) -> str:
-    return env(True).get_template(template).render(**ctx)
+def render(template: str, **ctx: object) -> str:
+    return env().get_template(template).render(**ctx)
 
 
 CHANGE_SUMMARY = {
@@ -118,4 +115,4 @@ def change_summary(template: str, params: dict[str, str], old_type: str | None) 
 
 
 def render_pilot(summary: PilotSummary) -> str:
-    return render_markdown("pilot.md.j2", s=summary)
+    return render("pilot.md.j2", s=summary)

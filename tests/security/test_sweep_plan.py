@@ -191,7 +191,7 @@ def test_a_sensitive_tag_is_in_no_file(
 def test_the_report_shows_text_of_a_customer_as_text() -> None:
     """A tag or a `for_each` key can hold markup, and the report is a page in a browser."""
     evil = "<img src=x onerror=alert(1)>"
-    page = env(True).from_string("{{ x }}").render(x=evil)
+    page = env().from_string("{{ x }}").render(x=evil)
     assert "<img" not in page and "&lt;img" in page
 
 

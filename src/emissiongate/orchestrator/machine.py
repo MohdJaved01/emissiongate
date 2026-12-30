@@ -38,7 +38,7 @@ from emissiongate.orchestrator.configuration import trusted_settings
 from emissiongate.orchestrator.evidence import About
 from emissiongate.orchestrator.measure import Measurement, Tracker
 from emissiongate.report import sanitize
-from emissiongate.report.render import change_summary, published_delta, render_html, render_markdown
+from emissiongate.report.render import change_summary, published_delta, render
 from emissiongate.tools import gitrefs, tf
 
 log = logging.getLogger(__name__)
@@ -518,7 +518,7 @@ class Machine:
         valued_event = strategist.ledger_valuation(ctx, valuation, "validator")
         if v.ok:
             assert said is not None
-            body = render_markdown(
+            body = render(
                 "pr_body.md.j2",
                 title=title,
                 mode=ctx.mode,
@@ -721,7 +721,7 @@ class Machine:
                 }
             )
         refused = len({a.resource_id for a in strategy.advisories} | set(strategy.no_action))
-        html = render_html(
+        html = render(
             "report.html.j2",
             m=manifest,
             records=[(facts_by_id[rid].resource, rec) for rid, rec in rows],
