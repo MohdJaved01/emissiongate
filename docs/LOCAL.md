@@ -29,7 +29,7 @@ Add this to `.pre-commit-config.yaml`, then run `pre-commit install --hook-type 
 ```yaml
 repos:
   - repo: https://github.com/MohdJaved01/emissiongate
-    rev: dd629de1ad28aaee8369e3f70a2bc3ebe6b4336e # v0.9.0
+    rev: 097bcc0e89cbc517c1384c7350a4b58d44c8a750 # v0.9.1
     hooks:
       - id: emissiongate-docker
         # args: [--strict] # stop a push whose check would fail
