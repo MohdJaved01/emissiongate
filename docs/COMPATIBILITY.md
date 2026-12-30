@@ -69,5 +69,6 @@ What else to do, by the version you come from. Do every row from yours down to t
 | 0.7.0 | 0.7.1 | keep `fetch-depth: 0` in the checkout step. If you make your own plans, take the check of the merge commit from [our workflow](../examples/workflows/emissiongate-gate.plan-json.yml), and with Atlantis set `--checkout-strategy=merge` |
 | 0.7 | 0.8 | if the gate uses your metrics, expect a range where fewer than 500 hours have a known load. If you read the sweep's JSON, `usd_synthetic_saved_yr` is now `usd_saved_yr`. If you run the demo, run `emissiongate estate` again |
 | 0.8 | 0.9 | if you copied a workflow of ours that runs `tofu plan`, add `> /dev/null` to that command: what it prints can have secrets, and many people can read the job's log. No change to files |
+| 0.9 | 0.10 | expect wider ranges in four US regions; no figure changes. If you set `EG_FACTORS_DIR`, add `egrid_grid.json` to that folder. On GitLab, turn on [*Skip branch pipelines for merge requests*](PIPELINES.md#2-the-settings-of-the-project-with-the-infrastructure) |
 
 Something went wrong? [Go back](RUNBOOKS.md#take-back-a-version).
