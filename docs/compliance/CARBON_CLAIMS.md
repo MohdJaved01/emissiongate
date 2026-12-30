@@ -5,7 +5,7 @@ For sustainability, communication and legal teams. As of 28 December 2026. Not l
 ## The statement of method
 
 > EmissionGate **estimates** the greenhouse gas emissions of making the electricity that cloud resources use in a year. It multiplies the size, the hours and the load of a resource with energy coefficients and
-> yearly grid averages published by Cloud Carbon Footprint, location-based. Ranges also use grid averages by Ember, and suggestions to move work to other hours use half-hourly values of Great Britain's grid operator. The load of a new resource
+> yearly grid averages published by Cloud Carbon Footprint, location-based. Ranges also use grid averages by Ember and, for the US, by EPA, and suggestions to move work to other hours use half-hourly values of Great Britain's grid operator. The load of a new resource
 > is assumed and shown as a range. Network traffic, managed storage, the making of the hardware and the supply of fuel are not included. It is not a measurement, and nobody outside the project has reviewed the method yet.
 
 In full: [METHODOLOGY.md](../METHODOLOGY.md). Every result of the gate and every run report names the version of the method and the source of its factors. If you quote a figure, quote these with it, and the range if there is one.

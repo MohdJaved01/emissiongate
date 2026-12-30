@@ -31,6 +31,8 @@ def evaluation(inputs: RunInputs, ev: GateEvaluation, factors: Factors, gate: di
     stored = list(ev.result.projections)
     if [(p.project, p.address) for p in made] != [(p.project, p.address) for p in stored]:
         return ["the figures are not of the resources in the facts"]
+    if ev.result.methodology_version != inputs.methodology_version:
+        out.append("the methodology that the result names is not the one of its facts")
     out += [f"the figure of {a.address}" for a, b in zip(made, stored, strict=True) if a != b]
     of = {(p.project, p.address): p for p in made}
     facts = {s.ledger_event_id: s for s in inputs.savings}

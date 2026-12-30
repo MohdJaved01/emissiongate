@@ -35,6 +35,15 @@ def test_an_old_run_is_verified_and_replayed(command: list[str], old: Path) -> N
     assert done.exit_code == 0, done.output
 
 
+@pytest.mark.parametrize("command", [["evidence", "verify"], ["gate", "--replay"]])
+def test_an_old_run_in_the_us_is_replayed_with_the_factors_it_had(command: list[str]) -> None:
+    """0.9.1 had no second grid value for Virginia. Its run is made again without it (ADR-0074)."""
+    run = COMPAT / "0.9" / "run-us"
+    assert "EPA" not in (run / "comment.md").read_text(encoding="utf-8")
+    done = CliRunner().invoke(app, [*command, str(run)])
+    assert done.exit_code == 0, done.output
+
+
 def test_an_old_run_is_exported(old: Path) -> None:
     done = CliRunner().invoke(app, ["evidence", "export", str(old / "run")])
     assert done.exit_code == 0, done.output

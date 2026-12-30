@@ -35,8 +35,11 @@ Please answer each with *acceptable*, *acceptable if…* or *not acceptable*, an
    Ireland's, 305. Ember has 39 for Switzerland and 218 for the United Kingdom. We publish CCF's and show the other in the range. Calgary
    (`ca-west-1`) has Canada's average in both sources. Should we correct any of them?
 5. CCF's values are old in places. Ember's are from 2025 (2024 for Hong Kong and Bahrain), but count the whole life cycle of each source and a whole country.
-   Should we change to Ember, stay with CCF, or use something else? The table is in §3c.
-6. Is it right to show the distance between the two as the uncertainty of the grid factor? They differ in method, and not only in quality.
+   Should we change to Ember, stay with CCF, or use something else? The table is in §3c. In the US both values are of EPA's eGRID2023: CCF's for the
+   large NERC region, the other for the smaller subregion. That is 365 or 270 g/kWh for N. Virginia, and 299 or 195 for N. California. Which area should a figure use? And is
+   SERC Virginia/Carolina the right subregion for N. Virginia, whose utilities are in the PJM market? For `us-gov-east-1` CCF's code has the value of
+   SERC, and its documentation that of RFC.
+6. Is it right to show the distance between the two as the uncertainty of the grid factor? They differ in method, or in the US in area, and not only in quality.
 
 **Energy**
 

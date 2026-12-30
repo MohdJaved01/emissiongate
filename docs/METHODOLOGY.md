@@ -3,12 +3,13 @@
 How EmissionGate turns usage into kWh and kgCO2e, how it values each intervention, and how it
 measures its own footprint.
 
-**Version 1.2** (29 December 2026). Every comment, check, ledger and prediction names it; the history is in §8.
+**Version 1.3** (30 December 2026). Every comment, check, ledger and prediction names it; the history is in §8.
 
 Every coefficient here comes from
 `src/emissiongate/data/factors/ccf_aws_f584c54_all.json`, which `scripts/extract_factors.py` extracts from
 Cloud Carbon Footprint (Apache-2.0) at commit `f584c549ee358d5980d36513267d007ecd3ee716` (ADR-0036). Do not
-type coefficients into code — load them. The second grid values of §3c are Ember's, from `ember_grid.json` beside it.
+type coefficients into code — load them. The second grid values of §3c are Ember's and, for the US, EPA's,
+from `ember_grid.json` and `egrid_grid.json` beside it.
 
 ## 0. Scope
 
@@ -208,21 +209,30 @@ range = min … max of kg(after) − kg(before)
 - **Processor.** `r5.large` runs on Cascade Lake or Skylake. The figure uses their mean, the range each of them. For a
   processor that CCF does not rate (`m6i`), the figure uses CCF's average and the range goes from the lowest to the highest that it does
   rate. That is wide, and it is what is known. Apple's are left out: they are of a whole machine (ADR-0036).
-- **Grid.** CCF's value and Ember's latest for the country. Both sides of a change always have the same source. US regions have only
-  CCF's: it uses parts of the country, Ember all of it.
+- **Grid.** CCF's value and a second one: Ember's latest for the country, or in the US that of EPA's eGRID for the smaller part of the grid that the region
+  is in (ADR-0074). Both sides of a change always have the same source, so a move between the US and another country has only CCF's. So have the GovCloud
+  regions: AWS does not say in which state they are.
 - **One unknown is one unknown.** If a type stays the same, or changes to one with the same list of processors, the processor is the same on both sides.
   A mix of types is treated so only if all its types stay the same. Two families whose processor CCF calls "Unknown" do not have the same one.
 - The range of a pull request is the sum of the lowest and the sum of the highest, so it is on the safe side.
 
 The load is not in this range. If nobody measured it, the figure is `assumed` and has a range for that too (§3b). A range
-of no width means that there is no second published value. It does not mean that the figure is exact. The
+of no width means that there is no second published value that fits both sides of the change. It does not mean that the figure is exact. The
 ranges decide nothing: thresholds are compared with the figure.
 
-**The two grid sources.** CCF's regional values have no year in its files; ours are its newest version. Ember's count the whole life cycle of
-each power source; CCF's are, as far as we can tell, of what the power station emits. So Ember's are expected to be higher where the grid is clean. They
-are never used in place of CCF's. The regions where they differ by more than a quarter:
+**The sources for the grid.** CCF's regional values have no year in its files; ours are its newest version. [It says](https://github.com/cloud-carbon-footprint/cloud-carbon-footprint/blob/f584c549ee358d5980d36513267d007ecd3ee716/microsite/docs/HowItWorks/Methodology.md)
+that they are from the European Environment Agency for Europe, from Carbon Data Intelligence for other countries, and from EPA's eGRID2023 for the US. Ember's count the whole
+life cycle of each power source; CCF's are, as far as we can tell, of what the power station emits. So Ember's are expected to be higher where the grid is clean. They
+are never used in place of CCF's.
 
-| Region | Country | CCF, g/kWh | Ember | Ember / CCF |
+**In the US both values are EPA's**, of the same edition, eGRID2023. They are *CO2e total output emission rates*: what the power stations in an area emit, divided by what they generate.
+CCF takes the large NERC regions, so California and Oregon have the same value. It holds that they fit what a data centre consumes better than the smaller
+subregions. The range has the subregion too. So in the US the range shows the choice of area, and not whether two sources agree. EPA publishes the rates in lb/MWh, and
+`g/kWh = lb/MWh × 0.45359237`.
+
+The regions where the two values differ by more than a quarter:
+
+| Region | Country | CCF, g/kWh | The other | The other / CCF |
 |---|---|---:|---:|---:|
 | eu-central-2 | Switzerland | 368 | 39.049 (2025) | 0.11 |
 | eu-north-1 | Sweden | 8 | 35.579 (2025) | 4.45 |
@@ -235,6 +245,8 @@ are never used in place of CCF's. The regions where they differ by more than a q
 | ap-south-2 | India | 951.82 | 665.68 (2025) | 0.70 |
 | eu-west-2 | United Kingdom | 305 | 218.001 (2025) | 0.71 |
 | me-central-1 | United Arab Emirates | 365.2 | 469.657 (2025) | 1.29 |
+| us-west-1 | US, California | 298.650 | 195.037 (subregion, 2023) | 0.65 |
+| us-east-1 | US, Virginia and Carolina | 365.128 | 270.489 (subregion, 2023) | 0.74 |
 
 Two of CCF's values look like mistakes there: Zurich (`eu-central-2`) has Germany's, and London (`eu-west-2`) has Ireland's.
 Calgary (`ca-west-1`) has the average of Canada in both sources, so its range does not show that Alberta's grid is another one.
@@ -314,7 +326,7 @@ run with `--resume` that took fixes of a stopped one: their energy is in that ru
 ## 6. Golden values (tests must match to 3 decimal places)
 
 Computed from `src/emissiongate/data/factors/ccf_aws_f584c54_all.json` with the formulas above.
-G16 and G17 also use `ember_grid.json`.
+G16 and G17 also use `ember_grid.json`, G18 and G19 `egrid_grid.json`.
 
 Savings and deltas are differences of the published before/after values, each rounded to 3
 decimals. The unrounded difference can differ by up to 0.001 (G2 36.4384, G3 96.6246, G6 +59.1945 and
@@ -379,7 +391,11 @@ delta **+23.854**.
 `11.227`, to 6.32 W (EPYC 5th Gen) with CCF's, `76.661`.
 
 **G18 — range of two processors.** 1 × `r5.large`, us-east-1, at 0.50: Skylake 2.355 W a vCPU, `kg 28.483`; Cascade Lake 2.375 W, `kg 28.629`.
-There is no second value for the grid.
+With the subregion's 270.489 g/kWh the first is `21.101`, so the range is `21.101` to `28.629`. In `us-gov-east-1`, with the same value of CCF and no second one, it is
+`28.483` to `28.629`. (Until version 1.3 that was the range of `us-east-1` too.)
+
+**G19 — range in a US region.** G5 at 0.50, `kwh 1871.993`, one rated processor: `kg 683.517` with CCF's 365.128 g/kWh; the subregion has 596.326 lb/MWh, which is
+270.489 g/kWh, `506.353`. Range `506.353` to `683.517`.
 
 **G15 — gate, a week with three sizes.** Weekdays 4 from 08:00, 2 from 18:00, 0 from 22:00: 240 instance hours a week, so 4 for
 60 hours a week, `3128.571` hours a year.
@@ -413,6 +429,7 @@ factors have their own version.
 
 | Version | Date | What changed |
 |---|---|---|
+| 1.3 | 30 Dec 2026 | the range of a figure in four US regions also covers EPA's value for the subregion (§3c, ADR-0074). No figure changed, and no threshold uses the range. The range of G18 changed. Older runs are replayed without it |
 | 1.2 | 29 Dec 2026 | the sweep on a customer's own data (§3): instance-hours of whole weeks, with a mean number of instances that is not rounded; no figure with too few hours. What the own footprint leaves out is named, and then there is no payback (§5). In the gate only hours with a known load count towards `min_datapoints`; from the same facts its figures are as in 1.1, so older runs can still be replayed. No figure of §6 changed |
 | 1.1 | 26 Dec 2026 | scope written down (§0); a range from the other published values (§3c, ADR-0042); prices from the customer's files (§3b); comparison after deploy (§3d) and with AWS's report (§4). A series must have the load of a GPU, and only its last 35 days count. No figure of §6 changed |
 | 1.0 | 24 Dec 2026 | as released with EmissionGate 0.3.0, which did not name it |

@@ -4,3 +4,4 @@
 *.png binary
 *.parquet binary
 tests/compat/*/run/** -text
+tests/compat/*/run-us/** -text

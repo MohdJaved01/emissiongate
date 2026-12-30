@@ -29,7 +29,7 @@ KNOWN = {
         "r.projection_event_id s.ledger_event_id s.quantified seen single",
         # one of a few words that the contract allows, or our own
         "c.change icon label marker priced r.data_origin r.reason_code row.basis s.p.reason_code",
-        "s.template scope factors_source other_source",
+        "s.template scope factors_source other_source credited_source",
         # from the policy of the target branch, which a pull request cannot change
         "gate.ack_label glass.label",
         # git's own hash: only the gate in one job shows it like this, and it asks git

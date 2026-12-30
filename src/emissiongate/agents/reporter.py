@@ -252,17 +252,19 @@ def _sections(
     return out[:MAX_PROJECTS]
 
 
-def _other_source(result: GateResult) -> str:
-    """The second grid source behind the ranges, for the credit its licence asks for."""
-    years = sorted(
-        {
-            v.source.removeprefix("ember@")
-            for p in result.projections
-            for v in p.provenance
-            if v.source.startswith("ember@")
-        }
-    )
-    return f"Ember {', '.join(checked('number', y) for y in years)}" if years else ""
+# The second values for the grid, by their name in a figure's provenance (core/factors.py), and the
+# credit that a licence asks for.
+OTHER_GRIDS = {"ember": ("Ember", "", " (CC BY 4.0)"), "egrid": ("EPA eGRID", " by subregion", "")}
+
+
+def _other_source(result: GateResult, credit: bool = False) -> str:
+    """The second grid values behind the ranges, each with the years of its values."""
+    used = sorted({v.source.partition("@")[::2] for p in result.projections for v in p.provenance})
+    out = []
+    for key, (name, area, licence) in OTHER_GRIDS.items():
+        if years := [checked("number", year) for k, year in used if k == key]:
+            out.append(f"{name} {', '.join(years[:5])}{area}{licence if credit else ''}")
+    return " and ".join(out)
 
 
 def _one_grid(result: GateResult) -> int:
@@ -270,7 +272,7 @@ def _one_grid(result: GateResult) -> int:
     return sum(
         p.quantified
         and (p.kg_co2e_yr_factors_high or 0.0) - (p.kg_co2e_yr_factors_low or 0.0) > 1e-9
-        and not any(v.source.startswith("ember@") for v in p.provenance)
+        and not any(v.source.partition("@")[0] in OTHER_GRIDS for v in p.provenance)
         for p in result.projections
     )
 
@@ -377,6 +379,7 @@ def gate_comment(
         factor_range=factor_range(result.projections),
         single=_single(result),
         other_source=_other_source(result),
+        credited_source=_other_source(result, credit=True),
         one_grid=_one_grid(result),
         asked=_asked(result, gate_cfg, platform) if result.status == "ack_required" else [],
         glass=approval.BreakGlass.of(gate_cfg),
