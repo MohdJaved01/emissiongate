@@ -1,4 +1,8 @@
 # EmissionGate in Bitbucket Pipelines (docs/PIPELINES.md). Bitbucket merges the target branch before it runs this.
+# WARNING: everybody who may push to this repository can get the gate's token, because a step that they add here
+# runs before anybody reviews it. The token can also approve and merge. If you do not trust them with that, do not
+# use the gate on Bitbucket. How to limit the token (step 2):
+# https://github.com/MohdJaved01/emissiongate/blob/main/docs/PIPELINES.md#bitbucket
 pipelines:
   pull-requests:
     "**":
