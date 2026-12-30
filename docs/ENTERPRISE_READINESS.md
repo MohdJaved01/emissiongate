@@ -11,7 +11,7 @@ a phase only when its **Done when** criteria are shown with a command or test ou
 
 ## Where we stand
 
-29 December 2026, version 0.9.0. **Not ready for 1.0**: five of the eleven [exit criteria](#definition-of-production-ready-10-exit-criteria) are met, and most of what is missing needs people outside the project.
+30 December 2026, version 0.9.1. **Not ready for 1.0**: five of the eleven [exit criteria](#definition-of-production-ready-10-exit-criteria) are met, and most of what is missing needs people outside the project.
 
 | | Criterion | Met | What shows it, or what is missing |
 |---|---|---|---|
