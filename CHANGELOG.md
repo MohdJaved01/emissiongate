@@ -4,6 +4,12 @@ What changes for people who use EmissionGate. Versions follow [semantic versioni
 before 1.0 a minor version may break things, and says so here. A release cannot be made without a section
 in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
+## [Unreleased]
+
+### Changed
+
+- The image has OpenTofu 1.13.14, which fixes [a way for a module from elsewhere to read files](https://github.com/opentofu/opentofu/security/advisories/GHSA-9jm2-7fph-28cr) while it is installed. EmissionGate was not affected: it refuses such modules before OpenTofu starts. If you run OpenTofu in your own plan job, update it there.
+
 ## [0.9.0]
 
 ### Added

@@ -21,14 +21,14 @@ FROM python:3.13-slim-trixie@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf
 
 # --- OpenTofu and the provider mirror -------------------------------------------------------------
 FROM base AS fetch-amd64
-ADD --checksum=sha256:fd5382d25a14f19fd03c6190407bd1e940492b81cbf72c00a6d0743a0eba7068 \
-    https://github.com/opentofu/opentofu/releases/download/v1.13.13/tofu_1.13.13_linux_amd64.zip /fetch/tofu.zip
+ADD --checksum=sha256:0d0db2d476be176904cb4f3052560ee9ca2c85cf6c8d707186988ffd4ef18bea \
+    https://github.com/opentofu/opentofu/releases/download/v1.13.14/tofu_1.13.14_linux_amd64.zip /fetch/tofu.zip
 ADD --checksum=sha256:165a8e11567121976a305d34aad552e5ee0a1f971b74f005e0afd0492b0062be \
     https://github.com/opentofu/terraform-provider-aws/releases/download/v6.75.0/terraform-provider-aws_6.75.0_linux_amd64.zip /fetch/aws.zip
 
 FROM base AS fetch-arm64
-ADD --checksum=sha256:166c14e6ac6f13425a17f6167a2871f319ce6064c010d80b20138cc9047da235 \
-    https://github.com/opentofu/opentofu/releases/download/v1.13.13/tofu_1.13.13_linux_arm64.zip /fetch/tofu.zip
+ADD --checksum=sha256:fe9bfdd04b2dc8cd54ed840f19a8fb0fdd174f7a16f174a281c03f1bfaeb23f7 \
+    https://github.com/opentofu/opentofu/releases/download/v1.13.14/tofu_1.13.14_linux_arm64.zip /fetch/tofu.zip
 ADD --checksum=sha256:3bbc7c2777b9cd86aa56a8c5c7fe6c2eb5db3fcfdca3b4b4325e369ba59e0062 \
     https://github.com/opentofu/terraform-provider-aws/releases/download/v6.75.0/terraform-provider-aws_6.75.0_linux_arm64.zip /fetch/aws.zip
 
