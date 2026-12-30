@@ -8,7 +8,7 @@
       "status": "contained",
       "found": "2026-12-28",
       "until": "2027-01-31",
-      "reason": "Built into OpenTofu 1.13.13, the newest release. It only stops the process, and only for keys read from a network. The Action runs OpenTofu with no network, the pre-commit hook that uses the image does not cut it off, and in both a plan that stops fails the check."
+      "reason": "Built into OpenTofu 1.13.14, the newest release. It only stops the process, and only for keys read from a network. The Action runs OpenTofu with no network, the pre-commit hook that uses the image does not cut it off, and in both a plan that stops fails the check."
     },
     {
       "id": "GHSA-fpmh-frq8-7rj8",
@@ -17,7 +17,7 @@
       "status": "contained",
       "found": "2026-12-28",
       "until": "2027-01-31",
-      "reason": "Built into OpenTofu 1.13.13, the newest release. It only stops the process, on a compressed download. The Action runs OpenTofu with no network, the pre-commit hook that uses the image does not cut it off, and in both a plan that stops fails the check."
+      "reason": "Built into OpenTofu 1.13.14, the newest release. It only stops the process, on a compressed download. The Action runs OpenTofu with no network, the pre-commit hook that uses the image does not cut it off, and in both a plan that stops fails the check."
     },
     {
       "id": "GHSA-2v4p-qf9q-27wj",
@@ -26,7 +26,7 @@
       "status": "contained",
       "found": "2026-12-28",
       "until": "2027-01-31",
-      "reason": "Built into OpenTofu 1.13.13, the newest release. It only stops a server that uses xDS; OpenTofu speaks gRPC only to the provider beside it, with a network or without."
+      "reason": "Built into OpenTofu 1.13.14, the newest release. It only stops a server that uses xDS; OpenTofu speaks gRPC only to the provider beside it, with a network or without."
     },
     {
       "id": "GO-2026-6603",
@@ -35,7 +35,7 @@
       "status": "contained",
       "found": "2026-12-28",
       "until": "2027-01-31",
-      "reason": "Built into OpenTofu 1.13.13, the newest release. It needs an HTTP/2 server that strangers can reach. OpenTofu is not one: it speaks only to the provider beside it."
+      "reason": "Built into OpenTofu 1.13.14, the newest release. It needs an HTTP/2 server that strangers can reach. OpenTofu is not one: it speaks only to the provider beside it."
     },
     {
       "id": "GO-2026-6610",
@@ -44,7 +44,7 @@
       "status": "contained",
       "found": "2026-12-28",
       "until": "2027-01-31",
-      "reason": "Built into OpenTofu 1.13.13, the newest release. It needs a reverse proxy that passes answers on to another client. OpenTofu is not one."
+      "reason": "Built into OpenTofu 1.13.14, the newest release. It needs a reverse proxy that passes answers on to another client. OpenTofu is not one."
     },
     {
       "id": "GO-2026-6611",
@@ -53,7 +53,7 @@
       "status": "contained",
       "found": "2026-12-28",
       "until": "2027-01-31",
-      "reason": "Built into OpenTofu 1.13.13, the newest release. It costs processor time, and needs a hostile HTTP/2 peer. The Action runs OpenTofu with no network. An OpenTofu call ends after five minutes, and one that ends early fails the check, so the author of such a pull request stops only their own."
+      "reason": "Built into OpenTofu 1.13.14, the newest release. It costs processor time, and needs a hostile HTTP/2 peer. The Action runs OpenTofu with no network. An OpenTofu call ends after five minutes, and one that ends early fails the check, so the author of such a pull request stops only their own."
     },
     {
       "id": "GO-2026-6612",
@@ -62,7 +62,7 @@
       "status": "contained",
       "found": "2026-12-28",
       "until": "2027-01-31",
-      "reason": "Built into OpenTofu 1.13.13, the newest release. It needs an HTTP/2 server that strangers can reach. OpenTofu is not one: it speaks only to the provider beside it. It lets a client use more memory, and nothing else."
+      "reason": "Built into OpenTofu 1.13.14, the newest release. It needs an HTTP/2 server that strangers can reach. OpenTofu is not one: it speaks only to the provider beside it. It lets a client use more memory, and nothing else."
     },
     {
       "id": "GO-2026-6617",
@@ -71,7 +71,7 @@
       "status": "contained",
       "found": "2026-12-28",
       "until": "2027-01-31",
-      "reason": "Built into OpenTofu 1.13.13, the newest release. It needs an HTTP/2 server that strangers can reach. OpenTofu is not one: it speaks only to the provider beside it."
+      "reason": "Built into OpenTofu 1.13.14, the newest release. It needs an HTTP/2 server that strangers can reach. OpenTofu is not one: it speaks only to the provider beside it."
     },
     {
       "id": "GO-2026-7051",
@@ -80,7 +80,7 @@
       "status": "contained",
       "found": "2026-12-28",
       "until": "2027-01-31",
-      "reason": "Built into OpenTofu 1.13.13 and the AWS provider 6.75.0, the newest releases. A very long host name costs processor time. The screen refuses provider and module sources with other hosts before OpenTofu runs. An OpenTofu call ends after five minutes, and one that ends early fails the check, so the author of such a pull request stops only their own."
+      "reason": "Built into OpenTofu 1.13.14 and the AWS provider 6.75.0, the newest releases. A very long host name costs processor time. The screen refuses provider and module sources with other hosts before OpenTofu runs. An OpenTofu call ends after five minutes, and one that ends early fails the check, so the author of such a pull request stops only their own."
     },
     {
       "id": "GO-2026-7037",
