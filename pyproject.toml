@@ -85,4 +85,10 @@ markers = [
   "slow: full pipeline runs",
 ]
 addopts = "-q"
-filterwarnings = ["ignore::DeprecationWarning:codecarbon.*"]
+filterwarnings = [
+  "ignore::DeprecationWarning:codecarbon.*",
+  # A database that nobody closed fails the tests. Python says so from 3.13 on, when it collects the
+  # connection, and what goes wrong there reaches pytest only as the second of these.
+  "error:unclosed database:ResourceWarning",
+  "error::pytest.PytestUnraisableExceptionWarning",
+]

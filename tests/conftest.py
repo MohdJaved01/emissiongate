@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -128,7 +129,8 @@ def strategy(tmp_path_factory: pytest.TempPathFactory, estate: EstatePaths, fact
     from emissiongate.estate.generator import SPECS
 
     ctx = make_context(tmp_path_factory.mktemp("run"), estate, factors)
-    facts, skipped = collector.collect(ctx, planjson.planned(d.estate(SPECS)))
-    assert skipped == []
-    records, _ = quantifier.quantify(ctx, facts)
-    return ctx, records, strategist.strategise(ctx, facts, records)
+    with closing(ctx.ledger):
+        facts, skipped = collector.collect(ctx, planjson.planned(d.estate(SPECS)))
+        assert skipped == []
+        records, _ = quantifier.quantify(ctx, facts)
+        yield ctx, records, strategist.strategise(ctx, facts, records)

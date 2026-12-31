@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -72,7 +73,8 @@ def collect(tmp_path: Path, estate: EstatePaths, factors: Factors) -> Collect:
         doc = d.plan(
             resources=list(resources), configs=configs or [d.ASG_CONFIG, d.TEMPLATE_CONFIG]
         )
-        facts, skipped = collector.collect(ctx, planjson.planned(doc), after)
+        with closing(ctx.ledger):
+            facts, skipped = collector.collect(ctx, planjson.planned(doc), after)
         return {f.resource.resource_id: f for f in facts}, dict(skipped)
 
     return run

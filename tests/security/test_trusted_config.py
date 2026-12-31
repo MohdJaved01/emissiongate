@@ -8,6 +8,7 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
+import ledgers
 import pytest
 
 from emissiongate import config
@@ -194,7 +195,6 @@ def test_policy_from_the_base_commit_not_the_head(tmp_path: Path) -> None:
 def test_the_gate_reads_policy_from_the_base_commit(tmp_path: Path) -> None:
     """The gate itself, not only the helper: a PR that rewrites its own policy changes nothing. The
     planted data source ends the run at the screen, so this needs no tofu."""
-    from emissiongate.core.ledger import Ledger
     from emissiongate.orchestrator.gate import Gate
 
     repo = tmp_path / "repo"
@@ -219,7 +219,7 @@ def test_the_gate_reads_policy_from_the_base_commit(tmp_path: Path) -> None:
     s = dataclasses.replace(load_settings(ROOT, ci=True), runs_dir=tmp_path / "runs")
     assert Gate(s, repo, "main", "pr", config_from_base=True).run().result.status == "not_evaluated"
     (ledger_file,) = (tmp_path / "runs").glob("*/ledger.sqlite")
-    events = Ledger(ledger_file, "read", lambda: None).events()  # type: ignore[arg-type,return-value]
+    events = ledgers.events(ledger_file.parent)
     (start,) = [e.detail for e in events if e.kind == "transition" and "policy_source" in e.detail]
     for key, name in zip(("policy_source", "suppressions_source"), names, strict=True):
         assert start[key] == f"commit:{base}:.emissiongate/{name}"
@@ -259,11 +259,8 @@ def _configured_gate(tmp: Path, repo: Path, org: str | None = None):
 
 
 def _ledger(tmp: Path) -> list:
-    from emissiongate.core.ledger import Ledger
-
     (run_dir,) = (tmp / "runs").iterdir()
-    ledger = Ledger(run_dir / "ledger.sqlite", "read", lambda: None)  # type: ignore[arg-type,return-value]
-    return ledger.events()
+    return ledgers.events(run_dir)
 
 
 def test_config_yml_comes_from_the_base_commit_after_the_organisations(tmp_path: Path) -> None:
@@ -386,7 +383,6 @@ def test_an_organisation_file_that_is_missing_is_not_ignored(tmp_path: Path) -> 
 
 
 def test_ci_refusal_is_ledgered(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from emissiongate.core.ledger import Ledger
     from emissiongate.orchestrator.gate import Gate
 
     workspace = tmp_path / "ws"
@@ -398,7 +394,7 @@ def test_ci_refusal_is_ledgered(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     with pytest.raises(UntrustedInput):
         Gate(s, tree, "main", "HEAD", pr=7).run()
     (ledger_file,) = (tmp_path / "runs").glob("*/ledger.sqlite")
-    events = Ledger(ledger_file, "read", lambda: None).events()  # type: ignore[arg-type,return-value]
+    events = ledgers.events(ledger_file.parent)
     assert [(e.kind, e.state) for e in events] == [("error", "REFUSED")]
     assert events[0].detail["untrusted_inputs"] == 1
 

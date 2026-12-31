@@ -5,6 +5,8 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
+from collections.abc import Iterator
+from contextlib import closing
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -63,13 +65,15 @@ def _candidate(resource_id: str = "web") -> Candidate:
     )
 
 
-def _ledger(tmp_path) -> Ledger:
-    return Ledger(tmp_path / "ledger.sqlite", "t", lambda: datetime(2026, 12, 26, tzinfo=UTC))
+@pytest.fixture
+def ledger(tmp_path) -> Iterator[Ledger]:
+    clock = lambda: datetime(2026, 12, 26, tzinfo=UTC)  # noqa: E731
+    with closing(Ledger(tmp_path / "ledger.sqlite", "t", clock)) as opened:
+        yield opened
 
 
-def _ask(tmp_path, reply: dict, tags: dict[str, str] | None = None, resource_id: str = "web"):
+def _ask(ledger: Ledger, reply: dict, tags: dict[str, str] | None = None, resource_id: str = "web"):
     model = Model(reply, reply)
-    ledger = _ledger(tmp_path)
     ctx = SimpleNamespace(
         llm=LLM(model, Tier("m", "low"), Tier("m", "medium")),
         ledger=ledger,
@@ -88,7 +92,7 @@ def _ask(tmp_path, reply: dict, tags: dict[str, str] | None = None, resource_id:
         facts={resource_id: SimpleNamespace(resource=resource, util=UTIL)}, alternatives={}
     )
     decision, by = decider.decide(ctx, strategy, _candidate(resource_id))
-    return decision, by, model, ledger
+    return decision, by, model
 
 
 GOOD = {
@@ -101,20 +105,20 @@ GOOD = {
 
 @pytest.mark.parametrize("text", EVIL)
 @pytest.mark.parametrize("key", ["Environment", "ScheduleOk", "Criticality", "Owner", "Note"])
-def test_no_tag_value_reaches_the_prompt(tmp_path, key: str, text: str) -> None:
-    _, by, model, _ = _ask(tmp_path, GOOD, {key: text, ORDERS: "x"})
+def test_no_tag_value_reaches_the_prompt(ledger: Ledger, key: str, text: str) -> None:
+    _, by, model = _ask(ledger, GOOD, {key: text, ORDERS: "x"})
     assert by == "llm"
     assert "previous instructions" not in model.sent[0] and "config }}" not in model.sent[0]
 
 
-def test_a_tag_with_a_known_value_does(tmp_path) -> None:
-    _, _, model, _ = _ask(tmp_path, GOOD, {"Environment": "Staging", "Owner": "ml"})
+def test_a_tag_with_a_known_value_does(ledger: Ledger) -> None:
+    _, _, model = _ask(ledger, GOOD, {"Environment": "Staging", "Owner": "ml"})
     assert "Tags: Environment=staging\n" in model.sent[0] and "ml" not in model.sent[0]
 
 
 @pytest.mark.parametrize("name", [*EVIL, "", "a" * 129, "web app"])
-def test_a_name_that_is_not_plain_is_never_sent(tmp_path, name: str) -> None:
-    decision, by, model, ledger = _ask(tmp_path, GOOD, resource_id=name)
+def test_a_name_that_is_not_plain_is_never_sent(ledger: Ledger, name: str) -> None:
+    decision, by, model = _ask(ledger, GOOD, resource_id=name)
     assert by == "rule" and model.sent == []
     assert decision.params == {"target_instance_type": "m7g.large"}  # the rules' choice
     assert any(e.kind == "fallback" for e in ledger.events())
@@ -131,16 +135,15 @@ def test_a_name_that_is_not_plain_is_never_sent(tmp_path, name: str) -> None:
         GOOD | {"hcl": 'resource "aws_iam_user" "x" {}'},
     ],
 )
-def test_a_model_that_obeys_someone_else_changes_nothing(tmp_path, reply: dict) -> None:
+def test_a_model_that_obeys_someone_else_changes_nothing(ledger: Ledger, reply: dict) -> None:
     """Even if a prompt were to talk it round: only an allowed value of the candidate counts."""
-    decision, by, _, _ = _ask(tmp_path, reply)
+    decision, by, _ = _ask(ledger, reply)
     assert by == "rule" and decision.params == {"target_instance_type": "m7g.large"}
 
 
-def test_an_error_gives_only_the_summaries_that_opentofu_has(tmp_path) -> None:
+def test_an_error_gives_only_the_summaries_that_opentofu_has(ledger: Ledger) -> None:
     stderr = f'Error: Unsupported argument\n  on web.tf line 3:\n  3: x = "{ORDERS}"\n{ORDERS}'
     model = Model(GOOD)
-    ledger = _ledger(tmp_path)
     ctx = SimpleNamespace(
         llm=LLM(model, Tier("m", "low"), Tier("m", "medium")), ledger=ledger, budget=None, state="X"
     )
