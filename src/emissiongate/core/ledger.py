@@ -101,15 +101,20 @@ class Ledger:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             self._conn = sqlite3.connect(path, isolation_level=None)
-            self._conn.executescript(SCHEMA)
-            last = self._conn.execute(
-                "SELECT seq, hash FROM events ORDER BY seq DESC LIMIT 1"
-            ).fetchone()
-            self._seq, self.head = last or (0, _first(run_id))
+            try:
+                self._conn.executescript(SCHEMA)
+                last = self._conn.execute(
+                    "SELECT seq, hash FROM events ORDER BY seq DESC LIMIT 1"
+                ).fetchone()
+                self._seq, self.head = last or (0, _first(run_id))
+            except BaseException:  # nobody has it yet who could close it
+                self._conn.close()
+                raise
         except (sqlite3.Error, OSError) as exc:
             raise LedgerWriteError(f"cannot open ledger at {path}: {exc}") from exc
 
     def close(self) -> None:
+        """Every event is already on disk. Closing again does nothing."""
         self._conn.close()
 
     def _store_blob(self, payload: Any) -> str:

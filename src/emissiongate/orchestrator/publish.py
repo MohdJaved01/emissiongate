@@ -31,6 +31,7 @@ import math
 import secrets
 import tempfile
 from collections.abc import Callable, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -219,8 +220,9 @@ class Publisher:
         self.clock = clock
 
     def run(self) -> PublishRun:
-        with tempfile.TemporaryDirectory(prefix="eg-publish-") as tmp:
-            return self._run(Path(tmp))
+        # `opened`: the ledger, which `seal` closes, but not after a crash
+        with tempfile.TemporaryDirectory(prefix="eg-publish-") as tmp, ExitStack() as opened:
+            return self._run(Path(tmp), opened)
 
     def _seal(
         self,
@@ -489,12 +491,13 @@ class Publisher:
         }.get(code, lambda: reporter.check_untrusted_workflow(why))()
         return self._refuse(ledger, run_dir, code, why, shown, factors, pr)
 
-    def _run(self, tmp: Path) -> PublishRun:
+    def _run(self, tmp: Path, opened: ExitStack) -> PublishRun:
         started = self.clock()
         run_id = f"{started.strftime('%Y%m%dT%H%M%SZ')}-publish-{self.head_sha[:12]}"
         run_dir = self.s.runs_dir / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
         ledger = Ledger(run_dir / "ledger.sqlite", run_id, self.clock)
+        opened.callback(ledger.close)
         try:
             s, policy, sources = trusted_settings(
                 self.s, self.config_repo, self.config_ref, tmp, ledger, STATE

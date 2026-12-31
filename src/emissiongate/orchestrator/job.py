@@ -15,6 +15,7 @@ import os
 import shutil
 import tempfile
 from collections.abc import Callable, Sequence
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -82,8 +83,8 @@ class JobGate(Gate):
         self._asked, self._targets, self._plan, self._here = scm, targets, plan, here
         self._checkout = checkout
 
-    def _open_ledger(self, run_id: str) -> tuple[Path, Ledger]:
-        run_dir, ledger = super()._open_ledger(run_id)
+    def _open_ledger(self, run_id: str, opened: ExitStack) -> tuple[Path, Ledger]:
+        run_dir, ledger = super()._open_ledger(run_id, opened)
         try:
             self.base_ref, self.head_ref = self._commits(ledger)
             self.plans = PlanFiles(_copied(self._plan, self._checkout, self._here))

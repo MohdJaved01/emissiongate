@@ -12,6 +12,7 @@ import re
 import secrets
 import tempfile
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -185,11 +186,16 @@ class Deliverer:
         self.host, self.approve, self.clock, self.progress = host, approve, clock, progress
 
     def run(self) -> DeliveryRun:
+        with ExitStack() as opened:  # the ledger, which `seal` closes, but not after a crash
+            return self._recorded(opened)
+
+    def _recorded(self, opened: ExitStack) -> DeliveryRun:
         now = self.clock()
         run_id = f"{now.strftime('%Y%m%dT%H%M%SZ')}-delivery-{secrets.token_hex(3)}"
         run_dir = self.s.runs_dir / run_id
         run_dir.mkdir(parents=True)
         ledger = Ledger(run_dir / "ledger.sqlite", run_id, self.clock)
+        opened.callback(ledger.close)
         out, stopped, code = _Outcome(), "", 0
         try:
             with tempfile.TemporaryDirectory(prefix="eg-deliver-") as tmp:
@@ -219,8 +225,8 @@ class Deliverer:
             drafts=out.drafts,
         )
         evidence.write(run_dir / DELIVERY, found)
-        opened = any(d.outcome == "opened" for d in out.drafts)
-        status = "failed" if code == 2 else "opened" if opened else "nothing_opened"
+        some = any(d.outcome == "opened" for d in out.drafts)
+        status = "failed" if code == 2 else "opened" if some else "nothing_opened"
         about = About(status, self.repo, head_sha=out.base_sha)
         evidence.seal(ledger, "delivery", self.s, self.clock(), about)
         return DeliveryRun(found, run_dir, code)
