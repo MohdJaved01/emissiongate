@@ -4,10 +4,15 @@ Public, keyless, CC BY 4.0 (© National Energy System Operator). Network is used
 approved `emissiongate grid-snapshot` command; runs read the committed snapshot file.
 Regional endpoints publish modelled half-hourly values (`intensity.forecast`); there are no regional
 actuals, so the 7-day history is the API's regional estimate. The snapshot says so.
+
+A history with a gap, or any value or time that cannot be right, stops the download: the file is
+committed, and savings are worked out from its mean of seven days. The forecast may have gaps:
+no figure is worked out from it.
 """
 
 from __future__ import annotations
 
+import math
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -17,6 +22,11 @@ API = "https://api.carbonintensity.org.uk"
 LONDON_SHORTNAME = "London"
 TIMEOUT_S = 5.0
 RETRIES = 2
+SLOT = timedelta(minutes=30)
+HISTORY = timedelta(days=7)
+
+# What reading an answer raises that is not built as documented.
+NOT_THE_FORM = (KeyError, IndexError, TypeError, ValueError, AttributeError, OverflowError)
 
 
 class GridApiError(RuntimeError):
@@ -32,7 +42,8 @@ def _get(client: httpx.Client, path: str) -> dict:
             return resp.json()
         except (httpx.HTTPError, ValueError) as exc:
             last = exc
-            time.sleep(1.0 * (attempt + 1))
+            if attempt < RETRIES:
+                time.sleep(1.0 * (attempt + 1))
     raise GridApiError(f"GET {path} failed: {last}")
 
 
@@ -42,45 +53,91 @@ def _fmt(ts: datetime) -> str:
 
 def find_region_id(client: httpx.Client, shortname: str = LONDON_SHORTNAME) -> int:
     doc = _get(client, "/regional")
-    for region in doc["data"][0]["regions"]:
-        if region.get("shortname") == shortname:
-            return int(region["regionid"])
-    raise GridApiError(f"region {shortname!r} not found in /regional")
+    try:
+        ids = [int(r["regionid"]) for r in doc["data"][0]["regions"] if r["shortname"] == shortname]
+    except NOT_THE_FORM as exc:
+        raise GridApiError(f"/regional has another form than expected: {exc!r}") from exc
+    if not ids:
+        raise GridApiError(f"region {shortname!r} not found in /regional")
+    return ids[0]
 
 
-def _slots(doc: dict) -> list[dict]:
-    data = doc["data"]
-    rows = data["data"] if isinstance(data, dict) else data[0]["data"]
-    out = []
-    for row in rows:
-        value = row["intensity"].get("forecast")
+def _slots(doc: dict, region_id: int) -> list[dict]:
+    """The half hours that have a value. The API documents `data` as a list with one region;
+    the region itself is taken too."""
+    try:
+        data = doc["data"]
+        region = data if isinstance(data, dict) else data[0]
+        found = int(region["regionid"])
+        rows = [
+            (
+                datetime.strptime(row["from"], "%Y-%m-%dT%H:%MZ").replace(tzinfo=UTC),
+                row["intensity"].get("forecast"),
+            )
+            for row in region["data"]
+        ]
+    except NOT_THE_FORM as exc:
+        raise GridApiError(f"the intensities have another form than expected: {exc!r}") from exc
+    if found != region_id:
+        raise GridApiError(f"asked for region {region_id}, but got region {found}")
+    slots: dict[str, float] = {}
+    for start, value in rows:
         if value is None:
             continue
-        start = datetime.strptime(row["from"], "%Y-%m-%dT%H:%MZ").replace(tzinfo=UTC)
-        out.append({"from": start.isoformat(), "g_per_kwh": float(value)})
-    return out
+        at = start.isoformat()
+        if start.minute % 30:
+            raise GridApiError(f"{at} is not the start of a half hour")
+        g_per_kwh = _intensity(value, at)
+        if slots.setdefault(at, g_per_kwh) != g_per_kwh:
+            raise GridApiError(f"two values for {at}: {slots[at]} and {g_per_kwh}")
+    return [{"from": at, "g_per_kwh": g_per_kwh} for at, g_per_kwh in slots.items()]
+
+
+def _intensity(value: object, at: str) -> float:
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        try:
+            number = float(value)
+        except OverflowError:  # a whole number of hundreds of digits
+            number = math.inf
+        if math.isfinite(number) and number >= 0:
+            return number
+    raise GridApiError(f"not an intensity at {at}: {str(value)[:40]}")
+
+
+def _need_every_slot(history: list[dict], start: datetime, end: datetime) -> None:
+    """A mean of seven days needs seven days, each half hour of them."""
+    have = {h["from"] for h in history}
+    wanted = [(start + i * SLOT).isoformat() for i in range((end - start) // SLOT)]
+    missing = [slot for slot in wanted if slot not in have]
+    if missing:
+        raise GridApiError(
+            f"the history lacks {len(missing)} of {len(wanted)} half hours, the first at "
+            f"{missing[0]}. Try again later"
+        )
 
 
 def snapshot(now: datetime, client: httpx.Client | None = None) -> dict:
     """7 days of half-hourly history + 48 h forecast for London, as a snapshot document."""
+    now = now.astimezone(UTC)
     own = client is None
     client = client or httpx.Client()
     try:
         region_id = find_region_id(client)
         end = now.replace(minute=0 if now.minute < 30 else 30, second=0, microsecond=0)
-        start = end - timedelta(days=7)
+        start = end - HISTORY
         history = _slots(
-            _get(client, f"/regional/intensity/{_fmt(start)}/{_fmt(end)}/regionid/{region_id}")
+            _get(client, f"/regional/intensity/{_fmt(start)}/{_fmt(end)}/regionid/{region_id}"),
+            region_id,
         )
         forecast = _slots(
-            _get(client, f"/regional/intensity/{_fmt(end)}/fw48h/regionid/{region_id}")
+            _get(client, f"/regional/intensity/{_fmt(end)}/fw48h/regionid/{region_id}"),
+            region_id,
         )
     finally:
         if own:
             client.close()
-    seen: set[str] = set()
-    history = [h for h in history if not (h["from"] in seen or seen.add(h["from"]))]
     history = [h for h in history if h["from"] < end.isoformat()]
+    _need_every_slot(history, start, end)
     return {
         "region": "eu-west-2",
         "source": f"uk-carbon-intensity-api:regional/regionid/{region_id} ({LONDON_SHORTNAME})",
