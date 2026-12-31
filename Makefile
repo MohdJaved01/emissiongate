@@ -75,8 +75,10 @@ grid-snapshot:
 	$(EG) grid-snapshot --region eu-west-2 --out src/emissiongate/data/grid/
 
 # ---- quality ------------------------------------------------------------------------------------
+# With the floor for line coverage in pyproject.toml. `sysmon` is Python's own way to count lines: it
+# costs little, so the tests with a time budget still say something.
 test:
-	.venv/bin/pytest
+	COVERAGE_CORE=sysmon COVERAGE_FILE=.pytest_cache/coverage .venv/bin/pytest --cov
 
 lint:
 	.venv/bin/ruff check .

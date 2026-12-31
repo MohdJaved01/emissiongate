@@ -4,6 +4,12 @@ What changes for people who use EmissionGate. Versions follow [semantic versioni
 before 1.0 a minor version may break things, and says so here. A release cannot be made without a section
 in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
+## [Unreleased]
+
+### Security
+
+- **On GitLab, `access: none` does not keep the plan from everybody**, as our page said. A CI/CD job can still get it with its job token, and a plan can hold passwords. [PIPELINES.md](docs/PIPELINES.md#gitlab) says which setting to change, or how to hand on a copy without the secrets. Nothing in the gate changes.
+
 ## [0.10.0]
 
 ### Changed

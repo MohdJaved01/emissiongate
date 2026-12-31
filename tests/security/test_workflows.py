@@ -6,6 +6,7 @@ Static checks over the YAML; `zizmor` and `actionlint` run on top of them in CI 
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -126,6 +127,21 @@ def test_ci_runs_the_tests_inside_the_sandbox() -> None:
     assert test.startswith("scripts/sandbox.sh --read . ")
     assert "--write . " not in test  # only the generated directories, not the checkout
     assert any("scripts/check_sandbox.py" in r and "sandbox.sh" in r for r in runs)
+
+
+def test_the_tests_fail_below_the_coverage_that_was_decided() -> None:
+    """ADR-0021 set the floor, but at first nothing enforced it."""
+    decided = (ROOT / "docs" / "adr" / "0021-support-matrix-and-compatibility.md").read_text(
+        "utf-8"
+    )
+    (floor,) = re.findall(r"Test coverage floor enforced in CI \| (\d+)% line coverage", decided)
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))["tool"]["coverage"]
+    assert config["report"]["fail_under"] >= int(floor)
+    assert config["run"]["source_pkgs"] == ["emissiongate"]  # all of it, also what no test imports
+    assert not {"omit", "exclude_also", "exclude_lines"} & {*config["run"], *config["report"]}
+    make = (ROOT / "Makefile").read_text("utf-8")
+    (test,) = re.findall(r"^test:\n\t(.+)$", make, re.M)
+    assert test.endswith(".venv/bin/pytest --cov") and "no-cov" not in test
 
 
 def test_isolation_is_proved_before_untrusted_code_runs() -> None:
