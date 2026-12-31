@@ -68,7 +68,7 @@ If you already have a plan job, check that it plans the merge of the right commi
 
 ```yaml
       - run: tofu show -json plan.bin > "$RUNNER_TEMP/plan.json"
-      - uses: MohdJaved01/emissiongate@9bc45d21cadd1bbce5cedfbdc82ee0455bc5dc02 # v0.10.0
+      - uses: MohdJaved01/emissiongate@330e06d05f4b0556e56f1002a04f9c55558fa8e0 # v0.10.1
         with:
           command: evaluate
           path: . # the checkout: fetch-depth 0, persist-credentials false

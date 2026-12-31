@@ -33,7 +33,7 @@ jobs:
       # Here your job gets its role, plans with real state and writes plan.json, as in
       # https://github.com/MohdJaved01/emissiongate/blob/main/examples/workflows/emissiongate-gate.plan-json.yml
       # and the Action gets `plan-json`. This example has no AWS account, so the gate plans here too.
-      - uses: MohdJaved01/emissiongate@9bc45d21cadd1bbce5cedfbdc82ee0455bc5dc02 # v0.10.0
+      - uses: MohdJaved01/emissiongate@330e06d05f4b0556e56f1002a04f9c55558fa8e0 # v0.10.1
         with:
           command: evaluate
           path: estate
@@ -51,7 +51,7 @@ jobs:
           path: estate
           fetch-depth: 0
           persist-credentials: false
-      - uses: MohdJaved01/emissiongate@9bc45d21cadd1bbce5cedfbdc82ee0455bc5dc02 # v0.10.0
+      - uses: MohdJaved01/emissiongate@330e06d05f4b0556e56f1002a04f9c55558fa8e0 # v0.10.1
         with:
           command: evaluate
           path: estate
