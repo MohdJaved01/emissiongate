@@ -45,11 +45,14 @@ plan:
     - tofu show -json plan.bin > plan.json
   artifacts:
     paths: [plan.json]
-    access: none # the plan holds secrets in plain text: nobody can download it
+    access: none # the plan holds secrets in plain text, see below
     expire_in: 1 hour
 ```
 
-GitLab's pages do not say in so many words that a later job still gets an artefact with `access: none`. They say that it concerns downloads from the pages and the API. If the gate says "there is no plan", this is where to look. If you do not want to rely on it, make [a copy without the secrets](#a-plan-without-its-secrets) and hand that on.
+**`access: none` does not keep the plan from everybody.** Nobody can download it from GitLab's pages or its API, but [GitLab says](https://docs.gitlab.com/ci/yaml/#artifactsaccess) that a CI/CD job can still get it with its job token. The gate needs that. Whoever can run such a job for this project could use it too, and read the passwords in the plan. So:
+
+- set Settings → General → Visibility → *CI/CD* to *Only Project Members*, as GitLab advises, and keep the project's [job token allowlist](https://docs.gitlab.com/ci/jobs/ci_job_token/) short;
+- or make [a copy without the secrets](#a-plan-without-its-secrets) in the plan job, and hand on only that.
 
 On your own server, also give the input `api-url`, for example `https://gitlab.example.com/api/v4`. For several projects, write one file for each into a directory, and give the directory as `plan` ([names](PLAN_JSON.md#which-plans-to-give-it)).
 
