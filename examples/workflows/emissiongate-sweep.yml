@@ -44,7 +44,7 @@ jobs:
           tofu plan -input=false -lock=false -refresh=false -out="$RUNNER_TEMP/plan.bin" > /dev/null # it can print secrets into the log
           tofu show -json "$RUNNER_TEMP/plan.bin" > "$RUNNER_TEMP/plan.json"
       # The plan holds secrets in plain text. It stays on this runner: never upload it.
-      - uses: MohdJaved01/emissiongate@9bc45d21cadd1bbce5cedfbdc82ee0455bc5dc02 # v0.10.0
+      - uses: MohdJaved01/emissiongate@330e06d05f4b0556e56f1002a04f9c55558fa8e0 # v0.10.1
         id: queries
         with:
           command: queries
@@ -60,7 +60,7 @@ jobs:
             aws cloudwatch get-metric-data --region "${name%-*}" --cli-input-json "file://$request" \
               > "$QUERIES/answers/$name"
           done
-      - uses: MohdJaved01/emissiongate@9bc45d21cadd1bbce5cedfbdc82ee0455bc5dc02 # v0.10.0
+      - uses: MohdJaved01/emissiongate@330e06d05f4b0556e56f1002a04f9c55558fa8e0 # v0.10.1
         id: sweep
         with:
           command: sweep
@@ -100,7 +100,7 @@ jobs:
         with:
           name: emissiongate-sweep-${{ github.run_id }}
           path: swept
-      - uses: MohdJaved01/emissiongate@9bc45d21cadd1bbce5cedfbdc82ee0455bc5dc02 # v0.10.0
+      - uses: MohdJaved01/emissiongate@330e06d05f4b0556e56f1002a04f9c55558fa8e0 # v0.10.1
         with:
           command: deliver
           path: estate

@@ -63,7 +63,7 @@ jobs:
             git -C estate worktree remove --force "$RUNNER_TEMP/$name"
           done
       # Plans hold secrets in plain text. They stay on this runner: never upload them.
-      - uses: MohdJaved01/emissiongate@9bc45d21cadd1bbce5cedfbdc82ee0455bc5dc02 # v0.10.0
+      - uses: MohdJaved01/emissiongate@330e06d05f4b0556e56f1002a04f9c55558fa8e0 # v0.10.1
         with:
           command: evaluate
           path: estate
