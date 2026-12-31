@@ -70,6 +70,14 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 "scripts/check_sandbox.py" = ["S108", "S607"]  # it looks at what a sandboxed process can reach
 "src/emissiongate/estate/generator.py" = ["S311"]  # seeded on purpose: the estate is synthetic
 
+# `make test` fails below this share of lines, in CI too (ADR-0021).
+[tool.coverage.run]
+source_pkgs = ["emissiongate"]
+
+[tool.coverage.report]
+fail_under = 80
+skip_covered = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [

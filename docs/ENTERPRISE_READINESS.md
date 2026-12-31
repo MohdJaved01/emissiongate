@@ -634,7 +634,7 @@ against a human-labelled sample; no PR touches a protected resource; no role has
   `make agent-check`.
 - Unit tests never touch the network (respx). Integration tests are marked. A nightly end-to-end run
   uses a test organisation with a human-owned App.
-- CI enforces a test coverage floor (pytest-cov is installed; set the floor in E0).
+- CI enforces a test coverage floor. *(80% of the lines of `src/emissiongate`, decided in ADR-0021; `make test` enforces it since 31 Dec.)*
 - Every superseded decision gets a new ADR.
 
 ## Definition of production-ready (1.0 exit criteria)

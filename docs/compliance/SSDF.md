@@ -52,7 +52,7 @@ project, so that you can check it. The practice numbers are NIST's; the words ar
 | PW.7.1 | review or analysis is decided on | yes | [ADR-0055](../adr/0055-known-weaknesses-and-exceptions-that-end.md) |
 | PW.7.2 | and done | partly | analysis on each change, AI reviews after each phase. No second person reads the code |
 | PW.8.1 | tests of running code are decided on | yes | tests, fuzzing, a run of the built image |
-| PW.8.2 | and done | partly | on every pull request, over 2,000 tests. No penetration test yet |
+| PW.8.2 | and done | partly | on every pull request, over 3,000 tests, which must run at least 80% of the lines. No penetration test yet |
 | PW.9.1 | secure defaults | yes | what cannot be evaluated fails; no token where code is read; the model may only be on the same machine |
 | PW.9.2 | and they are documented | yes | [CONFIGURATION.md](../CONFIGURATION.md) |
 

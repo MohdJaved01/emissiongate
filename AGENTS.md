@@ -135,7 +135,7 @@ make demo-live       # human only: opens the drafts of RUN=runs/<id> as real PRs
 make gate           # gate check of this branch vs BASE (default main); prints the PR comment
 make score           # precision/recall vs ground truth for the latest run
 make bakeoff         # model bake-off on fixtures/llm_cases (needs local Ollama)
-make test            # pytest — never touches the network
+make test            # pytest with the coverage floor (ADR-0021) — never touches the network
 make lint            # ruff check + ruff format --check
 make fmt             # ruff format + ruff check --fix
 make agent-check     # validates AGENTS.md, skills, .codex/ and .claude/ files stay consistent

@@ -141,4 +141,6 @@ def test_every_cited_test_is_in_the_ci_run(request: pytest.FixtureRequest) -> No
 def test_ci_runs_the_whole_suite_strictly() -> None:
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert 'EG_REQUIRE_TOFU: "1"' in ci and "make test demo-offline" in ci
-    assert re.search(r"^test:\n\t\S*pytest$", (ROOT / "Makefile").read_text(encoding="utf-8"), re.M)
+    # nothing after pytest that could leave tests out, only the count of the lines that they run
+    whole = r"^test:\n\t(?:COVERAGE_\w+=\S+ )*\S*pytest(?: --cov)?$"
+    assert re.search(whole, (ROOT / "Makefile").read_text(encoding="utf-8"), re.M)
