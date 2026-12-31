@@ -10,12 +10,12 @@ import threading
 import time
 from pathlib import Path
 
+import ledgers
 import plandocs as d
 import pytest
 
 from emissiongate.config import load_settings
 from emissiongate.contracts import PlanResult
-from emissiongate.core.ledger import Ledger
 from emissiongate.orchestrator import gate as module
 from emissiongate.orchestrator.gate import Gate, GateRun
 from emissiongate.tools import tf
@@ -210,7 +210,7 @@ def test_one_that_does_not_plan_makes_room_for_the_next(tmp_path: Path, tofu) ->
     shown = run.result.suggestions
     assert len(shown) == 3 and best.address not in {g.address for g in shown}
     assert first in tofu.checked and len(tofu.checked) > 3
-    events = Ledger(run.run_dir / "ledger.sqlite", run.run_dir.name, lambda: None).events()
+    events = ledgers.events(run.run_dir)
     dropped = [e.detail for e in events if e.kind == "fallback" and e.agent == "validator"]
     assert {x["address"] for x in dropped} == {best.address}
 
@@ -240,7 +240,7 @@ def test_projects_are_planned_together_and_recorded_in_order(
         assert tofu.together == workers
         r = run.result
         assert [p.name for p in r.projects] == folders and len(r.suggestions) == 3
-        events = Ledger(run.run_dir / "ledger.sqlite", run.run_dir.name, lambda: None).events()
+        events = ledgers.events(run.run_dir)
         plans = [e.detail for e in events if e.tool == "tofu.plan" and "side" in e.detail]
         assert [(x["project"], x["side"]) for x in plans] == [
             (f, side) for f in folders for side in ("base", "head")
@@ -270,7 +270,7 @@ def test_a_suggestion_that_cannot_be_tried_does_not_cost_the_result(tmp_path, to
     finally:
         tofu.check_json = check
     assert run.result.status == "ack_required" and len(run.result.suggestions) == 3
-    events = Ledger(run.run_dir / "ledger.sqlite", run.run_dir.name, lambda: None).events()
+    events = ledgers.events(run.run_dir)
     dropped = [e for e in events if e.kind == "fallback" and e.agent == "validator"]
     assert len(dropped) == 1 and sum(e.tool == "tofu.init" for e in events) == 4
 
@@ -301,6 +301,6 @@ def test_all_that_ran_is_recorded_whatever_one_plan_does(
         r = _run(tmp_path, repo).result
         assert [p.reason_code for p in r.projects] == ["plan_failed", None]
     (file,) = (tmp_path / "runs").glob("*/ledger.sqlite")
-    events = Ledger(file, file.parent.name, lambda: None).events()
+    events = ledgers.events(file.parent)
     assert sum(e.tool == "tofu.init" for e in events) == 4
     assert sum(e.tool == "tofu.plan" and "side" in e.detail for e in events) == 2

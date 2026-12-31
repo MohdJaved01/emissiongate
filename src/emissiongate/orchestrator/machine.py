@@ -170,6 +170,10 @@ class Machine:
         ctx.state = to
 
     def run(self) -> SweepResult:
+        with ExitStack() as opened:  # the ledger, which `seal` closes, but not after a crash
+            return self._run(opened)
+
+    def _run(self, opened: ExitStack) -> SweepResult:
         s = self.settings
         started = self.clock()
         run_id = new_run_id(self.mode, self.seed, started)
@@ -179,6 +183,7 @@ class Machine:
         tracker.start()
         wall0 = time.monotonic()
         ledger = Ledger(run_dir / "ledger.sqlite", run_id, self.clock)
+        opened.callback(ledger.close)
         policy = Policy.from_docs(s.policy(), s.suppressions())  # a repository's own comes later
         tofu_cfg = tf.TofuConfig(
             bin=s.tofu_bin, plugin_dir=s.tofu_plugin_dir, data_dir=s.cwd / ".eg-cache" / "tofu-data"

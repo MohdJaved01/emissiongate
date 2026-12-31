@@ -7,11 +7,11 @@ import json
 import subprocess
 from pathlib import Path
 
+import ledgers
 import pytest
 
 from emissiongate.config import load_settings
 from emissiongate.core.consumer import ConfigError
-from emissiongate.core.ledger import Ledger
 from emissiongate.orchestrator.gate import Gate, GateRun, PlanFiles
 from emissiongate.tools import gitrefs, tf
 from emissiongate.tools.gitrefs import GitError
@@ -220,7 +220,7 @@ def test_a_single_plan_does_not_help_it_either(repo: Repo, tmp_path: Path) -> No
     _conflict(repo)
     run = _run(repo, tmp_path, PlanFiles(plan=_plan(tmp_path).plan / "a.json"))
     assert (run.result.status, run.result.reason_code) == ("not_evaluated", "not_mergeable")
-    events = Ledger(run.run_dir / "ledger.sqlite", run.run_dir.name, lambda: None).events()
+    events = ledgers.events(run.run_dir)
     (tried,) = [e for e in events if e.tool == "git.merge_tree"]
     assert tried.kind == "error" and "conflicts" in tried.detail["reason"]
     assert tried.detail["head"] == repo("rev-parse", "pr")

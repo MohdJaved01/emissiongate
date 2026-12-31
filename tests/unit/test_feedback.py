@@ -6,12 +6,12 @@ from datetime import timedelta
 from pathlib import Path
 
 import deliveries as d
+import ledgers
 import pytest
 
 from emissiongate.contracts import CodeRef
 from emissiongate.core import consumer, delivery, feedback
 from emissiongate.core.delivery import Marker, Opened
-from emissiongate.core.ledger import Ledger
 from emissiongate.core.policyfile import Suppression
 from emissiongate.orchestrator import evidence
 from emissiongate.orchestrator.deliver import Deliverer
@@ -106,7 +106,7 @@ def test_a_rejection_becomes_a_suppression_that_people_merge(tmp_path: Path) -> 
     assert entry.until == d.NOW.date() + timedelta(days=180)
     assert found.sweep.pull_requests  # the rest is as it was
     assert not evidence.check(done.run_dir).problems
-    events = Ledger(done.run_dir / "ledger.sqlite", "read", lambda: d.NOW).events()
+    events = ledgers.events(done.run_dir)
     wrote = [e.tool for e in events if e.tool and e.tool.startswith("github.")]
     assert wrote[-4:-1] == [  # and then how often it was asked
         "github.create_branch",

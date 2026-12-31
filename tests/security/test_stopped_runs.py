@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import ledgers
 import plandocs as d
 import pytest
 from sweeprepo import HOURS, commit, metrics_file
@@ -16,7 +17,6 @@ from emissiongate.agents import validator
 from emissiongate.cli import app
 from emissiongate.config import load_settings
 from emissiongate.contracts import PlanResult
-from emissiongate.core.ledger import Ledger
 from emissiongate.llm.client import Tier
 from emissiongate.llm.factory import LLM
 from emissiongate.orchestrator import evidence, resume
@@ -111,7 +111,7 @@ def test_only_the_rest_is_done_again(case: Case) -> None:
     assert sorted(case.planned) == ["api", "web"]  # each of them once
     assert second.drafts[0].files == first.drafts[0].files
     assert f"1 of 1 finished fixes are from {first.manifest.run_id}" in second.manifest.notes
-    events = Ledger(second.run_dir / "ledger.sqlite", "read", lambda: None).events()  # type: ignore[arg-type,return-value]
+    events = ledgers.events(second.run_dir)
     (taken,) = [e for e in events if e.tool == "candidate.taken"]
     assert taken.detail["from_run"] == first.manifest.run_id
     body = second.drafts[0].body_md

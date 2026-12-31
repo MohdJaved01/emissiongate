@@ -8,13 +8,13 @@ import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import ledgers
 import plandocs as d
 import pytest
 from typer.testing import CliRunner
 
 from emissiongate.cli import app
 from emissiongate.config import UntrustedInput, load_settings
-from emissiongate.core.ledger import Ledger
 from emissiongate.orchestrator.gate import Gate, GateRun, PlanFiles
 from emissiongate.orchestrator.publish import load_evaluation
 from emissiongate.tools.scm import ScmError
@@ -60,7 +60,7 @@ def gate(settings, tmp_path: Path, plans: PlanFiles) -> GateRun:
 
 
 def events(run: GateRun) -> list:
-    return Ledger(run.run_dir / "ledger.sqlite", "read", lambda: None).events()  # type: ignore[arg-type,return-value]
+    return ledgers.events(run.run_dir)
 
 
 def test_one_plan_against_real_state(settings, tmp_path: Path) -> None:
@@ -448,7 +448,7 @@ def test_a_change_without_a_figure_has_its_own_code(settings, tmp_path: Path) ->
 
 
 def test_a_crash_of_the_check_is_exit_2(settings, tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(Gate, "_run", lambda self, tmp: 1 / 0)
+    monkeypatch.setattr(Gate, "_run", lambda self, tmp, opened: 1 / 0)
     write(tmp_path, plan=fleet(6, 10))
     done = CliRunner().invoke(app, ["gate", "--plan-json", str(tmp_path / "plans" / "plan.json")])
     assert done.exit_code == 2 and "could not run" in done.output

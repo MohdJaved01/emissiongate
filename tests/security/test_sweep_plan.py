@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
+import ledgers
 import plandocs as d
 import pytest
 import typer
@@ -49,7 +50,7 @@ def _metrics_by_address(tmp_path: Path, address: str, monkeypatch: pytest.Monkey
 
 
 def _loads(run_dir: Path) -> list:
-    events = Ledger(run_dir / "ledger.sqlite", "read", lambda: None).events()  # type: ignore[arg-type,return-value]
+    events = ledgers.events(run_dir)
     return [e for e in events if e.tool == "metrics.load"]
 
 

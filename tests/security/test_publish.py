@@ -13,6 +13,7 @@ import subprocess
 from pathlib import Path
 
 import httpx
+import ledgers
 import pytest
 import respx
 from typer.testing import CliRunner
@@ -20,7 +21,6 @@ from typer.testing import CliRunner
 from emissiongate.cli import app
 from emissiongate.config import PACKAGE_DATA, load_settings
 from emissiongate.contracts import GateEvaluation, GateResult, Projection, ResourceChange
-from emissiongate.core.ledger import Ledger
 from emissiongate.core.methodology import METHODOLOGY_VERSION
 from emissiongate.orchestrator.publish import (
     CHECK_NAME,
@@ -555,7 +555,7 @@ def test_check_api_error_is_ledgered_and_leaves_no_check(tmp_path: Path) -> None
     Api(check_status=403)
     run = _publish(tmp_path, _artefact(tmp_path, _evaluation()))
     assert run.check_url is None
-    events = Ledger(run.run_dir / "ledger.sqlite", "read", lambda: None).events()  # type: ignore[arg-type,return-value]
+    events = ledgers.events(run.run_dir)
     assert any(e.kind == "fallback" and e.tool == "github.set_check" for e in events)
 
 
@@ -565,7 +565,7 @@ def test_every_step_is_ledgered_with_the_artefact_digest(tmp_path: Path) -> None
     root = _artefact(tmp_path, _evaluation())
     digest = hashlib.sha256((root / "run1" / "evaluation.json").read_bytes()).hexdigest()
     run = _publish(tmp_path, root)
-    events = Ledger(run.run_dir / "ledger.sqlite", "read", lambda: None).events()  # type: ignore[arg-type,return-value]
+    events = ledgers.events(run.run_dir)
     tools = [e.tool for e in events if e.kind == "tool_call"]
     assert tools == [
         "github.commit_pulls",
@@ -685,7 +685,7 @@ def test_acknowledgement_api_failure_keeps_the_check_failing(tmp_path: Path) -> 
     )
     run = _publish(tmp_path, _artefact(tmp_path, _evaluation()))
     assert (run.status, run.conclusion) == ("ack_required", "failure")
-    events = Ledger(run.run_dir / "ledger.sqlite", "read", lambda: None).events()  # type: ignore[arg-type,return-value]
+    events = ledgers.events(run.run_dir)
     assert any(e.kind == "fallback" and e.tool == "github.acceptance" for e in events)
     assert not any(e.kind == "human_gate" for e in events)
 
@@ -980,8 +980,7 @@ def _config(tmp: Path, body: str) -> Path:
 
 
 def _human_gates(run) -> list:
-    ledger = Ledger(run.run_dir / "ledger.sqlite", "read", lambda: None)  # type: ignore[arg-type,return-value]
-    return [e.detail for e in ledger.events() if e.kind == "human_gate"]
+    return [e.detail for e in ledgers.events(run.run_dir) if e.kind == "human_gate"]
 
 
 @pytest.mark.parametrize(
@@ -1257,7 +1256,7 @@ def test_when_github_is_down_nothing_is_published_and_the_job_fails(tmp_path, no
     run = _publish(tmp_path, _artefact(tmp_path, _evaluation(after=1.0)))
     assert (run.status, run.exit_code) == (None, 2) and not api.checks and not api.comments
     assert _reason(run) == "check_not_written"
-    events = Ledger(run.run_dir / "ledger.sqlite", "read", lambda: None).events()  # type: ignore[arg-type,return-value]
+    events = ledgers.events(run.run_dir)
     assert events[-1].state == "REFUSED"
 
 
@@ -1295,7 +1294,7 @@ def test_a_lost_comment_fails_the_job_only_where_nothing_else_speaks(tmp_path, n
 def test_the_ledger_has_what_the_platform_cost(tmp_path: Path) -> None:
     Api()
     run = _publish(tmp_path, _artefact(tmp_path, _evaluation()))
-    events = Ledger(run.run_dir / "ledger.sqlite", "read", lambda: None).events()  # type: ignore[arg-type,return-value]
+    events = ledgers.events(run.run_dir)
     (usage,) = [e for e in events if e.tool == "github.usage"]
     assert usage.detail["requests"] >= 7 and usage.detail["waited_s"] == 0
 
@@ -1306,7 +1305,7 @@ def test_a_crash_is_exit_2_without_a_token(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("GITHUB_TOKEN", "test-token-not-real")
     monkeypatch.setenv("EG_RUNS_DIR", str(tmp_path / "runs"))
 
-    def crash(self, tmp):
+    def crash(self, tmp, opened):
         raise KeyError("the header was: Authorization: test-token-not-real")
 
     monkeypatch.setattr(Publisher, "_run", crash)

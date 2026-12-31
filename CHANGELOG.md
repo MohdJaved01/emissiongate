@@ -12,6 +12,7 @@ in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
 ### Fixed
 
+- **A run that ends in an unexpected error closes its ledger**, so its directory can be moved or removed on Windows. No event was lost: each is written at once.
 - **`grid-snapshot` stops at an answer that it cannot use**, says why, and writes no file. Before, it accepted a week with missing hours, values that cannot be an intensity, two values for one half hour, and figures of another region. The snapshot in the package has none of these.
 
 ## [0.10.0]

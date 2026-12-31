@@ -1,6 +1,8 @@
 import hashlib
 import json
 import sqlite3
+from collections.abc import Iterator
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -20,8 +22,9 @@ def _clock() -> datetime:
 
 
 @pytest.fixture
-def ledger(tmp_path: Path) -> Ledger:
-    return Ledger(tmp_path / "ledger.sqlite", "run-test", _clock)
+def ledger(tmp_path: Path) -> Iterator[Ledger]:
+    with closing(Ledger(tmp_path / "ledger.sqlite", "run-test", _clock)) as opened:
+        yield opened
 
 
 def test_append_is_monotonic_and_hashes_payload(ledger: Ledger) -> None:

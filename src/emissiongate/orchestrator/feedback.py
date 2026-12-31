@@ -14,6 +14,7 @@ import tempfile
 import zipfile
 import zlib
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -294,52 +295,53 @@ def run(
     run_id = f"{now.strftime('%Y%m%dT%H%M%SZ')}-feedback-{secrets.token_hex(3)}"
     run_dir = s.runs_dir / run_id
     run_dir.mkdir(parents=True)
-    ledger = Ledger(run_dir / "ledger.sqlite", run_id, clock)
-    out, code = _Found(), 0
-    since = now - timedelta(days=days)
-    try:
-        figures, out.notes = _figures(s.runs_dir, repo)
-        ours = [o for o in host.ours(since) if not o.branch.startswith(delivery.FEEDBACK)]
-        out.rows = [feedback.row(o, figures) for o in ours]
-        ledger.append(
-            state=STATE,
-            kind="tool_call",
-            agent="reporter",
-            tool=f"{host.kind}.ours",
-            detail={"since": since.isoformat(), "pull_requests": len(ours)},
+    with closing(Ledger(run_dir / "ledger.sqlite", run_id, clock)) as ledger:
+        out, code = _Found(), 0
+        since = now - timedelta(days=days)
+        try:
+            figures, out.notes = _figures(s.runs_dir, repo)
+            ours = [o for o in host.ours(since) if not o.branch.startswith(delivery.FEEDBACK)]
+            out.rows = [feedback.row(o, figures) for o in ours]
+            ledger.append(
+                state=STATE,
+                kind="tool_call",
+                agent="reporter",
+                tool=f"{host.kind}.ours",
+                detail={"since": since.isoformat(), "pull_requests": len(ours)},
+            )
+            if predictions is not None:
+                out.predictions = _predictions(host, repo, since, predictions, ledger, workflow)
+            if approve is not None and checkout is not None:
+                with tempfile.TemporaryDirectory(prefix="eg-feedback-") as tmp:
+                    _propose(s, ledger, host, checkout, now, Path(tmp), approve, out)
+        except Stop as exc:
+            out.notes.append(str(exc))
+            code = exc.code
+        except (ConfigError, gitrefs.GitError) as exc:
+            out.notes.append(str(exc)[:500])
+            code = 1
+        except ScmError as exc:
+            out.notes.append(f"GitHub: {exc}"[:500])
+            code = 2
+        if code:
+            detail = {"reason": out.notes[-1], "exit_code": code}
+            ledger.append(state=STATE, kind="error", detail=detail)
+        record_usage(ledger, host, STATE)
+        known = [r for r in out.rows if r.kg_co2e_saved_yr is not None]
+        merged = [r for r in known if r.outcome == "merged"]
+        found = Feedback(
+            run_id=run_id,
+            created_at=now,
+            repo=repo,
+            data_origin=known[0].data_origin if known else None,
+            rows=out.rows,
+            proposed_kg_co2e_yr=sum(r.kg_co2e_saved_yr or 0.0 for r in known),
+            merged_kg_co2e_yr=sum(r.kg_co2e_saved_yr or 0.0 for r in merged),
+            without_figure=len(out.rows) - len(known),
+            predictions=out.predictions,
+            suppressions_pr=out.suppressions_pr,
+            notes=out.notes,
         )
-        if predictions is not None:
-            out.predictions = _predictions(host, repo, since, predictions, ledger, workflow)
-        if approve is not None and checkout is not None:
-            with tempfile.TemporaryDirectory(prefix="eg-feedback-") as tmp:
-                _propose(s, ledger, host, checkout, now, Path(tmp), approve, out)
-    except Stop as exc:
-        out.notes.append(str(exc))
-        code = exc.code
-    except (ConfigError, gitrefs.GitError) as exc:
-        out.notes.append(str(exc)[:500])
-        code = 1
-    except ScmError as exc:
-        out.notes.append(f"GitHub: {exc}"[:500])
-        code = 2
-    if code:
-        detail = {"reason": out.notes[-1], "exit_code": code}
-        ledger.append(state=STATE, kind="error", detail=detail)
-    record_usage(ledger, host, STATE)
-    known = [r for r in out.rows if r.kg_co2e_saved_yr is not None]
-    found = Feedback(
-        run_id=run_id,
-        created_at=now,
-        repo=repo,
-        data_origin=known[0].data_origin if known else None,
-        rows=out.rows,
-        proposed_kg_co2e_yr=sum(r.kg_co2e_saved_yr or 0.0 for r in known),
-        merged_kg_co2e_yr=sum(r.kg_co2e_saved_yr or 0.0 for r in known if r.outcome == "merged"),
-        without_figure=len(out.rows) - len(known),
-        predictions=out.predictions,
-        suppressions_pr=out.suppressions_pr,
-        notes=out.notes,
-    )
-    evidence.write(run_dir / "feedback.json", found)
-    evidence.seal(ledger, "feedback", s, clock(), About("failed" if code else "done", repo))
-    return FeedbackRun(found, run_dir, code)
+        evidence.write(run_dir / "feedback.json", found)
+        evidence.seal(ledger, "feedback", s, clock(), About("failed" if code else "done", repo))
+        return FeedbackRun(found, run_dir, code)

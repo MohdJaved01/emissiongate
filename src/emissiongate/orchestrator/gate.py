@@ -535,10 +535,11 @@ class Gate:
         evidence.seal(ledger, "evaluate", self.s, self.clock(), about, factors)
 
     def run(self) -> GateRun:
-        with tempfile.TemporaryDirectory(prefix="eg-gate-") as tmp:
-            return self._run(Path(tmp))
+        # `opened`: the ledger, which `seal` closes, but not after a crash
+        with tempfile.TemporaryDirectory(prefix="eg-gate-") as tmp, ExitStack() as opened:
+            return self._run(Path(tmp), opened)
 
-    def _open_ledger(self, run_id: str) -> tuple[Path, Ledger]:
+    def _open_ledger(self, run_id: str, opened: ExitStack) -> tuple[Path, Ledger]:
         """The run's ledger, opened before anything else so a refusal is recorded too.
 
         In CI a configured path inside the PR's checkout refuses the run (THREAT_MODEL B2). The
@@ -554,6 +555,7 @@ class Gate:
         run_dir = self.s.runs_dir / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
         ledger = Ledger(run_dir / "ledger.sqlite", run_id, self.clock)
+        opened.callback(ledger.close)
         if untrusted:
             ledger.append(
                 state="REFUSED",
@@ -565,11 +567,11 @@ class Gate:
             raise UntrustedInput("; ".join(untrusted))
         return run_dir, ledger
 
-    def _run(self, tmp: Path) -> GateRun:
+    def _run(self, tmp: Path, opened: ExitStack) -> GateRun:
         started = self.clock()
         t0 = time.monotonic()
         run_id = f"{started.strftime('%Y%m%dT%H%M%SZ')}-gate-pr{self.pr}"
-        run_dir, ledger = self._open_ledger(run_id)
+        run_dir, ledger = self._open_ledger(run_id, opened)
         s, policy, config_sources = self._trusted_settings(tmp, ledger)
         tracker = Tracker(s.country_iso)
         tracker.start()
