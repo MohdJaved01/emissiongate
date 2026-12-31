@@ -10,6 +10,10 @@ in this file ([docs/RELEASING.md](docs/RELEASING.md)).
 
 - **On GitLab, `access: none` does not keep the plan from everybody**, as our page said. A CI/CD job can still get it with its job token, and a plan can hold passwords. [PIPELINES.md](docs/PIPELINES.md#gitlab) says which setting to change, or how to hand on a copy without the secrets. Nothing in the gate changes.
 
+### Fixed
+
+- **`grid-snapshot` stops at an answer that it cannot use**, says why, and writes no file. Before, it accepted a week with missing hours, values that cannot be an intensity, two values for one half hour, and figures of another region. The snapshot in the package has none of these.
+
 ## [0.10.0]
 
 ### Changed

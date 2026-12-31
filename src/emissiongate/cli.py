@@ -1465,13 +1465,17 @@ def grid_snapshot(
 ) -> None:
     """Fetch a UK grid-intensity snapshot (network; human-run, then committed)."""
     from emissiongate.core.grid import parse_snapshot
-    from emissiongate.tools.grid_uk import snapshot
+    from emissiongate.tools import grid_uk
 
     if region != "eu-west-2":
         console.print("Only eu-west-2 (London) has a live/snapshot source (ADR-0007).")
         raise typer.Exit(2)
     now = datetime.now(UTC)
-    doc = snapshot(now)
+    try:
+        doc = grid_uk.snapshot(now)
+    except grid_uk.GridApiError as exc:
+        console.print(f"No snapshot: {exc}", markup=False, soft_wrap=True)
+        raise typer.Exit(2) from exc
     parsed = parse_snapshot(doc)  # validates region, UTC slots and coverage
     means = parsed.mean_by_slot_of_day()
     out.mkdir(parents=True, exist_ok=True)
