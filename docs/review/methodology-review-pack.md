@@ -14,7 +14,7 @@ It is an estimate from public coefficients. It is not a measurement, and it is n
 
 ## What to read
 
-1. [METHODOLOGY.md](../METHODOLOGY.md), §0 to §4: scope, formulas, ranges and comparison with AWS. This is version 1.1 of the methodology.
+1. [METHODOLOGY.md](../METHODOLOGY.md), §0 to §4: scope, formulas, ranges and comparison with AWS. This is version 1.3 of the methodology.
 2. One example of a comment: [USING_THE_GATE.md](../USING_THE_GATE.md).
 3. If you want to check a calculation: §6 has worked examples with all their inputs.
 

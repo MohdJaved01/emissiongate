@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from emissiongate.core.methodology import METHODOLOGY_VERSION
+
 ROOT = Path(__file__).resolve().parents[2]
 PAGES = [
     p
@@ -83,3 +85,11 @@ def test_no_page_has_a_mail_address_of_a_person() -> None:
         found = re.findall(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", page.read_text(encoding="utf-8"))
         people = [a for a in found if not re.search(allowed, a) and re.search(r"[a-z]$", a)]
         assert people == [], page.name
+
+
+@pytest.mark.parametrize("page", ["METHODOLOGY.md", "review/methodology-review-pack.md"])
+def test_pages_name_the_version_of_the_method_that_is_in_use(page: str) -> None:
+    """Somebody who reviews the method has to know which one."""
+    text = (ROOT / "docs" / page).read_text(encoding="utf-8")
+    said = re.findall(r"\*\*Version (\d+\.\d+)\*\*|This is version (\d+\.\d+) of the method", text)
+    assert ["".join(s) for s in said] == [METHODOLOGY_VERSION]
